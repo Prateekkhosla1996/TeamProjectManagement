@@ -83,6 +83,21 @@ The app can email people when they are assigned, mentioned, or a followed task g
 4. Confirmation that "authenticated SMTP" / "SMTP AUTH" is enabled for that mailbox. Some providers disable it by default or are phasing out password sign-in for SMTP, so IT should confirm what your system allows. Typical hosts are `smtp.office365.com` (Microsoft 365) and `smtp.gmail.com` (Google Workspace); a company-run relay also works.
 5. Permission to send **as** the chosen From address, and ideally the standard sender records (SPF and DKIM) already set up for the domain, so messages are not marked as spam.
 
+**Right now: sending through a Gmail account.** The app is set up to use Gmail's server (`smtp.gmail.com`, port 587, STARTTLS). Only three values are needed, and all three are stored as Cloudflare secrets so no personal address or password is in the code or on GitHub:
+
+1. In the Google account that will send the mail, turn on **2-Step Verification**, then create an **App password** (Google Account, Security, 2-Step Verification, App passwords). Name it "Team PM". Google shows a 16-character code; remove the spaces.
+2. Store the three secrets (you will be prompted to paste each value; nothing is echoed):
+   ```powershell
+   cd apps/api
+   npx wrangler secret put EMAIL_FROM     # e.g.  Team PM <your.address@gmail.com>
+   npx wrangler secret put SMTP_USER      # the full Gmail address
+   npx wrangler secret put SMTP_PASS      # the 16-character app password
+   ```
+3. Open **Account** in the app, choose **Instant**, and have a teammate assign you a task.
+
+Things to know about using Gmail: the From address must be that same Gmail account; a personal Gmail account has a daily sending limit of roughly 500 messages (check Google's current limit); messages will come from a personal address, so some people may distrust them at first; and an app password gives access to that Google account's mail, so keep it secret and revoke it in Google Account settings if you stop using it or it leaks. When your IT team provides a company mailbox, change `SMTP_HOST` and the three secrets and nothing else needs to change.
+
+**Using a company mail server instead** follows the same steps with the values IT provides:
 **Turn it on**
 
 1. In `apps/api/wrangler.jsonc`, add to `vars` (use what IT gave you):

@@ -21,9 +21,14 @@
     "SIGNUP": "invite-only",
     // Only these email domains can sign up or sign in (comma-separated). Remove the line to allow anyone.
     "ALLOWED_EMAIL_DOMAINS": "netcomlearning.com",
-    "APP_URL": "https://team-pm.team-pm-api.workers.dev"
-    // Email is off until you add EMAIL_PROVIDER ("brevo" or "resend"), EMAIL_FROM and the EMAIL_API_KEY secret.
-    // See docs/operations.md.
+    "APP_URL": "https://team-pm.team-pm-api.workers.dev",
+    // Email goes out through Gmail's SMTP server. The sender address, account name and app password are stored as
+    // Cloudflare secrets (EMAIL_FROM, SMTP_USER, SMTP_PASS), not here, so no personal address or password is in the repo.
+    // Email stays off until all three secrets exist. See docs/operations.md, section 3a.
+    "EMAIL_PROVIDER": "smtp",
+    "SMTP_HOST": "smtp.gmail.com",
+    "SMTP_PORT": "587",
+    "SMTP_SECURITY": "starttls"
   },
   // Daily reminders for due-soon / overdue tasks (free Cron Trigger).
   "triggers": { "crons": ["0 6 * * *"] },
