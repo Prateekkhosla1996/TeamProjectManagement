@@ -684,5 +684,84 @@ const firstOfLimit = (await call("GET", `/tasks/${limitTask.id}`, owner)).data.a
 await call("DELETE", `/tasks/${limitTask.id}`, owner);
 check("deleting a task removes its files", (await download(owner, firstOfLimit.id)).status === 404);
 
+// ---------- Live updates (WebSocket) ----------
+const WS_BASE = BASE.replace(/^http/, "ws");
+const openLive = (token, workspace = wid) => new Promise((resolve) => {
+  const inbox = [];
+  let settled = false;
+  const ws = new WebSocket(`${WS_BASE}/workspaces/${workspace}/live`, token ? ["bearer", token] : undefined);
+  const handle = {
+    ws, inbox, closed: false,
+    // Wait for a message after `from` that satisfies `pred`.
+    next: async (pred, ms = 4000, from = 0) => { const end = Date.now() + ms; while (Date.now() < end) { const m = inbox.slice(from).find(pred); if (m) return m; await sleepMs(50); } return null; },
+    close: () => ws.close(),
+  };
+  const done = (ok) => { if (!settled) { settled = true; resolve(ok ? handle : null); } };
+  ws.onopen = () => { done(true); };
+  ws.onerror = () => done(false);
+  ws.onclose = () => { handle.closed = true; done(false); };
+  ws.onmessage = (e) => { try { inbox.push(JSON.parse(e.data)); } catch { inbox.push(e.data); } };
+});
+
+const live = await openLive(m2);
+check("a member can open a live connection", !!live);
+check("the connection greets with hello", !!(await live.next((m) => m && m.hello)));
+live.ws.send("ping");
+check("ping is answered with pong", !!(await live.next((m) => m === "pong", 3000)));
+check("no token is refused", (await openLive(null)) === null);
+check("a bad token is refused", (await openLive("not.a.token")) === null);
+check("a non-member is refused", (await openLive(outsider)) === null);
+
+const liveTask = await mk("Live task");
+let mark = live.inbox.length;
+await call("PATCH", `/tasks/${liveTask.id}`, owner, { title: "Live task renamed" });
+let ev = await live.next((m) => m && m.g, 4000, mark);
+check("a task edit is pushed to other members", !!ev && ev.g.includes("content"), JSON.stringify(ev));
+mark = live.inbox.length;
+await call("POST", `/spaces/${general.id}/lists`, owner, { name: "Live list" });
+ev = await live.next((m) => m && m.g, 4000, mark);
+check("a new list refreshes the sidebar too", !!ev && ev.g.includes("tree"), JSON.stringify(ev));
+mark = live.inbox.length;
+await call("POST", `/workspaces/${wid}/invites`, owner, { role: "member" });
+ev = await live.next((m) => m && m.g, 4000, mark);
+check("member and invite changes are pushed", !!ev && ev.g.includes("members"), JSON.stringify(ev));
+mark = live.inbox.length;
+await call("POST", `/tasks/${liveTask.id}/comments`, owner, { body: "live comment" });
+check("a comment is pushed", !!(await live.next((m) => m && m.g, 4000, mark)));
+
+// personal changes are not broadcast
+const ownerLive = await openLive(owner);
+await ownerLive.next((m) => m && m.hello); // the greeting arrives just after the socket opens
+mark = ownerLive.inbox.length;
+await call("PUT", "/me/email", m2, { mode: "off" });
+await sleepMs(1200);
+check("personal settings changes are not broadcast", ownerLive.inbox.length === mark);
+
+// guests only hear about spaces shared with them
+const guestLive = await openLive(guest);
+check("a guest can open a live connection", !!guestLive);
+await guestLive.next((m) => m && m.hello);
+mark = guestLive.inbox.length;
+await call("PATCH", `/tasks/${secret.id}`, owner, { priority: "high" });
+await sleepMs(1500);
+check("guests hear nothing about unshared spaces", guestLive.inbox.length === mark);
+await call("PATCH", `/tasks/${sharedTask.id}`, owner, { priority: "high" });
+check("guests do hear about shared spaces", !!(await guestLive.next((m) => m && m.g, 4000, mark)));
+
+// connection cap per person
+const many = [];
+for (let i = 0; i < 7; i++) { many.push(await openLive(cap.token)); await sleepMs(150); } // spaced so connection times differ
+await sleepMs(800);
+const states = many.map((h) => h.ws.readyState); // 1 = open, 2 = closing, 3 = closed
+check("only the newest 6 connections per person stay open", states.filter((s) => s === 1).length === 6 && states[0] >= 2 && states.slice(1).every((s) => s === 1), `states=${states}`);
+many.forEach((h) => h && h.close());
+
+// a closed socket never breaks writes
+live.close();
+await sleepMs(300);
+r = await call("PATCH", `/tasks/${liveTask.id}`, owner, { title: "After close" });
+check("writes keep working after clients disconnect", r.status === 200);
+ownerLive.close(); guestLive.close();
+
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nAll checks passed");
 process.exit(failures ? 1 : 0);

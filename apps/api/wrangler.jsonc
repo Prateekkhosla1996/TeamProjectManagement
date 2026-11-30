@@ -1,7 +1,10 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "team-pm",
-  "main": "src/index.ts",
+  "main": "src/worker.ts",
+  // Live updates: one small Durable Object per workspace holds the open WebSockets (SQLite-backed, as the free plan requires).
+  "durable_objects": { "bindings": [{ "name": "HUB", "class_name": "WorkspaceHub" }] },
+  "migrations": [{ "tag": "v1-live-updates", "new_sqlite_classes": ["WorkspaceHub"] }],
   "compatibility_date": "2025-09-01",
   "d1_databases": [
     {

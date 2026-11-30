@@ -98,6 +98,25 @@ Files attach to tasks (drag and drop, paste a screenshot, or browse). To stay co
 - If you outgrow this, the storage code lives in one place (`apps/api/src/attachments.ts` and three routes in `apps/api/src/index.ts`) and can be pointed at Cloudflare R2 or another object store. R2 needs a payment method on file even for its free tier, which is why it is not the default.
 - After the first deployment, upload one file of about 4 to 5 MB as a real-world check. The automated tests run against a local database, which does not enforce Cloudflare's service limits.
 
+## 3c. Live updates
+
+Screens update by themselves when a teammate changes something: new tasks, edits, comments, moves on the board, new members and docs. A small status line under the workspace name shows **Live**, **Connecting** or **Reconnecting**.
+
+**How it works.** Each browser keeps one WebSocket open to a small Durable Object (one per workspace, SQLite-backed, which is what Cloudflare's free plan allows). After any successful change, the API sends that object a tiny hint ("tasks changed"), which it forwards to everyone connected. The hint carries no data: each screen refetches what it is showing through the normal, permission-checked API.
+
+**What it costs.** Nothing, within the free limits. A change costs one Durable Object request; the keep-alive "ping" is answered without waking the object, and an idle workspace uses no compute. Cloudflare's free limits change (check Durable Objects pricing); a small team is far below them.
+
+**Safety.**
+- The sign-in token travels as a WebSocket sub-protocol, not in the URL, so it stays out of logs and history. Connections are checked against workspace membership before they open.
+- Guests only receive hints for spaces shared with them. If a guest's access is removed mid-session, they may still get hints until they reconnect, but every refetch is re-checked and returns "not found".
+- Each person can have at most 6 connections (the oldest are closed), and at most 120 connection attempts per hour.
+
+**If it is not live.** The app keeps working: it reconnects automatically (backing off up to 30 seconds), catches up when the connection returns or the tab becomes visible again, and checks for changes every 30 seconds in the meantime. Corporate proxies that block WebSockets simply fall back to that polling.
+
+**People are never overwritten while typing.** A task title or description that someone is editing keeps their words when a teammate changes the same task. An open doc being edited shows a warning if someone saves a newer version, and saving is refused rather than overwriting.
+
+**Deploying.** The first deployment that includes this creates the Durable Object automatically (the `migrations` entry in `apps/api/wrangler.jsonc`). Do not remove or rename that entry later.
+
 ## 4. Backups and recovery
 
 - **Export (do this weekly during beta):**

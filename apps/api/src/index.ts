@@ -50,10 +50,13 @@ import {
 import { hashPassword, signJwt, verifyJwt, verifyPassword } from "./crypto";
 import { buildEmail, emailConfigured, sendEmail, type EmailItem } from "./email";
 import { contentDisposition, fromChunks, isBlockedName, safeName, sniffKind, toChunks } from "./attachments";
+import { groupsFor, type LiveEvent } from "./live";
 
 export interface Env {
   DB: D1Database;
   JWT_SECRET: string;
+  /** Live updates: one Durable Object per workspace holds the open WebSockets. Optional so tests can run without it. */
+  HUB?: DurableObjectNamespace;
   /** Public address of the app, used for links in emails (no trailing slash). */
   APP_URL?: string;
   /** "resend", "brevo", or "log" (local development only). Leave unset to disable email. */
@@ -67,14 +70,15 @@ export interface Env {
   /** Local testing only: trust the X-Test-Ip header as the client IP. Never set in production. */
   DEV_ALLOW_IP_HEADER?: string;
 }
-type AppCtx = Context<{ Bindings: Env; Variables: { userId: string } }>;
+type Vars = { userId: string; wsId?: string; spaceId?: string };
+type AppCtx = Context<{ Bindings: Env; Variables: Vars }>;
 
 const RANK: Record<Role, number> = { guest: 0, member: 1, admin: 2, owner: 3 };
 const uid = () => crypto.randomUUID();
 const param = (c: AppCtx, k: string) => c.req.param(k) as string;
 const now = () => new Date().toISOString();
 
-const app = new Hono<{ Bindings: Env; Variables: { userId: string } }>();
+const app = new Hono<{ Bindings: Env; Variables: Vars }>();
 
 app.onError((err, c) => {
   if (err instanceof HTTPException) {
@@ -105,10 +109,24 @@ app.use("/api/*", async (c, next) => {
   if (c.req.method !== "GET" && c.res.status < 400 && emailConfigured(c.env)) {
     try { c.executionCtx.waitUntil(sendPendingEmails(c.env, "instant", new URL(c.req.url).origin).catch((e) => console.error("instant email failed:", (e as Error).message))); } catch { /* no execution context (tests) */ }
   }
-  c.header("Cache-Control", "no-store");
-  c.header("X-Content-Type-Options", "nosniff");
-  c.header("Referrer-Policy", "no-referrer");
-  c.header("X-Frame-Options", "DENY");
+  // Tell everyone in the workspace (off the request path) that something changed, so their screens refresh themselves.
+  if (c.req.method !== "GET" && c.res.status < 400 && c.env.HUB && c.get("wsId")) {
+    const g = groupsFor(c.req.method, c.req.path);
+    if (g.length) {
+      const ev: LiveEvent = { g, space: c.get("spaceId"), at: Date.now() };
+      try {
+        c.executionCtx.waitUntil(
+          c.env.HUB.get(c.env.HUB.idFromName(c.get("wsId")!)).fetch("https://hub/publish", { method: "POST", body: JSON.stringify(ev) }).then(() => undefined, (e) => console.error("live publish failed:", (e as Error).message)),
+        );
+      } catch { /* no execution context (tests) */ }
+    }
+  }
+  if (c.res.status !== 101) {
+    c.header("Cache-Control", "no-store");
+    c.header("X-Content-Type-Options", "nosniff");
+    c.header("Referrer-Policy", "no-referrer");
+    c.header("X-Frame-Options", "DENY");
+  }
 });
 
 function clientIp(c: AppCtx) {
@@ -156,6 +174,9 @@ async function roleIn(c: AppCtx, workspaceId: string): Promise<Role | null> {
 async function need(c: AppCtx, workspaceId: string, min: Role = "guest", spaceId?: string): Promise<Role> {
   const role = await roleIn(c, workspaceId);
   if (!role) throw new HTTPException(404, { message: "Not found" });
+  // Remember where this request happened so a successful write can notify the right workspace (and space).
+  c.set("wsId", workspaceId);
+  if (spaceId) c.set("spaceId", spaceId);
   // Guests only see spaces an admin shared with them; anything else looks like it does not exist.
   if (role === "guest" && spaceId) {
     const ok = await c.env.DB.prepare("SELECT 1 AS x FROM guest_spaces WHERE user_id = ? AND space_id = ?").bind(c.get("userId"), spaceId).first();
@@ -340,7 +361,14 @@ app.post("/api/auth/login", async (c: AppCtx) => {
 app.use("/api/*", async (c, next) => {
   if (c.req.path === "/api/health" || c.req.path.startsWith("/api/auth/")) return next();
   const header = c.req.header("Authorization") ?? "";
-  const payload = header.startsWith("Bearer ") ? await verifyJwt(header.slice(7), c.env.JWT_SECRET) : null;
+  let token = header.startsWith("Bearer ") ? header.slice(7) : "";
+  // Browsers cannot set headers on a WebSocket, so the live connection carries the token as a sub-protocol
+  // ("bearer", <token>) instead of in the URL, which keeps it out of logs and history.
+  if (!token && c.req.path.endsWith("/live") && c.req.header("Upgrade")?.toLowerCase() === "websocket") {
+    const parts = (c.req.header("Sec-WebSocket-Protocol") ?? "").split(",").map((s) => s.trim());
+    if (parts[0] === "bearer" && parts[1]) token = parts[1];
+  }
+  const payload = token ? await verifyJwt(token, c.env.JWT_SECRET) : null;
   if (!payload || typeof payload.sub !== "string") throw new HTTPException(401, { message: "Please sign in" });
   c.set("userId", payload.sub);
   await next();
@@ -579,7 +607,9 @@ app.delete("/api/statuses/:id", async (c: AppCtx) => {
 
 // ---------- tasks ----------
 async function loadTask(c: AppCtx, id: string) {
-  return one<TaskRow & { workspace_id: string }>(c, `${TASK_SELECT} WHERE t.id = ?`, id);
+  const t = await one<TaskRow & { workspace_id: string }>(c, `${TASK_SELECT} WHERE t.id = ?`, id);
+  c.set("spaceId", t.space_id);
+  return t;
 }
 
 async function validateAssignees(c: AppCtx, wid: string, ids: string[]) {
@@ -1110,6 +1140,23 @@ app.get("/api/tasks/:id/activity", async (c: AppCtx) => {
   return c.json({
     events: results.map((r) => ({ id: r.id, actorName: r.actor_name, action: r.action, detail: r.detail ? JSON.parse(r.detail) : null, createdAt: r.created_at })),
   });
+});
+
+// ---------- live updates ----------
+app.get("/api/workspaces/:wid/live", async (c: AppCtx) => {
+  if (c.req.header("Upgrade")?.toLowerCase() !== "websocket") throw new HTTPException(426, { message: "This address is for live connections only" });
+  if (!c.env.HUB) throw new HTTPException(503, { message: "Live updates are not available" });
+  const wid = param(c, "wid");
+  const role = await need(c, wid);
+  await rateLimit(c, `live:${c.get("userId")}`, 120, 3600);
+  const spaces = role === "guest"
+    ? (await c.env.DB.prepare("SELECT space_id FROM guest_spaces WHERE user_id = ? AND workspace_id = ?").bind(c.get("userId"), wid).all<{ space_id: string }>()).results.map((r) => r.space_id)
+    : [];
+  const upstream = await c.env.HUB.get(c.env.HUB.idFromName(wid)).fetch("https://hub/connect", {
+    headers: { Upgrade: "websocket", "X-Meta": JSON.stringify({ userId: c.get("userId"), role, spaces }) },
+  });
+  // Copy into a fresh Response so later middleware may adjust headers (upstream responses are immutable).
+  return new Response(upstream.body, upstream);
 });
 
 // ---------- attachments ----------

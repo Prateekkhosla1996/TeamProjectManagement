@@ -116,6 +116,9 @@ function DocEditor({ docId, wid, canEdit, isAdmin, spaceName }: { docId: string;
       </div>
       {error && <p role="alert" className="mb-3 rounded-md bg-red-50 p-3 text-sm text-red-700">{error}</p>}
       {saved && !editing && <p role="status" className="mb-3 text-sm text-green-700">Saved.</p>}
+      {editing && base && doc.updatedAt !== base && (
+        <p role="status" className="mb-3 rounded-md bg-amber-50 p-3 text-sm text-amber-800">{doc.updatedByName} saved a newer version while you were editing. Your draft is kept; saving now will be refused so nothing is overwritten. Copy your changes, then cancel and reopen the doc.</p>
+      )}
       {editing ? (
         <form onSubmit={(e) => { e.preventDefault(); save.mutate(); }} className="space-y-3">
           <input className="input text-xl font-semibold" value={title} onChange={(e) => setTitle(e.target.value)} aria-label="Doc title" maxLength={200} />

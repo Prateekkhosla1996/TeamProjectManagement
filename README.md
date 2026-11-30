@@ -10,6 +10,8 @@ Docs: [PRD](https://claude.ai/artifact/9ViTaPHLdZLserAVHqLhqG) · [Architecture]
 
 Phase 2 adds: Board view with drag-and-drop, comments with @mentions (edit/delete), watchers, an in-app Inbox (assigned, mentioned, comment, due soon, overdue), a daily reminder job (free Cloudflare Cron Trigger), and global search (`Ctrl/Cmd+K`) across tasks and comments.
 
+Live updates: changes from teammates appear on your screen without a refresh (a WebSocket per workspace through a free Durable Object, with automatic reconnect and a polling fallback); see [docs/operations.md](docs/operations.md#3c-live-updates).
+
 File attachments: drag and drop, browse or paste a screenshot onto a task (up to 5 MB per file, 20 per task, 200 MB per workspace). Files live in the free D1 database, are served as safe downloads, and respect guest scoping; see [docs/operations.md](docs/operations.md#3b-file-attachments).
 
 Email notifications: people opt in under Account (Off, Instant, or Daily digest) to be emailed about assignments, mentions, comments on followed tasks and due-date reminders. It uses a free email-provider API (Brevo or Resend) and stays off until you connect one; see [docs/operations.md](docs/operations.md#3a-email-notifications).
@@ -29,7 +31,7 @@ Phase 1 delivered:
 - My Tasks view grouped by due date
 - Server-side permission checks on every route
 
-Still to do from M2: live updates without refresh (the inbox polls every 30 s for now). Next ideas: live updates, guest comments, automations with more triggers (due date reached, assignee changed), CSV/ClickUp import, a mobile-friendly layout pass.
+Next ideas: guest comments, automations with more triggers (due date reached, assignee changed), CSV/ClickUp import, a mobile-friendly layout pass.
 
 ## Run locally
 
@@ -49,7 +51,7 @@ Checks:
 ```powershell
 npm run typecheck
 npm test                          # unit tests (crypto)
-node apps/api/scripts/smoke.mjs   # 212 API checks; needs `npm run dev:api` running
+node apps/api/scripts/smoke.mjs   # 228 API checks; needs `npm run dev:api` running
 ```
 
 ## Deploy for free (Cloudflare)
@@ -66,7 +68,7 @@ You get a free `*.workers.dev` URL. Free-tier limits change, so check Cloudflare
 ## Free-hosting design notes
 
 - One Worker serves both the API (`/api/*`) and the React app (static assets), so there is a single deployable.
-- Real-time sync is not in Phase 1; views refetch on focus. Live updates can use Durable Objects (free SQLite-backed tier) later.
-- File attachments (Phase 2) need object storage. Cloudflare R2 asks for a payment method even on its free tier, so the plan is to evaluate free alternatives first.
+- Live updates use one free SQLite-backed Durable Object per workspace to hold WebSockets.
+- File attachments are stored in D1 (Cloudflare R2 asks for a payment method even on its free tier), hence the small size limits.
 - Email notifications can use a free email-API tier (for example Resend) when added.
 - Passwords use PBKDF2 (WebCrypto), the strongest hash available on the free Workers runtime without extra libraries.

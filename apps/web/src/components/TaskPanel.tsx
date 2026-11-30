@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { PRIORITIES, type Status } from "@team-pm/shared";
@@ -33,7 +33,18 @@ export default function TaskPanel({ taskId, wid, statuses, canEdit, onClose, onC
   const [item, setItem] = useState("");
   const task = detail.data?.task;
 
-  useEffect(() => { if (task) { setTitle(task.title); setDesc(task.description); } }, [task?.id, task?.updatedAt]); // eslint-disable-line
+  // Adopt changes from teammates, but never overwrite words this person is in the middle of typing.
+  const synced = useRef({ id: "", title: "", desc: "" });
+  useEffect(() => {
+    if (!task) return;
+    const s = synced.current;
+    if (s.id !== task.id) { setTitle(task.title); setDesc(task.description); }
+    else {
+      if (title === s.title) setTitle(task.title);
+      if (desc === s.desc) setDesc(task.description);
+    }
+    synced.current = { id: task.id, title: task.title, desc: task.description };
+  }, [task?.id, task?.updatedAt]); // eslint-disable-line
 
   const done = () => { qc.invalidateQueries({ queryKey: ["task", taskId] }); onChange(); };
   const fail = (e: Error) => setError(e.message);

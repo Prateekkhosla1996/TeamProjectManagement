@@ -2,6 +2,7 @@
 import SearchModal from "../components/SearchModal";
 import TemplatePicker from "../components/TemplatePicker";
 import { Elapsed } from "../components/TaskExtras";
+import { useLiveUpdates } from "../live";
 import { NavLink, Outlet, useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
@@ -19,7 +20,8 @@ export default function Layout() {
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [searching, setSearching] = useState(false);
   const [templateFor, setTemplateFor] = useState<{ id: string; name: string } | null>(null);
-  const notes = useQuery({ queryKey: ["notifications", wid], queryFn: () => api.notifications(wid), enabled: !!ws, refetchInterval: 30_000 });
+  const live = useLiveUpdates(wid, !!ws);
+  const notes = useQuery({ queryKey: ["notifications", wid], queryFn: () => api.notifications(wid), enabled: !!ws, refetchInterval: live === "live" ? false : 30_000 });
   const unread = notes.data?.unread ?? 0;
   const timer = useQuery({ queryKey: ["timer", wid], queryFn: () => api.runningTimer(wid), enabled: !!ws, refetchInterval: 60_000 });
   const running = timer.data?.running;
@@ -55,6 +57,11 @@ export default function Layout() {
               {workspaces.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
             </select>
           ) : <div className="truncate font-semibold">{ws.name}</div>}
+          <div className="mt-1 flex items-center gap-1.5 text-xs text-slate-500" role="status" aria-live="polite"
+            title={live === "live" ? "Changes from your team appear instantly" : live === "connecting" ? "Connecting for live updates" : "Live updates are paused; the app checks for changes every 30 seconds"}>
+            <span className={`h-2 w-2 rounded-full ${live === "live" ? "bg-green-500" : live === "connecting" ? "bg-amber-400" : "bg-slate-400"}`} aria-hidden="true" />
+            {live === "live" ? "Live" : live === "connecting" ? "Connecting…" : "Reconnecting…"}
+          </div>
         </div>
         <nav className="flex-1 space-y-1 overflow-y-auto p-2" aria-label="Sidebar">
           <button className="flex w-full items-center justify-between rounded-md bg-white px-2 py-1.5 text-sm text-slate-500 ring-1 ring-slate-200 hover:ring-slate-300"
