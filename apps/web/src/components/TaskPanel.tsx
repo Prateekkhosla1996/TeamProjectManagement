@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+﻿import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { PRIORITIES, type Status } from "@team-pm/shared";
 import { api } from "../api";
 import { useAuth } from "../auth";
 import Comments from "./Comments";
+import { ActivitySection, DependenciesSection, FieldsSection, ScheduleSection, TimeSection } from "./TaskExtras";
 
 interface Props {
   taskId: string;
@@ -23,6 +24,8 @@ export default function TaskPanel({ taskId, wid, statuses, canEdit, onClose, onC
   const [, setParams] = useSearchParams();
   const detail = useQuery({ queryKey: ["task", taskId], queryFn: () => api.task(taskId) });
   const members = useQuery({ queryKey: ["members", wid], queryFn: () => api.members(wid) });
+  // The list query is shared with the list page; it supplies custom field definitions and sibling tasks.
+  const listQ = useQuery({ queryKey: ["list", detail.data?.task.listId], queryFn: () => api.list(detail.data!.task.listId), enabled: !!detail.data });
   const [title, setTitle] = useState("");
   const [desc, setDesc] = useState("");
   const [error, setError] = useState("");
@@ -44,7 +47,7 @@ export default function TaskPanel({ taskId, wid, statuses, canEdit, onClose, onC
   const delItem = useMutation({ mutationFn: (id: string) => api.deleteChecklist(id), onSuccess: done, onError: fail });
   const del = useMutation({ mutationFn: () => api.deleteTask(taskId), onSuccess: () => { onChange(); onClose(); }, onError: fail });
 
-  if (detail.isLoading || !task) return <aside className="w-[28rem] shrink-0 border-l border-slate-200 bg-white p-6 text-slate-500">Loading…</aside>;
+  if (detail.isLoading || !task) return <aside className="w-[28rem] shrink-0 border-l border-slate-200 bg-white p-6 text-slate-500">Loadingâ€¦</aside>;
   const d = detail.data!;
   const ro = !canEdit;
   const toggleAssignee = (id: string) =>
@@ -55,9 +58,9 @@ export default function TaskPanel({ taskId, wid, statuses, canEdit, onClose, onC
     <aside className="flex w-[28rem] shrink-0 flex-col overflow-y-auto border-l border-slate-200 bg-white" aria-label="Task details">
       <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3">
         {task.parentId
-          ? <button className="text-sm text-indigo-600 hover:underline" onClick={() => setParams({ task: task.parentId! })}>← Parent task</button>
+          ? <button className="text-sm text-indigo-600 hover:underline" onClick={() => setParams({ task: task.parentId! })}>â† Parent task</button>
           : <span className="text-xs uppercase tracking-wide text-slate-500">Task</span>}
-        <button className="btn-ghost" onClick={onClose} aria-label="Close panel">✕</button>
+        <button className="btn-ghost" onClick={onClose} aria-label="Close panel">âœ•</button>
       </div>
 
       <div className="space-y-5 p-5">
@@ -67,7 +70,12 @@ export default function TaskPanel({ taskId, wid, statuses, canEdit, onClose, onC
 
         <div className="grid grid-cols-[6rem_1fr] items-center gap-x-3 gap-y-3 text-sm">
           <span className="text-slate-500">Status</span>
-          <select className="input" disabled={ro} value={task.statusId} onChange={(e) => patch.mutate({ statusId: e.target.value })}>
+          <select className="input" disabled={ro} value={task.statusId} onChange={(e) => {
+            const toDone = statuses.find((s) => s.id === e.target.value)?.category === "done";
+            const open = d.blockedBy.filter((b) => !b.done).length;
+            if (toDone && !task.completedAt && open > 0 && !confirm(`This task is still blocked by ${open} unfinished task(s). Mark it done anyway?`)) return;
+            patch.mutate({ statusId: e.target.value });
+          }}>
             {statuses.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
           </select>
           <span className="text-slate-500">Priority</span>
@@ -78,6 +86,7 @@ export default function TaskPanel({ taskId, wid, statuses, canEdit, onClose, onC
           <input type="date" className="input" disabled={ro} value={task.startDate ?? ""} onChange={(e) => patch.mutate({ startDate: e.target.value || null })} />
           <span className="text-slate-500">Due date</span>
           <input type="date" className="input" disabled={ro} value={task.dueDate ?? ""} onChange={(e) => patch.mutate({ dueDate: e.target.value || null })} />
+          <ScheduleSection task={task} canEdit={canEdit} patch={(b) => patch.mutate(b)} />
           <span className="self-start pt-1 text-slate-500">Assignees</span>
           <div className="flex flex-wrap gap-1.5">
             {members.data?.members.filter((m) => m.role !== "guest").map((m) => {
@@ -92,7 +101,7 @@ export default function TaskPanel({ taskId, wid, statuses, canEdit, onClose, onC
 
         <div>
           <label className="mb-1 block text-sm font-medium" htmlFor="desc">Description</label>
-          <textarea id="desc" className="input min-h-28" readOnly={ro} value={desc} placeholder="Add details…" onChange={(e) => setDesc(e.target.value)}
+          <textarea id="desc" className="input min-h-28" readOnly={ro} value={desc} placeholder="Add detailsâ€¦" onChange={(e) => setDesc(e.target.value)}
             onBlur={() => desc !== task.description && patch.mutate({ description: desc })} />
         </div>
 
@@ -122,7 +131,7 @@ export default function TaskPanel({ taskId, wid, statuses, canEdit, onClose, onC
               <li key={c.id} className="group flex items-center gap-2 text-sm">
                 <input type="checkbox" disabled={ro} checked={c.done} onChange={(e) => patchItem.mutate({ id: c.id, b: { done: e.target.checked } })} aria-label={c.text} />
                 <span className={`flex-1 ${c.done ? "text-slate-400 line-through" : ""}`}>{c.text}</span>
-                {!ro && <button className="invisible text-slate-400 hover:text-red-600 group-hover:visible" onClick={() => delItem.mutate(c.id)} aria-label={`Delete ${c.text}`}>✕</button>}
+                {!ro && <button className="invisible text-slate-400 hover:text-red-600 group-hover:visible" onClick={() => delItem.mutate(c.id)} aria-label={`Delete ${c.text}`}>âœ•</button>}
               </li>
             ))}
           </ul>
@@ -131,7 +140,12 @@ export default function TaskPanel({ taskId, wid, statuses, canEdit, onClose, onC
           </form>}
         </div>
 
+        <FieldsSection taskId={taskId} fields={listQ.data?.fields ?? []} values={d.fieldValues} members={members.data?.members ?? []} canEdit={canEdit} onChange={done} fail={fail} />
+        <DependenciesSection taskId={taskId} detail={d} candidates={listQ.data?.tasks ?? []} canEdit={canEdit} onChange={done} fail={fail} openTask={(id) => setParams({ task: id })} />
+        <TimeSection task={task} wid={wid} canEdit={canEdit} onChange={done} fail={fail} isAdmin={isAdmin} />
         <Comments taskId={taskId} members={members.data?.members ?? []} canEdit={canEdit} isAdmin={isAdmin} />
+
+        <ActivitySection taskId={taskId} statuses={statuses} members={members.data?.members ?? []} refreshKey={task.updatedAt + d.blockedBy.length + d.checklist.length} />
 
         {!ro && <button className="btn-danger" onClick={() => confirm("Delete this task and its subtasks?") && del.mutate()}>Delete task</button>}
       </div>

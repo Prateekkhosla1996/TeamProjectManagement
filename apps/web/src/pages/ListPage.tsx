@@ -1,7 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+﻿import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { PRIORITIES, type ListDetail, type Priority, type Task } from "@team-pm/shared";
+import { PRIORITIES, type ListDetail, type Priority, type Task, type ViewConfig } from "@team-pm/shared";
+import CalendarView from "../components/CalendarView";
+import FieldsManager from "../components/FieldsManager";
+import FilterBar from "../components/FilterBar";
+import { EMPTY_FILTER, applyFilters } from "../components/filters";
+import { useAuth } from "../auth";
 import Board from "../components/Board";
 import { api } from "../api";
 import { Avatar, PRIORITY_STYLE, StatusChip, formatDate, isOverdue, useRole } from "../components/shared";
@@ -19,23 +24,27 @@ export default function ListPage() {
   const [groupBy, setGroupBy] = useState<GroupBy>("status");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [showStatuses, setShowStatuses] = useState(false);
+  const [showFields, setShowFields] = useState(false);
+  const [filter, setFilter] = useState<ViewConfig>(EMPTY_FILTER);
+  const { user } = useAuth();
   const [error, setError] = useState("");
   const addRef = useRef<HTMLInputElement>(null);
   const taskId = params.get("task");
-  const view = params.get("view") === "board" ? "board" : "list";
+  const viewParam = params.get("view");
+  const view: "list" | "board" | "calendar" = viewParam === "board" || viewParam === "calendar" ? viewParam : "list";
   const openTask = (id: string | null) =>
     setParams((p) => { const n = new URLSearchParams(p); if (id) n.set("task", id); else n.delete("task"); return n; });
-  const setView = (v: "list" | "board") =>
-    setParams((p) => { const n = new URLSearchParams(p); if (v === "board") n.set("view", "board"); else n.delete("view"); return n; });
+  const setView = (v: "list" | "board" | "calendar") =>
+    setParams((p) => { const n = new URLSearchParams(p); if (v !== "list") n.set("view", v); else n.delete("view"); return n; });
 
   const list = useQuery({ queryKey: ["list", lid], queryFn: () => api.list(lid) });
   const members = useQuery({ queryKey: ["members", wid], queryFn: () => api.members(wid) });
   const memberName = useMemo(() => new Map(members.data?.members.map((m) => [m.userId, m.name])), [members.data]);
   const statusById = useMemo(() => new Map(list.data?.statuses.map((s) => [s.id, s])), [list.data]);
 
-  useEffect(() => setSelected(new Set()), [lid]);
+  useEffect(() => { setSelected(new Set()); setFilter(EMPTY_FILTER); }, [lid]);
 
-  const reload = () => { qc.invalidateQueries({ queryKey: ["list", lid] }); qc.invalidateQueries({ queryKey: ["my-tasks"] }); };
+  const reload = () => { qc.invalidateQueries({ queryKey: ["list", lid] }); qc.invalidateQueries({ queryKey: ["my-tasks"] }); qc.invalidateQueries({ queryKey: ["task"] }); };
   const onErr = (e: Error) => setError(e.message);
   const create = useMutation({ mutationFn: (b: object) => api.createTask(lid, b), onSuccess: reload, onError: onErr });
   const patch = useMutation({ mutationFn: (v: { id: string; b: object }) => api.patchTask(v.id, v.b), onSuccess: reload, onError: onErr });
@@ -52,6 +61,16 @@ export default function ListPage() {
     onSettled: reload,
   });
 
+  const saveView = useMutation({
+    mutationFn: (v: { name: string; shared: boolean }) => api.createView(lid, { name: v.name, config: filter, shared: v.shared }),
+    onSuccess: reload, onError: onErr,
+  });
+  const removeView = useMutation({ mutationFn: (id: string) => api.deleteView(id), onSuccess: reload, onError: onErr });
+  const reschedule = useMutation({
+    mutationFn: (v: { id: string; date: string | null }) => api.patchTask(v.id, { dueDate: v.date }),
+    onSuccess: reload, onError: onErr,
+  });
+
   // Keyboard shortcuts: "c" focuses quick-add, Esc closes the panel.
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
@@ -64,24 +83,33 @@ export default function ListPage() {
     return () => window.removeEventListener("keydown", h);
   }, [canEdit, taskId]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const filtered = useMemo(() => applyFilters(list.data?.tasks ?? [], filter), [list.data, filter]);
   const groups = useMemo(() => {
     const d = list.data;
     if (!d) return [];
-    if (groupBy === "status") return d.statuses.map((s) => ({ key: s.id, label: s.name, color: s.color, tasks: d.tasks.filter((t) => t.statusId === s.id), statusId: s.id }));
+    const all = filtered;
+    if (groupBy === "status") return d.statuses.map((s) => ({ key: s.id, label: s.name, color: s.color, tasks: all.filter((t) => t.statusId === s.id), statusId: s.id }));
     if (groupBy === "priority") {
-      return [...PRIORITIES].reverse().map((p) => ({ key: p, label: p[0].toUpperCase() + p.slice(1), color: "#64748b", tasks: d.tasks.filter((t) => t.priority === p), statusId: undefined as string | undefined }));
+      return [...PRIORITIES].reverse().map((p) => ({ key: p, label: p[0].toUpperCase() + p.slice(1), color: "#64748b", tasks: all.filter((t) => t.priority === p), statusId: undefined as string | undefined }));
     }
-    const ids = [...new Set(d.tasks.flatMap((t) => t.assigneeIds))];
+    const ids = [...new Set(all.flatMap((t) => t.assigneeIds))];
     return [
-      ...ids.map((id) => ({ key: id, label: memberName.get(id) ?? "Unknown", color: "#6366f1", tasks: d.tasks.filter((t) => t.assigneeIds.includes(id)), statusId: undefined as string | undefined })),
-      { key: "none", label: "Unassigned", color: "#94a3b8", tasks: d.tasks.filter((t) => !t.assigneeIds.length), statusId: undefined as string | undefined },
+      ...ids.map((id) => ({ key: id, label: memberName.get(id) ?? "Unknown", color: "#6366f1", tasks: all.filter((t) => t.assigneeIds.includes(id)), statusId: undefined as string | undefined })),
+      { key: "none", label: "Unassigned", color: "#94a3b8", tasks: all.filter((t) => !t.assigneeIds.length), statusId: undefined as string | undefined },
     ];
-  }, [list.data, groupBy, memberName]);
+  }, [list.data, groupBy, memberName, filtered]);
 
-  if (list.isLoading) return <div className="p-6 text-slate-500">Loading…</div>;
+  if (list.isLoading) return <div className="p-6 text-slate-500">Loadingâ€¦</div>;
   if (list.error) return <div className="p-6 text-red-600">{(list.error as Error).message}</div>;
   const d = list.data!;
 
+  /** Warn before finishing a task that still has unfinished blockers. */
+  const confirmUnblocked = (taskId: string, statusId: string) => {
+    const task = d.tasks.find((x) => x.id === taskId);
+    const done = d.statuses.find((s) => s.id === statusId)?.category === "done";
+    return !(task && done && !task.completedAt && task.blockedCount > 0)
+      || confirm(`"${task.title}" is still blocked by ${task.blockedCount} unfinished task(s). Mark it done anyway?`);
+  };
   const toggle = (id: string) => setSelected((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
   const bulk = async (b: object | "delete") => {
     try {
@@ -97,7 +125,7 @@ export default function ListPage() {
         <header className="sticky top-0 z-10 flex flex-wrap items-center gap-3 border-b border-slate-200 bg-slate-50/95 px-6 py-3 backdrop-blur">
           <h1 className="mr-auto text-xl font-semibold">{d.list.name}</h1>
           <div className="flex rounded-md bg-slate-200 p-0.5 text-sm" role="tablist" aria-label="View">
-            {(["list", "board"] as const).map((v) => (
+            {(["list", "board", "calendar"] as const).map((v) => (
               <button key={v} role="tab" aria-selected={view === v} onClick={() => setView(v)}
                 className={`rounded px-3 py-1 capitalize ${view === v ? "bg-white font-medium shadow-sm" : "text-slate-600"}`}>{v}</button>
             ))}
@@ -110,6 +138,7 @@ export default function ListPage() {
             </label>
           )}
           {(role === "owner" || role === "admin") && <button className="btn-ghost" onClick={() => setShowStatuses(true)}>Statuses</button>}
+          {(role === "owner" || role === "admin") && <button className="btn-ghost" onClick={() => setShowFields(true)}>Fields</button>}
           {canEdit && (
             <form className="flex gap-2" onSubmit={(e) => {
               e.preventDefault();
@@ -121,6 +150,9 @@ export default function ListPage() {
             </form>
           )}
         </header>
+        <FilterBar filter={filter} onChange={setFilter} statuses={d.statuses} members={members.data?.members ?? []} views={d.views}
+          currentUserId={user?.id} isAdmin={role === "owner" || role === "admin"} canSave={canEdit}
+          onSave={(name, shared) => saveView.mutate({ name, shared })} onDeleteView={(id) => removeView.mutate(id)} />
 
         {error && <p role="alert" className="mx-6 mt-3 text-sm text-red-600">{error}</p>}
         {d.truncated && (
@@ -133,10 +165,10 @@ export default function ListPage() {
           <div className="sticky top-[57px] z-10 mx-6 mt-3 flex flex-wrap items-center gap-2 rounded-lg bg-indigo-600 px-3 py-2 text-sm text-white">
             <strong>{selected.size} selected</strong>
             <select className="rounded bg-white/15 px-2 py-1" defaultValue="" onChange={(e) => e.target.value && bulk({ statusId: e.target.value })} aria-label="Set status">
-              <option value="" disabled>Set status…</option>{d.statuses.map((s) => <option className="text-black" key={s.id} value={s.id}>{s.name}</option>)}
+              <option value="" disabled>Set statusâ€¦</option>{d.statuses.map((s) => <option className="text-black" key={s.id} value={s.id}>{s.name}</option>)}
             </select>
             <select className="rounded bg-white/15 px-2 py-1" defaultValue="" onChange={(e) => e.target.value && bulk({ assigneeIds: e.target.value === "none" ? [] : [e.target.value] })} aria-label="Set assignee">
-              <option value="" disabled>Assign…</option><option className="text-black" value="none">Unassigned</option>
+              <option value="" disabled>Assignâ€¦</option><option className="text-black" value="none">Unassigned</option>
               {members.data?.members.map((m) => <option className="text-black" key={m.userId} value={m.userId}>{m.name}</option>)}
             </select>
             <input type="date" className="rounded bg-white/15 px-2 py-1" aria-label="Set due date" onChange={(e) => e.target.value && bulk({ dueDate: e.target.value })} />
@@ -146,9 +178,11 @@ export default function ListPage() {
         )}
 
         {view === "board" ? (
-          <Board statuses={d.statuses} tasks={d.tasks} names={memberName} canEdit={canEdit} activeId={taskId}
+          <Board statuses={d.statuses} tasks={filtered} names={memberName} canEdit={canEdit} activeId={taskId}
             onOpen={openTask} onAdd={(statusId, title) => create.mutate({ title, statusId })}
-            onMove={(id, statusId, position) => move.mutate({ id, statusId, position })} />
+            onMove={(id, statusId, position) => { if (confirmUnblocked(id, statusId)) move.mutate({ id, statusId, position }); }} />
+        ) : view === "calendar" ? (
+          <CalendarView tasks={filtered} canEdit={canEdit} activeId={taskId} onOpen={openTask} onReschedule={(id, date) => reschedule.mutate({ id, date })} />
         ) : (
         <div className="space-y-6 p-6">
           {groups.map((g) => (
@@ -163,7 +197,7 @@ export default function ListPage() {
                   <TaskRow key={t.id} task={t} selected={selected.has(t.id)} canEdit={canEdit}
                     onSelect={() => toggle(t.id)} onOpen={() => openTask(t.id)} active={t.id === taskId}
                     status={statusById.get(t.statusId)} statuses={d.statuses} names={memberName}
-                    onStatus={(statusId) => patch.mutate({ id: t.id, b: { statusId } })} />
+                    onStatus={(statusId) => { if (confirmUnblocked(t.id, statusId)) patch.mutate({ id: t.id, b: { statusId } }); }} />
                 ))}
                 {canEdit && groupBy === "status" && (
                   <QuickAdd onAdd={(title) => create.mutate({ title, statusId: g.statusId })} />
@@ -176,6 +210,7 @@ export default function ListPage() {
       </section>
 
       {taskId && <TaskPanel key={taskId} taskId={taskId} wid={wid} statuses={d.statuses} canEdit={canEdit} onClose={() => openTask(null)} onChange={reload} />}
+      {showFields && <FieldsManager list={d} onClose={() => setShowFields(false)} onChange={reload} />}
       {showStatuses && <StatusEditor list={d} onClose={() => setShowStatuses(false)} onChange={reload} />}
     </div>
   );
@@ -203,6 +238,8 @@ function TaskRow(p: {
       <button className="min-w-0 flex-1 truncate text-left" onClick={p.onOpen}>
         <span className={t.completedAt ? "text-slate-400 line-through" : ""}>{t.title}</span>
         {t.subtaskCount > 0 && <span className="ml-2 text-xs text-slate-500">{t.subtaskDone}/{t.subtaskCount}</span>}
+        {t.blockedCount > 0 && <span className="chip ml-2 bg-red-50 text-red-700" title="Waiting on other tasks">Blocked</span>}
+        {t.recurrence && <span className="ml-2 text-xs text-slate-500" title={`Repeats ${t.recurrence}`}>↻</span>}
       </button>
       {p.canEdit ? (
         <select className="rounded border border-transparent bg-transparent text-xs hover:border-slate-300" value={t.statusId} onChange={(e) => p.onStatus(e.target.value)} aria-label="Status">

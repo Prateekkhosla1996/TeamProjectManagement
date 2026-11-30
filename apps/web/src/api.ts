@@ -1,4 +1,4 @@
-import type { Comment, ListDetail, Member, NotificationItem, SearchResult, SpaceNode, Task, TaskDetail, User, Workspace } from "@team-pm/shared";
+import type { ActivityItem, TimeEntry, ViewConfig, Comment, ListDetail, Member, NotificationItem, SearchResult, SpaceNode, Task, TaskDetail, User, Workspace } from "@team-pm/shared";
 
 const TOKEN_KEY = "teampm.token";
 export const getToken = () => localStorage.getItem(TOKEN_KEY);
@@ -56,6 +56,21 @@ export const api = {
   notifications: (wid: string) => req<{ unread: number; notifications: NotificationItem[] }>("GET", `/workspaces/${wid}/notifications`),
   markRead: (wid: string, ids?: string[]) => req("POST", `/workspaces/${wid}/notifications/read`, ids ? { ids } : {}),
   search: (wid: string, q: string) => req<{ results: SearchResult[] }>("GET", `/workspaces/${wid}/search?q=${encodeURIComponent(q)}`),
+  createField: (listId: string, b: object) => req<{ id: string }>("POST", `/lists/${listId}/fields`, b),
+  patchField: (id: string, b: object) => req("PATCH", `/fields/${id}`, b),
+  deleteField: (id: string) => req("DELETE", `/fields/${id}`),
+  setFieldValue: (taskId: string, fieldId: string, value: string | null) => req("PUT", `/tasks/${taskId}/fields/${fieldId}`, { value }),
+  addDependency: (taskId: string, blockedById: string) => req("POST", `/tasks/${taskId}/dependencies`, { blockedById }),
+  removeDependency: (taskId: string, blockedById: string) => req("DELETE", `/tasks/${taskId}/dependencies/${blockedById}`),
+  timeEntries: (taskId: string) => req<{ entries: TimeEntry[] }>("GET", `/tasks/${taskId}/time`),
+  addTime: (taskId: string, b: { durationSec: number; note?: string }) => req("POST", `/tasks/${taskId}/time`, b),
+  startTimer: (taskId: string) => req("POST", `/tasks/${taskId}/time/start`, {}),
+  stopTimer: (id: string) => req("POST", `/time/${id}/stop`, {}),
+  deleteTime: (id: string) => req("DELETE", `/time/${id}`),
+  runningTimer: (wid: string) => req<{ running: { id: string; taskId: string; taskTitle: string; listId: string; startedAt: string } | null }>("GET", `/workspaces/${wid}/timer`),
+  createView: (listId: string, b: { name: string; config: ViewConfig; shared: boolean }) => req<{ id: string }>("POST", `/lists/${listId}/views`, b),
+  deleteView: (id: string) => req("DELETE", `/views/${id}`),
+  activity: (taskId: string) => req<{ events: ActivityItem[] }>("GET", `/tasks/${taskId}/activity`),
   addChecklist: (taskId: string, text: string) => req("POST", `/tasks/${taskId}/checklist`, { text }),
   patchChecklist: (id: string, b: object) => req("PATCH", `/checklist/${id}`, b),
   deleteChecklist: (id: string) => req("DELETE", `/checklist/${id}`),

@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+﻿import { useEffect, useState } from "react";
 import SearchModal from "../components/SearchModal";
+import { Elapsed } from "../components/TaskExtras";
 import { NavLink, Outlet, useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
@@ -18,6 +19,9 @@ export default function Layout() {
   const [searching, setSearching] = useState(false);
   const notes = useQuery({ queryKey: ["notifications", wid], queryFn: () => api.notifications(wid), enabled: !!ws, refetchInterval: 30_000 });
   const unread = notes.data?.unread ?? 0;
+  const timer = useQuery({ queryKey: ["timer", wid], queryFn: () => api.runningTimer(wid), enabled: !!ws, refetchInterval: 60_000 });
+  const running = timer.data?.running;
+  const stopTimer = useMutation({ mutationFn: (id: string) => api.stopTimer(id), onSuccess: () => { qc.invalidateQueries({ queryKey: ["timer", wid] }); qc.invalidateQueries({ queryKey: ["time"] }); qc.invalidateQueries({ queryKey: ["task"] }); } });
 
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
@@ -83,6 +87,12 @@ export default function Layout() {
             </div>
           ))}
         </nav>
+        {running && (
+          <div className="border-t border-slate-200 bg-indigo-50 px-3 py-2 text-xs" role="status" aria-label="Running timer">
+            <div className="truncate text-indigo-900">⏱ <button className="hover:underline" onClick={() => nav(`/w/${wid}/l/${running.listId}?task=${running.taskId}`)}>{running.taskTitle}</button></div>
+            <div className="mt-1 flex items-center justify-between"><Elapsed since={running.startedAt} /><button className="rounded px-2 py-0.5 text-red-700 hover:bg-red-100" onClick={() => stopTimer.mutate(running.id)}>Stop</button></div>
+          </div>
+        )}
         <div className="flex items-center justify-between border-t border-slate-200 px-3 py-2 text-sm">
           <div className="min-w-0"><div className="truncate font-medium">{user?.name}</div><div className="text-xs capitalize text-slate-500">{ws.role}</div></div>
           <NavLink to={`/w/${wid}/account`} className="btn-ghost" aria-label="Account settings">Account</NavLink>

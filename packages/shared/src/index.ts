@@ -6,6 +6,9 @@ export type Role = (typeof ROLES)[number];
 export const PRIORITIES = ["none", "low", "normal", "high", "urgent"] as const;
 export type Priority = (typeof PRIORITIES)[number];
 
+export const RECURRENCES = ["daily", "weekly", "monthly"] as const;
+export type Recurrence = (typeof RECURRENCES)[number];
+
 export const STATUS_CATEGORIES = ["todo", "active", "done"] as const;
 export type StatusCategory = (typeof STATUS_CATEGORIES)[number];
 
@@ -68,6 +71,46 @@ export const patchTaskSchema = z.object({
   assigneeIds: z.array(z.string()).max(20).optional(),
   listId: z.string().optional(),
   position: z.number().optional(),
+  estimateMin: z.number().int().min(0).max(100_000).nullable().optional(),
+  recurrence: z.enum(RECURRENCES).nullable().optional(),
+});
+
+// ---------- v1.1: custom fields, dependencies, time, views ----------
+export const FIELD_TYPES = ["text", "number", "dropdown", "date", "checkbox", "url", "person"] as const;
+export type FieldType = (typeof FIELD_TYPES)[number];
+
+export const createFieldSchema = z.object({
+  name: z.string().trim().min(1).max(60),
+  type: z.enum(FIELD_TYPES),
+  options: z.array(z.string().trim().min(1).max(60)).max(30).optional(),
+});
+export const patchFieldSchema = z.object({
+  name: z.string().trim().min(1).max(60).optional(),
+  options: z.array(z.string().trim().min(1).max(60)).max(30).optional(),
+  position: z.number().optional(),
+});
+export const setFieldValueSchema = z.object({ value: z.string().max(1000).nullable() });
+
+export const dependencySchema = z.object({ blockedById: z.string().min(1) });
+
+export const manualTimeSchema = z.object({
+  durationSec: z.number().int().min(60).max(7 * 86400),
+  note: z.string().trim().max(300).optional(),
+  startedAt: z.string().datetime().optional(),
+});
+
+export const viewConfigSchema = z.object({
+  statusIds: z.array(z.string()).max(50).default([]),
+  assigneeIds: z.array(z.string()).max(50).default([]), // "none" means unassigned
+  priorities: z.array(z.enum(PRIORITIES)).max(5).default([]),
+  due: z.enum(["", "overdue", "week", "none"]).default(""),
+  text: z.string().max(100).default(""),
+});
+export type ViewConfig = z.infer<typeof viewConfigSchema>;
+export const createViewSchema = z.object({
+  name: z.string().trim().min(1).max(60),
+  config: viewConfigSchema,
+  shared: z.boolean().default(false),
 });
 
 export const checklistItemSchema = z.object({ text: z.string().trim().min(1).max(300) });
@@ -84,6 +127,23 @@ export const patchCommentSchema = z.object({ body: z.string().trim().min(1).max(
 
 export const NOTIFICATION_TYPES = ["assigned", "mentioned", "comment", "due_soon", "overdue"] as const;
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
+
+// ---------- helpers shared by client and tests ----------
+/** "1h 30m", "90m", "1.5h", "45" (minutes) -> seconds, or null if it cannot be read. */
+export function parseDuration(input: string): number | null {
+  const s = input.trim().toLowerCase();
+  if (!s) return null;
+  if (/^\d+(\.\d+)?$/.test(s)) return Math.round(parseFloat(s) * 60);
+  const m = /^(?:(\d+(?:\.\d+)?)\s*h(?:ours?|rs?)?)?\s*(?:(\d+(?:\.\d+)?)\s*m(?:in(?:ute)?s?)?)?$/.exec(s);
+  if (!m || (m[1] === undefined && m[2] === undefined)) return null;
+  return Math.round((parseFloat(m[1] ?? "0") * 60 + parseFloat(m[2] ?? "0")) * 60);
+}
+export function formatDuration(totalSec: number): string {
+  const mins = Math.round(totalSec / 60);
+  if (mins < 1) return totalSec > 0 ? "<1m" : "0m";
+  const h = Math.floor(mins / 60), m = mins % 60;
+  return h ? (m ? `${h}h ${m}m` : `${h}h`) : `${m}m`;
+}
 
 // ---------- response types ----------
 export interface Comment { id: string; taskId: string; authorId: string; authorName: string; body: string; createdAt: string; editedAt: string | null }
@@ -116,6 +176,33 @@ export interface Task {
   completedAt: string | null;
   subtaskCount: number;
   subtaskDone: number;
+  estimateMin: number | null;
+  recurrence: Recurrence | null;
+  /** Number of blocking tasks that are not done yet. */
+  blockedCount: number;
+  trackedSec: number;
 }
-export interface ListDetail { list: ListInfo & { workspaceId: string }; statuses: Status[]; tasks: Task[]; truncated?: boolean; total?: number }
-export interface TaskDetail { task: Task; checklist: ChecklistItem[]; subtasks: Task[] }
+export interface CustomField { id: string; listId: string; name: string; type: FieldType; options: string[]; position: number }
+export interface SavedView { id: string; listId: string; ownerId: string; name: string; config: ViewConfig; shared: boolean }
+export interface TimeEntry { id: string; taskId: string; userId: string; userName: string; startedAt: string; durationSec: number | null; note: string }
+export interface ActivityItem { id: string; actorName: string; action: string; detail: Record<string, unknown> | null; createdAt: string }
+export interface TaskRef { id: string; title: string; done: boolean }
+export interface ListDetail {
+  list: ListInfo & { workspaceId: string };
+  statuses: Status[];
+  tasks: Task[];
+  truncated?: boolean;
+  total?: number;
+  fields: CustomField[];
+  /** taskId -> fieldId -> value */
+  values: Record<string, Record<string, string>>;
+  views: SavedView[];
+}
+export interface TaskDetail {
+  task: Task;
+  checklist: ChecklistItem[];
+  subtasks: Task[];
+  fieldValues: Record<string, string>;
+  blockedBy: TaskRef[];
+  blocking: TaskRef[];
+}

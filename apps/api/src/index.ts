@@ -5,6 +5,14 @@ import {
   DEFAULT_STATUSES,
   MAX_LIST_TASKS,
   changePasswordSchema,
+  createFieldSchema,
+  createViewSchema,
+  dependencySchema,
+  manualTimeSchema,
+  patchFieldSchema,
+  setFieldValueSchema,
+  viewConfigSchema,
+  type Recurrence,
   checklistItemSchema,
   createCommentSchema,
   createInviteSchema,
@@ -146,12 +154,16 @@ interface TaskRow {
   priority: string; start_date: string | null; due_date: string | null; position: number;
   created_at: string; updated_at: string; completed_at: string | null;
   assignees: string | null; sub_count: number; sub_done: number;
+  estimate_min: number | null; recurrence: Recurrence | null; blocked_count: number; tracked_sec: number;
 }
 const TASK_SELECT = `
   SELECT t.*,
     (SELECT group_concat(user_id) FROM task_assignees WHERE task_id = t.id) AS assignees,
     (SELECT count(*) FROM tasks s WHERE s.parent_id = t.id) AS sub_count,
-    (SELECT count(*) FROM tasks s JOIN statuses st ON st.id = s.status_id WHERE s.parent_id = t.id AND st.category = 'done') AS sub_done
+    (SELECT count(*) FROM tasks s JOIN statuses st ON st.id = s.status_id WHERE s.parent_id = t.id AND st.category = 'done') AS sub_done,
+    (SELECT count(*) FROM task_dependencies d JOIN tasks bt ON bt.id = d.blocked_by_id JOIN statuses bs ON bs.id = bt.status_id
+       WHERE d.task_id = t.id AND bs.category != 'done') AS blocked_count,
+    (SELECT COALESCE(SUM(duration_sec), 0) FROM time_entries WHERE task_id = t.id) AS tracked_sec
   FROM tasks t`;
 const mapTask = (r: TaskRow) => ({
   id: r.id, listId: r.list_id, parentId: r.parent_id, title: r.title, description: r.description, statusId: r.status_id,
@@ -159,8 +171,26 @@ const mapTask = (r: TaskRow) => ({
   assigneeIds: r.assignees ? r.assignees.split(",") : [],
   createdAt: r.created_at, updatedAt: r.updated_at, completedAt: r.completed_at,
   subtaskCount: r.sub_count, subtaskDone: r.sub_done,
+  estimateMin: r.estimate_min, recurrence: r.recurrence, blockedCount: r.blocked_count, trackedSec: r.tracked_sec,
 });
+
+/** Next occurrence of a YYYY-MM-DD date for a recurring task (monthly clamps to month end). */
+export function addInterval(date: string, rec: Recurrence): string {
+  const d = new Date(date + "T00:00:00Z");
+  if (rec === "daily") d.setUTCDate(d.getUTCDate() + 1);
+  else if (rec === "weekly") d.setUTCDate(d.getUTCDate() + 7);
+  else {
+    const day = d.getUTCDate();
+    const lastOfNext = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 2, 0)).getUTCDate();
+    d.setUTCDate(1);
+    d.setUTCMonth(d.getUTCMonth() + 1);
+    d.setUTCDate(Math.min(day, lastOfNext));
+  }
+  return d.toISOString().slice(0, 10);
+}
 const mapStatus = (r: any) => ({ id: r.id, listId: r.list_id, name: r.name, category: r.category, color: r.color, position: r.position });
+const mapField = (r: any) => ({ id: r.id, listId: r.list_id, name: r.name, type: r.type, options: JSON.parse(r.options || "[]") as string[], position: r.position });
+const mapView = (r: any) => ({ id: r.id, listId: r.list_id, ownerId: r.owner_id, name: r.name, config: JSON.parse(r.config), shared: !!r.shared });
 const mapList = (r: any) => ({ id: r.id, spaceId: r.space_id, name: r.name, position: r.position });
 
 function seedStatuses(c: AppCtx, listId: string) {
@@ -365,21 +395,29 @@ app.get("/api/lists/:id", async (c: AppCtx) => {
   const l = await one<any>(c, "SELECT * FROM lists WHERE id = ?", param(c, "id"));
   await need(c, l.workspace_id);
   // Open work first, capped so one huge list cannot make the page or the free-tier row budget explode.
-  const [statuses, tasks, total] = await c.env.DB.batch([
+  const [statuses, tasks, total, fields, values, views] = await c.env.DB.batch([
     c.env.DB.prepare("SELECT * FROM statuses WHERE list_id = ? ORDER BY position").bind(l.id),
     c.env.DB.prepare(
       `${TASK_SELECT} JOIN statuses ls ON ls.id = t.status_id WHERE t.list_id = ? AND t.parent_id IS NULL
        ORDER BY (ls.category = 'done'), t.position LIMIT ?`,
     ).bind(l.id, MAX_LIST_TASKS),
     c.env.DB.prepare("SELECT count(*) AS n FROM tasks WHERE list_id = ? AND parent_id IS NULL").bind(l.id),
+    c.env.DB.prepare("SELECT * FROM custom_fields WHERE list_id = ? ORDER BY position").bind(l.id),
+    c.env.DB.prepare("SELECT v.task_id, v.field_id, v.value FROM custom_field_values v JOIN tasks t ON t.id = v.task_id WHERE t.list_id = ? AND t.parent_id IS NULL").bind(l.id),
+    c.env.DB.prepare("SELECT * FROM saved_views WHERE list_id = ? AND (shared = 1 OR owner_id = ?) ORDER BY name").bind(l.id, c.get("userId")),
   ]);
   const n = (total.results[0] as { n: number }).n;
+  const valueMap: Record<string, Record<string, string>> = {};
+  for (const v of values.results as any[]) (valueMap[v.task_id] ??= {})[v.field_id] = v.value;
   return c.json({
     list: { ...mapList(l), workspaceId: l.workspace_id },
     statuses: (statuses.results as any[]).map(mapStatus),
     tasks: (tasks.results as unknown as TaskRow[]).map(mapTask).sort((a, b) => a.position - b.position),
     truncated: n > MAX_LIST_TASKS,
     total: n,
+    fields: (fields.results as any[]).map(mapField),
+    values: valueMap,
+    views: (views.results as any[]).map(mapView),
   });
 });
 
@@ -472,14 +510,27 @@ app.post("/api/lists/:id/tasks", async (c: AppCtx) => {
 app.get("/api/tasks/:id", async (c: AppCtx) => {
   const t = await loadTask(c, param(c, "id"));
   await need(c, t.workspace_id);
-  const [checklist, subtasks] = await c.env.DB.batch([
+  const [checklist, subtasks, fieldValues, blockedBy, blocking] = await c.env.DB.batch([
     c.env.DB.prepare("SELECT * FROM checklist_items WHERE task_id = ? ORDER BY position").bind(t.id),
     c.env.DB.prepare(`${TASK_SELECT} WHERE t.parent_id = ? ORDER BY t.position`).bind(t.id),
+    c.env.DB.prepare("SELECT field_id, value FROM custom_field_values WHERE task_id = ?").bind(t.id),
+    c.env.DB.prepare(
+      `SELECT b.id, b.title, (s.category = 'done') AS done FROM task_dependencies d JOIN tasks b ON b.id = d.blocked_by_id
+       JOIN statuses s ON s.id = b.status_id WHERE d.task_id = ? ORDER BY b.title`,
+    ).bind(t.id),
+    c.env.DB.prepare(
+      `SELECT b.id, b.title, (s.category = 'done') AS done FROM task_dependencies d JOIN tasks b ON b.id = d.task_id
+       JOIN statuses s ON s.id = b.status_id WHERE d.blocked_by_id = ? ORDER BY b.title`,
+    ).bind(t.id),
   ]);
+  const ref = (r: any) => ({ id: r.id, title: r.title, done: !!r.done });
   return c.json({
     task: mapTask(t),
     checklist: (checklist.results as any[]).map((r) => ({ id: r.id, taskId: r.task_id, text: r.text, done: !!r.done, position: r.position })),
     subtasks: (subtasks.results as unknown as TaskRow[]).map(mapTask),
+    fieldValues: Object.fromEntries((fieldValues.results as any[]).map((r) => [r.field_id, r.value])),
+    blockedBy: (blockedBy.results as any[]).map(ref),
+    blocking: (blocking.results as any[]).map(ref),
   });
 });
 
@@ -511,6 +562,8 @@ app.patch("/api/tasks/:id", async (c: AppCtx) => {
     }
     const pos = await c.env.DB.prepare("SELECT COALESCE(MAX(position),0)+1000 AS p FROM tasks WHERE list_id = ?").bind(listId).first<{ p: number }>();
     b.position = b.position ?? pos!.p;
+    // Custom fields belong to a list, so values do not travel with the task.
+    stmts.push(c.env.DB.prepare("DELETE FROM custom_field_values WHERE task_id = ? OR task_id IN (SELECT id FROM tasks WHERE parent_id = ?)").bind(t.id, t.id));
   } else if (b.statusId) {
     const ok = await c.env.DB.prepare("SELECT id FROM statuses WHERE id = ? AND list_id = ?").bind(b.statusId, t.list_id).first();
     if (!ok) throw new HTTPException(400, { message: "Invalid status" });
@@ -529,19 +582,48 @@ app.patch("/api/tasks/:id", async (c: AppCtx) => {
   const cat = await c.env.DB.prepare("SELECT category FROM statuses WHERE id = ?").bind(statusId).first<{ category: string }>();
   const completedAt = cat?.category === "done" ? (t.completed_at ?? now()) : null;
 
+  const dueDate = b.dueDate === undefined ? t.due_date : b.dueDate;
+  const startDate = b.startDate === undefined ? t.start_date : b.startDate;
+  const recurrence = b.recurrence === undefined ? t.recurrence : b.recurrence;
+  if (recurrence && !dueDate) throw new HTTPException(400, { message: "A recurring task needs a due date" });
+
   stmts.push(
     c.env.DB.prepare(
       `UPDATE tasks SET title = ?, description = ?, status_id = ?, list_id = ?, priority = ?, start_date = ?, due_date = ?,
-         position = ?, completed_at = ?, updated_at = ? WHERE id = ?`,
+         position = ?, completed_at = ?, updated_at = ?, estimate_min = ?, recurrence = ? WHERE id = ?`,
     ).bind(
       b.title ?? t.title, b.description ?? t.description, statusId, listId, b.priority ?? t.priority,
-      b.startDate === undefined ? t.start_date : b.startDate, b.dueDate === undefined ? t.due_date : b.dueDate,
-      b.position ?? t.position, completedAt, now(), t.id,
+      startDate, dueDate, b.position ?? t.position, completedAt, now(),
+      b.estimateMin === undefined ? t.estimate_min : b.estimateMin, recurrence, t.id,
     ),
     logActivity(c, t.workspace_id, "task", t.id, "updated", b),
   );
+
+  // Completing a recurring task schedules the next occurrence (only on the not-done -> done transition).
+  let spawnedId: string | null = null;
+  if (cat?.category === "done" && !t.completed_at && recurrence && dueDate && !t.parent_id) {
+    spawnedId = uid();
+    const first = await c.env.DB.prepare("SELECT id FROM statuses WHERE list_id = ? ORDER BY position LIMIT 1").bind(listId).first<{ id: string }>();
+    const pos = await c.env.DB.prepare("SELECT COALESCE(MAX(position),0)+1000 AS p FROM tasks WHERE list_id = ?").bind(listId).first<{ p: number }>();
+    stmts.push(
+      c.env.DB.prepare(
+        `INSERT INTO tasks (id, workspace_id, list_id, title, description, status_id, priority, start_date, due_date, position, created_by, estimate_min, recurrence)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      ).bind(
+        spawnedId, t.workspace_id, listId, b.title ?? t.title, b.description ?? t.description, first!.id, b.priority ?? t.priority,
+        startDate ? addInterval(startDate, recurrence) : null, addInterval(dueDate, recurrence), pos!.p, c.get("userId"),
+        b.estimateMin === undefined ? t.estimate_min : b.estimateMin, recurrence,
+      ),
+      c.env.DB.prepare("INSERT INTO task_assignees (task_id, user_id) SELECT ?, user_id FROM task_assignees WHERE task_id = ?").bind(spawnedId, t.id),
+      c.env.DB.prepare("INSERT INTO task_watchers (task_id, user_id) SELECT ?, user_id FROM task_watchers WHERE task_id = ?").bind(spawnedId, t.id),
+      logActivity(c, t.workspace_id, "task", spawnedId, "created", { recurredFrom: t.id }),
+    );
+    if (b.listId === undefined || b.listId === t.list_id) {
+      stmts.push(c.env.DB.prepare("INSERT INTO custom_field_values (task_id, field_id, value) SELECT ?, field_id, value FROM custom_field_values WHERE task_id = ?").bind(spawnedId, t.id));
+    }
+  }
   await c.env.DB.batch(stmts);
-  return c.json({ task: mapTask(await loadTask(c, t.id)) });
+  return c.json({ task: mapTask(await loadTask(c, t.id)), spawnedId });
 });
 
 app.delete("/api/tasks/:id", async (c: AppCtx) => {
@@ -709,6 +791,194 @@ app.get("/api/workspaces/:wid/search", async (c: AppCtx) => {
       ...(tasks.results as any[]).map((r) => ({ type: "task", taskId: r.id, listId: r.list_id, title: r.title, snippet: r.title.toLowerCase().includes(q.toLowerCase()) ? "" : snip(r.description) })),
       ...(comments.results as any[]).map((r) => ({ type: "comment", taskId: r.task_id, listId: r.list_id, title: r.title, snippet: snip(r.body) })),
     ],
+  });
+});
+
+// ---------- custom fields ----------
+app.post("/api/lists/:id/fields", async (c: AppCtx) => {
+  const l = await one<any>(c, "SELECT * FROM lists WHERE id = ?", param(c, "id"));
+  await need(c, l.workspace_id, "admin");
+  const b = await parse(c, createFieldSchema);
+  if (b.type === "dropdown" && !(b.options?.length)) throw new HTTPException(400, { message: "A dropdown field needs at least one option" });
+  const count = await c.env.DB.prepare("SELECT count(*) AS n FROM custom_fields WHERE list_id = ?").bind(l.id).first<{ n: number }>();
+  if (count!.n >= 25) throw new HTTPException(400, { message: "A list can have at most 25 custom fields" });
+  const id = uid();
+  const pos = await c.env.DB.prepare("SELECT COALESCE(MAX(position),0)+1000 AS p FROM custom_fields WHERE list_id = ?").bind(l.id).first<{ p: number }>();
+  await c.env.DB.prepare("INSERT INTO custom_fields (id, list_id, name, type, options, position) VALUES (?,?,?,?,?,?)")
+    .bind(id, l.id, b.name, b.type, JSON.stringify(b.type === "dropdown" ? b.options : []), pos!.p).run();
+  return c.json({ id }, 201);
+});
+
+app.patch("/api/fields/:id", async (c: AppCtx) => {
+  const f = await one<any>(c, "SELECT f.*, l.workspace_id FROM custom_fields f JOIN lists l ON l.id = f.list_id WHERE f.id = ?", param(c, "id"));
+  await need(c, f.workspace_id, "admin");
+  const b = await parse(c, patchFieldSchema);
+  if (b.options && f.type !== "dropdown") throw new HTTPException(400, { message: "Only dropdown fields have options" });
+  if (b.options && !b.options.length) throw new HTTPException(400, { message: "A dropdown field needs at least one option" });
+  await c.env.DB.prepare("UPDATE custom_fields SET name = ?, options = ?, position = ? WHERE id = ?")
+    .bind(b.name ?? f.name, b.options ? JSON.stringify(b.options) : f.options, b.position ?? f.position, f.id).run();
+  return c.json({ ok: true });
+});
+
+app.delete("/api/fields/:id", async (c: AppCtx) => {
+  const f = await one<any>(c, "SELECT f.*, l.workspace_id FROM custom_fields f JOIN lists l ON l.id = f.list_id WHERE f.id = ?", param(c, "id"));
+  await need(c, f.workspace_id, "admin");
+  await c.env.DB.prepare("DELETE FROM custom_fields WHERE id = ?").bind(f.id).run();
+  return c.json({ ok: true });
+});
+
+app.put("/api/tasks/:id/fields/:fieldId", async (c: AppCtx) => {
+  const t = await loadTask(c, param(c, "id"));
+  await need(c, t.workspace_id, "member");
+  const f = await one<any>(c, "SELECT * FROM custom_fields WHERE id = ? AND list_id = ?", param(c, "fieldId"), t.list_id);
+  const { value } = await parse(c, setFieldValueSchema);
+  if (value === null || value === "") {
+    await c.env.DB.prepare("DELETE FROM custom_field_values WHERE task_id = ? AND field_id = ?").bind(t.id, f.id).run();
+    return c.json({ ok: true });
+  }
+  const bad = (m: string) => new HTTPException(400, { message: m });
+  switch (f.type) {
+    case "number": if (!Number.isFinite(Number(value))) throw bad("Enter a valid number"); break;
+    case "checkbox": if (value !== "true" && value !== "false") throw bad("Invalid checkbox value"); break;
+    case "date": if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) throw bad("Enter a valid date"); break;
+    case "url": if (!/^https?:\/\/[^\s]+$/i.test(value)) throw bad("Enter a URL starting with http:// or https://"); break;
+    case "dropdown": if (!(JSON.parse(f.options) as string[]).includes(value)) throw bad("Choose one of the listed options"); break;
+    case "person": {
+      const m = await c.env.DB.prepare("SELECT 1 AS x FROM memberships WHERE workspace_id = ? AND user_id = ?").bind(t.workspace_id, value).first();
+      if (!m) throw bad("That person is not in this workspace");
+      break;
+    }
+  }
+  await c.env.DB.prepare(
+    "INSERT INTO custom_field_values (task_id, field_id, value) VALUES (?,?,?) ON CONFLICT(task_id, field_id) DO UPDATE SET value = excluded.value",
+  ).bind(t.id, f.id, value).run();
+  return c.json({ ok: true });
+});
+
+// ---------- dependencies ----------
+app.post("/api/tasks/:id/dependencies", async (c: AppCtx) => {
+  const t = await loadTask(c, param(c, "id"));
+  await need(c, t.workspace_id, "member");
+  const { blockedById } = await parse(c, dependencySchema);
+  if (blockedById === t.id) throw new HTTPException(400, { message: "A task cannot block itself" });
+  const other = await one<any>(c, "SELECT id, workspace_id FROM tasks WHERE id = ?", blockedById);
+  if (other.workspace_id !== t.workspace_id) throw new HTTPException(404, { message: "Not found" });
+  // Reject cycles: the proposed blocker must not already depend (transitively) on this task.
+  const cycle = await c.env.DB.prepare(
+    `WITH RECURSIVE anc(id) AS (
+       SELECT blocked_by_id FROM task_dependencies WHERE task_id = ?1
+       UNION SELECT d.blocked_by_id FROM task_dependencies d JOIN anc ON d.task_id = anc.id
+     ) SELECT 1 AS x FROM anc WHERE id = ?2 LIMIT 1`,
+  ).bind(blockedById, t.id).first();
+  if (cycle) throw new HTTPException(400, { message: "That would create a circular dependency" });
+  await c.env.DB.batch([
+    c.env.DB.prepare("INSERT OR IGNORE INTO task_dependencies (task_id, blocked_by_id) VALUES (?,?)").bind(t.id, blockedById),
+    logActivity(c, t.workspace_id, "task", t.id, "dependency_added", { blockedById }),
+  ]);
+  return c.json({ ok: true }, 201);
+});
+
+app.delete("/api/tasks/:id/dependencies/:blockedById", async (c: AppCtx) => {
+  const t = await loadTask(c, param(c, "id"));
+  await need(c, t.workspace_id, "member");
+  await c.env.DB.prepare("DELETE FROM task_dependencies WHERE task_id = ? AND blocked_by_id = ?").bind(t.id, param(c, "blockedById")).run();
+  return c.json({ ok: true });
+});
+
+// ---------- time tracking ----------
+const mapTime = (r: any) => ({ id: r.id, taskId: r.task_id, userId: r.user_id, userName: r.user_name, startedAt: r.started_at, durationSec: r.duration_sec, note: r.note });
+const TIME_SELECT = "SELECT te.*, u.name AS user_name FROM time_entries te JOIN users u ON u.id = te.user_id";
+const secondsSince = (iso: string) => Math.max(60, Math.round((Date.now() - new Date(iso).getTime()) / 1000));
+
+app.get("/api/tasks/:id/time", async (c: AppCtx) => {
+  const t = await loadTask(c, param(c, "id"));
+  await need(c, t.workspace_id);
+  const { results } = await c.env.DB.prepare(`${TIME_SELECT} WHERE te.task_id = ? ORDER BY te.started_at DESC LIMIT 100`).bind(t.id).all();
+  return c.json({ entries: results.map(mapTime) });
+});
+
+app.post("/api/tasks/:id/time", async (c: AppCtx) => {
+  const t = await loadTask(c, param(c, "id"));
+  await need(c, t.workspace_id, "member");
+  const b = await parse(c, manualTimeSchema);
+  const id = uid();
+  await c.env.DB.prepare("INSERT INTO time_entries (id, task_id, workspace_id, user_id, started_at, duration_sec, note) VALUES (?,?,?,?,?,?,?)")
+    .bind(id, t.id, t.workspace_id, c.get("userId"), b.startedAt ?? now(), b.durationSec, b.note ?? "").run();
+  return c.json({ id }, 201);
+});
+
+app.post("/api/tasks/:id/time/start", async (c: AppCtx) => {
+  const t = await loadTask(c, param(c, "id"));
+  await need(c, t.workspace_id, "member");
+  const me = c.get("userId");
+  const running = await c.env.DB.prepare("SELECT id, started_at FROM time_entries WHERE user_id = ? AND duration_sec IS NULL").bind(me).all<any>();
+  const id = uid();
+  await c.env.DB.batch([
+    // One running timer per person: starting a new one stops the old one.
+    ...running.results.map((r) => c.env.DB.prepare("UPDATE time_entries SET duration_sec = ? WHERE id = ?").bind(secondsSince(r.started_at), r.id)),
+    c.env.DB.prepare("INSERT INTO time_entries (id, task_id, workspace_id, user_id, started_at) VALUES (?,?,?,?,?)").bind(id, t.id, t.workspace_id, me, now()),
+  ]);
+  return c.json({ id }, 201);
+});
+
+app.post("/api/time/:id/stop", async (c: AppCtx) => {
+  const e = await one<any>(c, "SELECT * FROM time_entries WHERE id = ?", param(c, "id"));
+  await need(c, e.workspace_id, "member");
+  if (e.user_id !== c.get("userId")) throw new HTTPException(403, { message: "That is not your timer" });
+  if (e.duration_sec !== null) return c.json({ ok: true });
+  await c.env.DB.prepare("UPDATE time_entries SET duration_sec = ? WHERE id = ?").bind(secondsSince(e.started_at), e.id).run();
+  return c.json({ ok: true });
+});
+
+app.delete("/api/time/:id", async (c: AppCtx) => {
+  const e = await one<any>(c, "SELECT * FROM time_entries WHERE id = ?", param(c, "id"));
+  const role = await need(c, e.workspace_id, "member");
+  if (e.user_id !== c.get("userId") && RANK[role] < RANK.admin) throw new HTTPException(403, { message: "You can only delete your own time entries" });
+  await c.env.DB.prepare("DELETE FROM time_entries WHERE id = ?").bind(e.id).run();
+  return c.json({ ok: true });
+});
+
+app.get("/api/workspaces/:wid/timer", async (c: AppCtx) => {
+  const wid = param(c, "wid");
+  await need(c, wid);
+  const row = await c.env.DB.prepare(
+    `SELECT te.id, te.task_id, te.started_at, t.title, t.list_id FROM time_entries te JOIN tasks t ON t.id = te.task_id
+     WHERE te.user_id = ? AND te.workspace_id = ? AND te.duration_sec IS NULL LIMIT 1`,
+  ).bind(c.get("userId"), wid).first<any>();
+  return c.json({ running: row ? { id: row.id, taskId: row.task_id, taskTitle: row.title, listId: row.list_id, startedAt: row.started_at } : null });
+});
+
+// ---------- saved views ----------
+app.post("/api/lists/:id/views", async (c: AppCtx) => {
+  const l = await one<any>(c, "SELECT * FROM lists WHERE id = ?", param(c, "id"));
+  await need(c, l.workspace_id, "member");
+  const b = await parse(c, createViewSchema);
+  const count = await c.env.DB.prepare("SELECT count(*) AS n FROM saved_views WHERE list_id = ? AND owner_id = ?").bind(l.id, c.get("userId")).first<{ n: number }>();
+  if (count!.n >= 30) throw new HTTPException(400, { message: "You can save up to 30 views per list" });
+  const id = uid();
+  await c.env.DB.prepare("INSERT INTO saved_views (id, workspace_id, list_id, owner_id, name, config, shared) VALUES (?,?,?,?,?,?,?)")
+    .bind(id, l.workspace_id, l.id, c.get("userId"), b.name, JSON.stringify(viewConfigSchema.parse(b.config)), b.shared ? 1 : 0).run();
+  return c.json({ id }, 201);
+});
+
+app.delete("/api/views/:id", async (c: AppCtx) => {
+  const v = await one<any>(c, "SELECT * FROM saved_views WHERE id = ?", param(c, "id"));
+  const role = await need(c, v.workspace_id, "member");
+  if (v.owner_id !== c.get("userId") && RANK[role] < RANK.admin) throw new HTTPException(403, { message: "Only the creator or an admin can delete this view" });
+  await c.env.DB.prepare("DELETE FROM saved_views WHERE id = ?").bind(v.id).run();
+  return c.json({ ok: true });
+});
+
+// ---------- activity ----------
+app.get("/api/tasks/:id/activity", async (c: AppCtx) => {
+  const t = await loadTask(c, param(c, "id"));
+  await need(c, t.workspace_id);
+  const { results } = await c.env.DB.prepare(
+    `SELECT a.id, a.action, a.detail, a.created_at, u.name AS actor_name FROM activity_events a JOIN users u ON u.id = a.actor_id
+     WHERE a.entity_type = 'task' AND a.entity_id = ? ORDER BY a.created_at DESC, a.rowid DESC LIMIT 50`,
+  ).bind(t.id).all<any>();
+  return c.json({
+    events: results.map((r) => ({ id: r.id, actorName: r.actor_name, action: r.action, detail: r.detail ? JSON.parse(r.detail) : null, createdAt: r.created_at })),
   });
 });
 

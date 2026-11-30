@@ -1,4 +1,4 @@
-import { useState } from "react";
+﻿import { useState } from "react";
 import type { Priority, Status, Task } from "@team-pm/shared";
 import { Avatar, PRIORITY_STYLE, formatDate, isOverdue } from "./shared";
 
@@ -63,6 +63,8 @@ export default function Board({ statuses, tasks, names, canEdit, activeId, onOpe
                     <div className={t.completedAt ? "text-slate-400 line-through" : ""}>{t.title}</div>
                     <div className="mt-2 flex items-center gap-2 text-xs">
                       {t.priority !== "none" && <span className={`chip ${PRIORITY_STYLE[t.priority as Priority]}`}>{t.priority}</span>}
+                      {t.blockedCount > 0 && <span className="chip bg-red-50 text-red-700">Blocked</span>}
+                      {t.recurrence && <span className="text-slate-500" title={`Repeats ${t.recurrence}`}>↻</span>}
                       {t.subtaskCount > 0 && <span className="text-slate-500">{t.subtaskDone}/{t.subtaskCount}</span>}
                       {t.dueDate && <span className={isOverdue(t) ? "font-semibold text-red-600" : "text-slate-500"}>{formatDate(t.dueDate)}</span>}
                       <span className="ml-auto flex -space-x-1">{t.assigneeIds.slice(0, 3).map((id) => <Avatar key={id} name={names.get(id) ?? "?"} />)}</span>

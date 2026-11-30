@@ -11,7 +11,8 @@ async function call(method, path, token, body, ip = `ip-${RUN_ID}`) {
     method,
     headers: { "Content-Type": "application/json", "X-Test-Ip": ip, ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     body: body ? JSON.stringify(body) : undefined,
-  });
+    signal: AbortSignal.timeout(15000),
+  }).catch((e) => { console.log(`HANG/ERR  ${method} ${path}: ${e.message}`); process.exit(2); });
   return { status: res.status, data: await res.json().catch(() => ({})) };
 }
 
@@ -244,6 +245,128 @@ const hres = await fetch(BASE + "/health");
 check("security headers present", hres.headers.get("x-content-type-options") === "nosniff" && hres.headers.get("x-frame-options") === "DENY" && hres.headers.get("cache-control") === "no-store");
 r = await call("POST", `/lists/${list0.id}/tasks`, owner, { title: "<script>alert(1)</script>" });
 check("markup in titles is stored as plain text", r.status === 201 && r.data.task.title === "<script>alert(1)</script>");
+
+// ---------- v1.1: custom fields, dependencies, recurrence, time, views, activity ----------
+const L = (await call("GET", `/lists/${list0.id}`, owner)).data;
+const sTodo = L.statuses.find((s) => s.category === "todo"), sDone = L.statuses.find((s) => s.category === "done");
+const mk = async (title, extra = {}) => (await call("POST", `/lists/${list0.id}/tasks`, owner, { title, ...extra })).data.task;
+
+// custom fields
+r = await call("POST", `/lists/${list0.id}/fields`, m2, { name: "Nope", type: "text" });
+check("member cannot create custom field (403)", r.status === 403);
+r = await call("POST", `/lists/${list0.id}/fields`, owner, { name: "Stage", type: "dropdown" });
+check("dropdown field needs options (400)", r.status === 400);
+r = await call("POST", `/lists/${list0.id}/fields`, owner, { name: "Stage", type: "dropdown", options: ["Idea", "Build", "Ship"] });
+const fStage = r.data.id;
+r = await call("POST", `/lists/${list0.id}/fields`, owner, { name: "Budget", type: "number" });
+const fBudget = r.data.id;
+const cf = await mk("Field task");
+r = await call("PUT", `/tasks/${cf.id}/fields/${fStage}`, m2, { value: "Build" });
+check("member sets dropdown value", r.status === 200);
+r = await call("PUT", `/tasks/${cf.id}/fields/${fStage}`, m2, { value: "Bogus" });
+check("dropdown rejects unknown option (400)", r.status === 400);
+r = await call("PUT", `/tasks/${cf.id}/fields/${fBudget}`, m2, { value: "abc" });
+check("number field rejects text (400)", r.status === 400);
+r = await call("PUT", `/tasks/${cf.id}/fields/${fBudget}`, m2, { value: "1250.5" });
+r = await call("GET", `/lists/${list0.id}`, owner);
+check("list returns fields and values", r.data.fields.length >= 2 && r.data.values[cf.id]?.[fStage] === "Build" && r.data.values[cf.id]?.[fBudget] === "1250.5");
+r = await call("GET", `/tasks/${cf.id}`, owner);
+check("task detail returns fieldValues", r.data.fieldValues[fStage] === "Build");
+r = await call("PUT", `/tasks/${cf.id}/fields/${fStage}`, owner, { value: null });
+r = await call("GET", `/tasks/${cf.id}`, owner);
+check("clearing a field value removes it", r.data.fieldValues[fStage] === undefined);
+r = await call("PUT", `/tasks/${cf.id}/fields/${fStage}`, outsider, { value: "Idea" });
+check("outsider cannot set field value (404)", r.status === 404);
+
+// dependencies
+const A = await mk("Dep A"), B = await mk("Dep B"), C = await mk("Dep C");
+r = await call("POST", `/tasks/${B.id}/dependencies`, owner, { blockedById: A.id });
+check("add dependency", r.status === 201);
+r = await call("POST", `/tasks/${B.id}/dependencies`, owner, { blockedById: B.id });
+check("task cannot block itself (400)", r.status === 400);
+await call("POST", `/tasks/${C.id}/dependencies`, owner, { blockedById: B.id });
+r = await call("POST", `/tasks/${A.id}/dependencies`, owner, { blockedById: C.id });
+check("transitive cycle rejected (400)", r.status === 400 && /circular/i.test(r.data.error.message), JSON.stringify(r.data));
+r = await call("GET", `/tasks/${B.id}`, owner);
+check("blocked task reports blockers", r.data.task.blockedCount === 1 && r.data.blockedBy[0].id === A.id && r.data.blocking[0].id === C.id);
+await call("PATCH", `/tasks/${A.id}`, owner, { statusId: sDone.id });
+r = await call("GET", `/tasks/${B.id}`, owner);
+check("completing the blocker unblocks the task", r.data.task.blockedCount === 0 && r.data.blockedBy[0].done === true);
+r = await call("POST", `/tasks/${B.id}/dependencies`, outsider, { blockedById: A.id });
+check("outsider cannot add dependency (404)", r.status === 404);
+r = await call("DELETE", `/tasks/${B.id}/dependencies/${A.id}`, owner);
+r = await call("GET", `/tasks/${B.id}`, owner);
+check("dependency can be removed", r.data.blockedBy.length === 0);
+
+// recurrence + estimate
+const rec = await mk("Monthly report", { dueDate: "2030-01-31" });
+r = await call("PATCH", `/tasks/${rec.id}`, owner, { recurrence: "monthly", estimateMin: 90 });
+check("set recurrence and estimate", r.data.task.recurrence === "monthly" && r.data.task.estimateMin === 90);
+r = await call("PATCH", `/tasks/${(await mk("No date")).id}`, owner, { recurrence: "weekly" });
+check("recurrence needs a due date (400)", r.status === 400);
+r = await call("PATCH", `/tasks/${rec.id}`, owner, { statusId: sDone.id });
+check("completing a recurring task spawns the next one", !!r.data.spawnedId, JSON.stringify(r.data));
+r = await call("GET", `/tasks/${r.data.spawnedId}`, owner);
+check("next occurrence is due end of next month, reopened", r.data.task.dueDate === "2030-02-28" && r.data.task.statusId === L.statuses[0].id && r.data.task.recurrence === "monthly");
+r = await call("PATCH", `/tasks/${rec.id}`, owner, { priority: "high" });
+check("editing a done task does not spawn again", !r.data.spawnedId);
+
+// time tracking
+const tt = await mk("Timed task"), tt2 = await mk("Second timed task");
+r = await call("POST", `/tasks/${tt.id}/time/start`, m2, {});
+check("start timer", r.status === 201);
+const timerId = r.data.id;
+r = await call("GET", `/workspaces/${wid}/timer`, m2);
+check("running timer is reported", r.data.running?.taskId === tt.id);
+r = await call("POST", `/tasks/${tt2.id}/time/start`, m2, {});
+r = await call("GET", `/tasks/${tt.id}/time`, m2);
+check("starting a second timer stops the first", r.data.entries[0].durationSec !== null && r.data.entries[0].durationSec >= 60);
+r = await call("GET", `/workspaces/${wid}/timer`, m2);
+check("only one timer runs at a time", r.data.running?.taskId === tt2.id);
+r = await call("POST", `/time/${r.data.running.id}/stop`, owner, {});
+check("cannot stop someone else's timer (403)", r.status === 403);
+r = await call("POST", `/time/${(await call("GET", `/workspaces/${wid}/timer`, m2)).data.running.id}/stop`, m2, {});
+check("stop own timer", r.status === 200);
+r = await call("POST", `/tasks/${tt.id}/time`, m2, { durationSec: 1800, note: "design" });
+check("manual time entry", r.status === 201);
+r = await call("POST", `/tasks/${tt.id}/time`, m2, { durationSec: 5 });
+check("tiny manual entry rejected (400)", r.status === 400);
+r = await call("GET", `/tasks/${tt.id}`, owner);
+check("tracked time is summed on the task", r.data.task.trackedSec >= 1800 + 60);
+r = await call("POST", `/tasks/${tt.id}/time`, guest, { durationSec: 600 });
+check("guest cannot log time (403)", r.status === 403);
+const entries = (await call("GET", `/tasks/${tt.id}/time`, owner)).data.entries;
+const mine = entries.find((e) => e.note === "design");
+r = await call("DELETE", `/time/${mine.id}`, guest);
+check("guest cannot delete time (403)", r.status === 403);
+r = await call("DELETE", `/time/${mine.id}`, owner);
+check("admin can delete any time entry", r.status === 200);
+
+// saved views
+const cfg = { statusIds: [sTodo.id], assigneeIds: [], priorities: ["high"], due: "overdue", text: "report" };
+r = await call("POST", `/lists/${list0.id}/views`, m2, { name: "My private", config: cfg, shared: false });
+const vPriv = r.data.id;
+r = await call("POST", `/lists/${list0.id}/views`, owner, { name: "Team shared", config: cfg, shared: true });
+const vShared = r.data.id;
+r = await call("GET", `/lists/${list0.id}`, owner);
+check("owner sees own and shared views, not others' private", r.data.views.some((v) => v.id === vShared) && !r.data.views.some((v) => v.id === vPriv));
+r = await call("GET", `/lists/${list0.id}`, m2);
+check("member sees own private and shared views", r.data.views.some((v) => v.id === vPriv) && r.data.views.some((v) => v.id === vShared));
+r = await call("POST", `/lists/${list0.id}/views`, m2, { name: "Bad", config: { ...cfg, due: "someday" }, shared: false });
+check("invalid view config rejected (400)", r.status === 400);
+r = await call("DELETE", `/views/${vShared}`, m2);
+check("member cannot delete another's shared view (403)", r.status === 403);
+r = await call("DELETE", `/views/${vPriv}`, owner);
+check("admin can delete any view", r.status === 200);
+
+// activity + move clears fields
+r = await call("GET", `/tasks/${cf.id}/activity`, owner);
+check("activity log lists events with actor", r.data.events.length >= 1 && r.data.events.every((e) => e.actorName));
+r = await call("PUT", `/tasks/${cf.id}/fields/${fStage}`, owner, { value: "Ship" });
+const otherList = (await call("POST", `/spaces/${(await call("GET", `/workspaces/${wid}/tree`, owner)).data.spaces[0].id}/lists`, owner, { name: "Elsewhere" })).data.id;
+r = await call("PATCH", `/tasks/${cf.id}`, owner, { listId: otherList });
+r = await call("GET", `/tasks/${cf.id}`, owner);
+check("moving a task to another list clears its field values", Object.keys(r.data.fieldValues).length === 0);
 
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nAll checks passed");
 process.exit(failures ? 1 : 0);
