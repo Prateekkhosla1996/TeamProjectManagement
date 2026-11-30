@@ -1,0 +1,26 @@
+{
+  "name": "@team-pm/api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --port 8787",
+    "db:migrate:local": "wrangler d1 migrations apply team-pm --local",
+    "db:migrate:remote": "wrangler d1 migrations apply team-pm --remote",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@team-pm/shared": "*",
+    "hono": "^4.6.0",
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-pool-workers": "latest",
+    "@cloudflare/workers-types": "latest",
+    "typescript": "^5.6.0",
+    "vitest": "latest",
+    "wrangler": "^4.0.0"
+  }
+}

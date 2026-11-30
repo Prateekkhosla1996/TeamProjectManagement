@@ -1,0 +1,53 @@
+import { Navigate, Route, Routes, useParams } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import { api } from "./api";
+import { useAuth } from "./auth";
+import AuthPage from "./pages/AuthPage";
+import InvitePage from "./pages/InvitePage";
+import Layout from "./pages/Layout";
+import ListPage from "./pages/ListPage";
+import MembersPage from "./pages/MembersPage";
+import MyTasksPage from "./pages/MyTasksPage";
+
+function Home() {
+  const { workspaces } = useAuth();
+  const ws = workspaces[0];
+  const tree = useQuery({ queryKey: ["tree", ws?.id], queryFn: () => api.tree(ws!.id), enabled: !!ws });
+  if (!ws || tree.isLoading) return <Splash />;
+  const first = tree.data?.spaces.flatMap((s) => s.lists)[0];
+  return <Navigate to={first ? `/w/${ws.id}/l/${first.id}` : `/w/${ws.id}/my`} replace />;
+}
+
+function WorkspaceIndex() {
+  const { wid } = useParams();
+  return <Navigate to={`/w/${wid}/my`} replace />;
+}
+
+export const Splash = () => <div className="grid h-screen place-items-center text-slate-500">Loading…</div>;
+
+export default function App() {
+  const { signedIn, loading } = useAuth();
+  return (
+    <Routes>
+      <Route path="/login" element={<AuthPage mode="login" />} />
+      <Route path="/register" element={<AuthPage mode="register" />} />
+      <Route path="/invite/:token" element={<InvitePage />} />
+      {!signedIn ? (
+        <Route path="*" element={<Navigate to="/login" replace />} />
+      ) : loading ? (
+        <Route path="*" element={<Splash />} />
+      ) : (
+        <>
+          <Route path="/" element={<Home />} />
+          <Route path="/w/:wid" element={<Layout />}>
+            <Route index element={<WorkspaceIndex />} />
+            <Route path="l/:lid" element={<ListPage />} />
+            <Route path="my" element={<MyTasksPage />} />
+            <Route path="members" element={<MembersPage />} />
+          </Route>
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </>
+      )}
+    </Routes>
+  );
+}

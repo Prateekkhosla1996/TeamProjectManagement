@@ -1,0 +1,180 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useParams, useSearchParams } from "react-router-dom";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { PRIORITIES, type Priority, type Task } from "@team-pm/shared";
+import { api } from "../api";
+import { Avatar, PRIORITY_STYLE, StatusChip, formatDate, isOverdue, useRole } from "../components/shared";
+import TaskPanel from "../components/TaskPanel";
+import StatusEditor from "../components/StatusEditor";
+
+type GroupBy = "status" | "assignee" | "priority";
+
+export default function ListPage() {
+  const { wid = "", lid = "" } = useParams();
+  const [params, setParams] = useSearchParams();
+  const role = useRole();
+  const canEdit = role !== "guest";
+  const qc = useQueryClient();
+  const [groupBy, setGroupBy] = useState<GroupBy>("status");
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [showStatuses, setShowStatuses] = useState(false);
+  const [error, setError] = useState("");
+  const addRef = useRef<HTMLInputElement>(null);
+  const taskId = params.get("task");
+
+  const list = useQuery({ queryKey: ["list", lid], queryFn: () => api.list(lid) });
+  const members = useQuery({ queryKey: ["members", wid], queryFn: () => api.members(wid) });
+  const memberName = useMemo(() => new Map(members.data?.members.map((m) => [m.userId, m.name])), [members.data]);
+  const statusById = useMemo(() => new Map(list.data?.statuses.map((s) => [s.id, s])), [list.data]);
+
+  useEffect(() => setSelected(new Set()), [lid]);
+
+  const reload = () => { qc.invalidateQueries({ queryKey: ["list", lid] }); qc.invalidateQueries({ queryKey: ["my-tasks"] }); };
+  const onErr = (e: Error) => setError(e.message);
+  const create = useMutation({ mutationFn: (b: object) => api.createTask(lid, b), onSuccess: reload, onError: onErr });
+  const patch = useMutation({ mutationFn: (v: { id: string; b: object }) => api.patchTask(v.id, v.b), onSuccess: reload, onError: onErr });
+
+  // Keyboard shortcuts: "c" focuses quick-add, Esc closes the panel.
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement;
+      if (/INPUT|TEXTAREA|SELECT/.test(el.tagName) || el.isContentEditable) return;
+      if (e.key === "c" && canEdit) { e.preventDefault(); addRef.current?.focus(); }
+      if (e.key === "Escape" && taskId) setParams({});
+    };
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  }, [canEdit, taskId, setParams]);
+
+  const groups = useMemo(() => {
+    const d = list.data;
+    if (!d) return [];
+    if (groupBy === "status") return d.statuses.map((s) => ({ key: s.id, label: s.name, color: s.color, tasks: d.tasks.filter((t) => t.statusId === s.id), statusId: s.id }));
+    if (groupBy === "priority") {
+      return [...PRIORITIES].reverse().map((p) => ({ key: p, label: p[0].toUpperCase() + p.slice(1), color: "#64748b", tasks: d.tasks.filter((t) => t.priority === p), statusId: undefined as string | undefined }));
+    }
+    const ids = [...new Set(d.tasks.flatMap((t) => t.assigneeIds))];
+    return [
+      ...ids.map((id) => ({ key: id, label: memberName.get(id) ?? "Unknown", color: "#6366f1", tasks: d.tasks.filter((t) => t.assigneeIds.includes(id)), statusId: undefined as string | undefined })),
+      { key: "none", label: "Unassigned", color: "#94a3b8", tasks: d.tasks.filter((t) => !t.assigneeIds.length), statusId: undefined as string | undefined },
+    ];
+  }, [list.data, groupBy, memberName]);
+
+  if (list.isLoading) return <div className="p-6 text-slate-500">Loading…</div>;
+  if (list.error) return <div className="p-6 text-red-600">{(list.error as Error).message}</div>;
+  const d = list.data!;
+
+  const toggle = (id: string) => setSelected((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
+  const bulk = async (b: object | "delete") => {
+    try {
+      await Promise.all([...selected].map((id) => (b === "delete" ? api.deleteTask(id) : api.patchTask(id, b))));
+      setSelected(new Set());
+    } catch (e) { setError((e as Error).message); }
+    reload();
+  };
+
+  return (
+    <div className="flex h-full">
+      <section className="min-w-0 flex-1 overflow-y-auto">
+        <header className="sticky top-0 z-10 flex flex-wrap items-center gap-3 border-b border-slate-200 bg-slate-50/95 px-6 py-3 backdrop-blur">
+          <h1 className="mr-auto text-xl font-semibold">{d.list.name}</h1>
+          <label className="flex items-center gap-2 text-sm text-slate-600">Group by
+            <select className="input w-32" value={groupBy} onChange={(e) => setGroupBy(e.target.value as GroupBy)}>
+              <option value="status">Status</option><option value="assignee">Assignee</option><option value="priority">Priority</option>
+            </select>
+          </label>
+          {(role === "owner" || role === "admin") && <button className="btn-ghost" onClick={() => setShowStatuses(true)}>Statuses</button>}
+          {canEdit && (
+            <form className="flex gap-2" onSubmit={(e) => {
+              e.preventDefault();
+              const el = addRef.current!;
+              if (el.value.trim()) { create.mutate({ title: el.value.trim() }); el.value = ""; }
+            }}>
+              <input ref={addRef} className="input w-56" placeholder="Add task (press C)" aria-label="New task title" />
+              <button className="btn-primary">Add</button>
+            </form>
+          )}
+        </header>
+
+        {error && <p role="alert" className="mx-6 mt-3 text-sm text-red-600">{error}</p>}
+
+        {selected.size > 0 && canEdit && (
+          <div className="sticky top-[57px] z-10 mx-6 mt-3 flex flex-wrap items-center gap-2 rounded-lg bg-indigo-600 px-3 py-2 text-sm text-white">
+            <strong>{selected.size} selected</strong>
+            <select className="rounded bg-white/15 px-2 py-1" defaultValue="" onChange={(e) => e.target.value && bulk({ statusId: e.target.value })} aria-label="Set status">
+              <option value="" disabled>Set status…</option>{d.statuses.map((s) => <option className="text-black" key={s.id} value={s.id}>{s.name}</option>)}
+            </select>
+            <select className="rounded bg-white/15 px-2 py-1" defaultValue="" onChange={(e) => e.target.value && bulk({ assigneeIds: e.target.value === "none" ? [] : [e.target.value] })} aria-label="Set assignee">
+              <option value="" disabled>Assign…</option><option className="text-black" value="none">Unassigned</option>
+              {members.data?.members.map((m) => <option className="text-black" key={m.userId} value={m.userId}>{m.name}</option>)}
+            </select>
+            <input type="date" className="rounded bg-white/15 px-2 py-1" aria-label="Set due date" onChange={(e) => e.target.value && bulk({ dueDate: e.target.value })} />
+            <button className="rounded bg-white/15 px-2 py-1 hover:bg-white/25" onClick={() => confirm(`Delete ${selected.size} task(s)?`) && bulk("delete")}>Delete</button>
+            <button className="ml-auto underline" onClick={() => setSelected(new Set())}>Clear</button>
+          </div>
+        )}
+
+        <div className="space-y-6 p-6">
+          {groups.map((g) => (
+            <div key={g.key}>
+              <div className="mb-2 flex items-center gap-2 text-sm font-semibold">
+                <span className="h-2.5 w-2.5 rounded-full" style={{ background: g.color }} />{g.label}
+                <span className="font-normal text-slate-500">{g.tasks.length}</span>
+              </div>
+              <div className="overflow-hidden rounded-lg bg-white ring-1 ring-slate-200">
+                {g.tasks.length === 0 && <div className="px-4 py-3 text-sm text-slate-400">No tasks</div>}
+                {g.tasks.map((t) => (
+                  <TaskRow key={t.id} task={t} selected={selected.has(t.id)} canEdit={canEdit}
+                    onSelect={() => toggle(t.id)} onOpen={() => setParams({ task: t.id })} active={t.id === taskId}
+                    status={statusById.get(t.statusId)} statuses={d.statuses} names={memberName}
+                    onStatus={(statusId) => patch.mutate({ id: t.id, b: { statusId } })} />
+                ))}
+                {canEdit && groupBy === "status" && (
+                  <QuickAdd onAdd={(title) => create.mutate({ title, statusId: g.statusId })} />
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {taskId && <TaskPanel key={taskId} taskId={taskId} wid={wid} statuses={d.statuses} canEdit={canEdit} onClose={() => setParams({})} onChange={reload} />}
+      {showStatuses && <StatusEditor list={d} onClose={() => setShowStatuses(false)} onChange={reload} />}
+    </div>
+  );
+}
+
+function QuickAdd({ onAdd }: { onAdd: (title: string) => void }) {
+  const [v, setV] = useState("");
+  return (
+    <form className="border-t border-slate-100" onSubmit={(e) => { e.preventDefault(); if (v.trim()) { onAdd(v.trim()); setV(""); } }}>
+      <input className="w-full bg-transparent px-4 py-2 text-sm outline-none placeholder:text-slate-400 focus:bg-slate-50" placeholder="+ Add task" value={v}
+        onChange={(e) => setV(e.target.value)} aria-label="Add task to this status" />
+    </form>
+  );
+}
+
+function TaskRow(p: {
+  task: Task; selected: boolean; canEdit: boolean; active: boolean; status?: import("@team-pm/shared").Status;
+  statuses: import("@team-pm/shared").Status[]; names: Map<string, string>;
+  onSelect: () => void; onOpen: () => void; onStatus: (id: string) => void;
+}) {
+  const t = p.task;
+  return (
+    <div className={`flex items-center gap-3 border-b border-slate-100 px-4 py-2 text-sm last:border-0 ${p.active ? "bg-indigo-50" : "hover:bg-slate-50"}`}>
+      {p.canEdit && <input type="checkbox" checked={p.selected} onChange={p.onSelect} aria-label={`Select ${t.title}`} />}
+      <button className="min-w-0 flex-1 truncate text-left" onClick={p.onOpen}>
+        <span className={t.completedAt ? "text-slate-400 line-through" : ""}>{t.title}</span>
+        {t.subtaskCount > 0 && <span className="ml-2 text-xs text-slate-500">{t.subtaskDone}/{t.subtaskCount}</span>}
+      </button>
+      {p.canEdit ? (
+        <select className="rounded border border-transparent bg-transparent text-xs hover:border-slate-300" value={t.statusId} onChange={(e) => p.onStatus(e.target.value)} aria-label="Status">
+          {p.statuses.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+        </select>
+      ) : <StatusChip status={p.status} />}
+      {t.priority !== "none" && <span className={`chip ${PRIORITY_STYLE[t.priority as Priority]}`}>{t.priority}</span>}
+      <div className="flex w-16 -space-x-1">{t.assigneeIds.slice(0, 3).map((id) => <Avatar key={id} name={p.names.get(id) ?? "?"} />)}</div>
+      <span className={`w-14 text-right text-xs ${isOverdue(t) ? "font-semibold text-red-600" : "text-slate-500"}`}>{formatDate(t.dueDate)}</span>
+    </div>
+  );
+}
