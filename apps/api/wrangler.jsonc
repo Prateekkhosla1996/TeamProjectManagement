@@ -7,8 +7,8 @@
     {
       "binding": "DB",
       "database_name": "team-pm",
-      // Replace after running: npx wrangler d1 create team-pm   (local dev works with any value)
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      // Created with: npx wrangler d1 create team-pm
+      "database_id": "8f4937c5-6f4e-484f-98f6-77b21bbe665c",
       "migrations_dir": "migrations"
     }
   ],
