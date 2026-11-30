@@ -12,6 +12,8 @@
       "migrations_dir": "migrations"
     }
   ],
+  // Daily reminders for due-soon / overdue tasks (free Cron Trigger).
+  "triggers": { "crons": ["0 6 * * *"] },
   // Serves the built React app from the same free Worker; /api/* goes to the Hono API.
   "assets": {
     "directory": "../web/dist",

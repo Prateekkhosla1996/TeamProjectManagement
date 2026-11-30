@@ -3,6 +3,8 @@ import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { PRIORITIES, type Status } from "@team-pm/shared";
 import { api } from "../api";
+import { useAuth } from "../auth";
+import Comments from "./Comments";
 
 interface Props {
   taskId: string;
@@ -15,6 +17,9 @@ interface Props {
 
 export default function TaskPanel({ taskId, wid, statuses, canEdit, onClose, onChange }: Props) {
   const qc = useQueryClient();
+  const { workspaces } = useAuth();
+  const myRole = workspaces.find((w) => w.id === wid)?.role;
+  const isAdmin = myRole === "owner" || myRole === "admin";
   const [, setParams] = useSearchParams();
   const detail = useQuery({ queryKey: ["task", taskId], queryFn: () => api.task(taskId) });
   const members = useQuery({ queryKey: ["members", wid], queryFn: () => api.members(wid) });
@@ -125,6 +130,8 @@ export default function TaskPanel({ taskId, wid, statuses, canEdit, onClose, onC
             <input className="input" placeholder="+ Add checklist item" value={item} onChange={(e) => setItem(e.target.value)} />
           </form>}
         </div>
+
+        <Comments taskId={taskId} members={members.data?.members ?? []} canEdit={canEdit} isAdmin={isAdmin} />
 
         {!ro && <button className="btn-danger" onClick={() => confirm("Delete this task and its subtasks?") && del.mutate()}>Delete task</button>}
       </div>

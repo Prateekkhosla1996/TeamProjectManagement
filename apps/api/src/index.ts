@@ -4,8 +4,11 @@ import type { ZodTypeAny, z } from "zod";
 import {
   DEFAULT_STATUSES,
   checklistItemSchema,
+  createCommentSchema,
   createInviteSchema,
   createStatusSchema,
+  patchCommentSchema,
+  type NotificationType,
   createTaskSchema,
   loginSchema,
   nameSchema,
@@ -78,6 +81,18 @@ function logActivity(c: AppCtx, workspaceId: string, entityType: string, entityI
   return c.env.DB.prepare(
     "INSERT INTO activity_events (id, workspace_id, actor_id, entity_type, entity_id, action, detail) VALUES (?,?,?,?,?,?,?)",
   ).bind(uid(), workspaceId, c.get("userId"), entityType, entityId, action, detail ? JSON.stringify(detail) : null);
+}
+
+function watchStmts(c: AppCtx, taskId: string, userIds: string[]) {
+  return [...new Set(userIds)].map((u) => c.env.DB.prepare("INSERT OR IGNORE INTO task_watchers (task_id, user_id) VALUES (?,?)").bind(taskId, u));
+}
+
+/** In-app notifications for everyone except the person who caused the event. */
+function notifyStmts(c: AppCtx, wid: string, userIds: string[], type: NotificationType, taskId: string, commentId?: string) {
+  return [...new Set(userIds)].filter((u) => u !== c.get("userId")).map((u) =>
+    c.env.DB.prepare("INSERT INTO notifications (id, user_id, workspace_id, type, task_id, comment_id, actor_id) VALUES (?,?,?,?,?,?,?)")
+      .bind(uid(), u, wid, type, taskId, commentId ?? null, c.get("userId")),
+  );
 }
 
 // ---------- row mapping ----------
@@ -375,6 +390,8 @@ app.post("/api/lists/:id/tasks", async (c: AppCtx) => {
       "INSERT INTO tasks (id, workspace_id, list_id, parent_id, title, status_id, priority, due_date, position, created_by) VALUES (?,?,?,?,?,?,?,?,?,?)",
     ).bind(id, l.workspace_id, l.id, b.parentId ?? null, b.title, statusId, b.priority ?? "none", b.dueDate ?? null, pos!.p, c.get("userId")),
     ...assignees.map((u) => c.env.DB.prepare("INSERT INTO task_assignees (task_id, user_id) VALUES (?,?)").bind(id, u)),
+    ...watchStmts(c, id, [c.get("userId"), ...assignees]),
+    ...notifyStmts(c, l.workspace_id, assignees, "assigned", id),
     logActivity(c, l.workspace_id, "task", id, "created", { title: b.title }),
   ]);
   return c.json({ task: mapTask(await loadTask(c, id)) }, 201);
@@ -430,8 +447,11 @@ app.patch("/api/tasks/:id", async (c: AppCtx) => {
   if (b.assigneeIds) {
     const ids = [...new Set(b.assigneeIds)];
     await validateAssignees(c, t.workspace_id, ids);
+    const before = new Set(t.assignees ? t.assignees.split(",") : []);
+    const added = ids.filter((u) => !before.has(u));
     stmts.push(c.env.DB.prepare("DELETE FROM task_assignees WHERE task_id = ?").bind(t.id));
     for (const u of ids) stmts.push(c.env.DB.prepare("INSERT INTO task_assignees (task_id, user_id) VALUES (?,?)").bind(t.id, u));
+    stmts.push(...watchStmts(c, t.id, added), ...notifyStmts(c, t.workspace_id, added, "assigned", t.id));
   }
 
   const cat = await c.env.DB.prepare("SELECT category FROM statuses WHERE id = ?").bind(statusId).first<{ category: string }>();
@@ -500,6 +520,144 @@ app.delete("/api/checklist/:id", async (c: AppCtx) => {
   return c.json({ ok: true });
 });
 
+// ---------- comments ----------
+const mapComment = (r: any) => ({
+  id: r.id, taskId: r.task_id, authorId: r.author_id, authorName: r.author_name,
+  body: r.body, createdAt: r.created_at, editedAt: r.edited_at,
+});
+const COMMENT_SELECT = "SELECT cm.*, u.name AS author_name FROM comments cm JOIN users u ON u.id = cm.author_id";
+
+app.get("/api/tasks/:id/comments", async (c: AppCtx) => {
+  const t = await loadTask(c, param(c, "id"));
+  await need(c, t.workspace_id);
+  const { results } = await c.env.DB.prepare(`${COMMENT_SELECT} WHERE cm.task_id = ? ORDER BY cm.created_at, cm.rowid`).bind(t.id).all();
+  return c.json({ comments: results.map(mapComment) });
+});
+
+app.post("/api/tasks/:id/comments", async (c: AppCtx) => {
+  const t = await loadTask(c, param(c, "id"));
+  await need(c, t.workspace_id, "member");
+  const b = await parse(c, createCommentSchema);
+  const mentions = [...new Set(b.mentionIds ?? [])];
+  await validateAssignees(c, t.workspace_id, mentions); // same rule: must be workspace members
+  const me = c.get("userId");
+  const id = uid();
+  const { results: watchers } = await c.env.DB.prepare("SELECT user_id FROM task_watchers WHERE task_id = ?").bind(t.id).all<{ user_id: string }>();
+  const mentioned = new Set(mentions);
+  const commentRecipients = watchers.map((w) => w.user_id).filter((u) => !mentioned.has(u));
+  await c.env.DB.batch([
+    c.env.DB.prepare("INSERT INTO comments (id, task_id, workspace_id, author_id, body) VALUES (?,?,?,?,?)").bind(id, t.id, t.workspace_id, me, b.body),
+    ...mentions.map((u) => c.env.DB.prepare("INSERT INTO comment_mentions (comment_id, user_id) VALUES (?,?)").bind(id, u)),
+    ...watchStmts(c, t.id, [me, ...mentions]),
+    ...notifyStmts(c, t.workspace_id, mentions, "mentioned", t.id, id),
+    ...notifyStmts(c, t.workspace_id, commentRecipients, "comment", t.id, id),
+    logActivity(c, t.workspace_id, "task", t.id, "commented", { commentId: id }),
+  ]);
+  const row = await one<any>(c, `${COMMENT_SELECT} WHERE cm.id = ?`, id);
+  return c.json({ comment: mapComment(row) }, 201);
+});
+
+app.patch("/api/comments/:id", async (c: AppCtx) => {
+  const cm = await one<any>(c, "SELECT * FROM comments WHERE id = ?", param(c, "id"));
+  await need(c, cm.workspace_id, "member");
+  if (cm.author_id !== c.get("userId")) throw new HTTPException(403, { message: "You can only edit your own comments" });
+  const b = await parse(c, patchCommentSchema);
+  await c.env.DB.prepare("UPDATE comments SET body = ?, edited_at = ? WHERE id = ?").bind(b.body, now(), cm.id).run();
+  return c.json({ ok: true });
+});
+
+app.delete("/api/comments/:id", async (c: AppCtx) => {
+  const cm = await one<any>(c, "SELECT * FROM comments WHERE id = ?", param(c, "id"));
+  const role = await need(c, cm.workspace_id, "member");
+  if (cm.author_id !== c.get("userId") && RANK[role] < RANK.admin) throw new HTTPException(403, { message: "You can only delete your own comments" });
+  await c.env.DB.prepare("DELETE FROM comments WHERE id = ?").bind(cm.id).run();
+  return c.json({ ok: true });
+});
+
+// ---------- notifications ----------
+app.get("/api/workspaces/:wid/notifications", async (c: AppCtx) => {
+  const wid = param(c, "wid");
+  await need(c, wid);
+  const me = c.get("userId");
+  const [items, unread] = await c.env.DB.batch([
+    c.env.DB.prepare(
+      `SELECT n.id, n.type, n.task_id, n.created_at, n.read_at, t.title, t.list_id, u.name AS actor_name
+       FROM notifications n JOIN tasks t ON t.id = n.task_id LEFT JOIN users u ON u.id = n.actor_id
+       WHERE n.user_id = ? AND n.workspace_id = ? ORDER BY n.created_at DESC, n.rowid DESC LIMIT 50`,
+    ).bind(me, wid),
+    c.env.DB.prepare("SELECT count(*) AS n FROM notifications WHERE user_id = ? AND workspace_id = ? AND read_at IS NULL").bind(me, wid),
+  ]);
+  return c.json({
+    unread: (unread.results[0] as any).n as number,
+    notifications: (items.results as any[]).map((r) => ({
+      id: r.id, type: r.type, taskId: r.task_id, taskTitle: r.title, listId: r.list_id,
+      actorName: r.actor_name, createdAt: r.created_at, read: !!r.read_at,
+    })),
+  });
+});
+
+app.post("/api/workspaces/:wid/notifications/read", async (c: AppCtx) => {
+  const wid = param(c, "wid");
+  await need(c, wid);
+  const body = (await c.req.json().catch(() => ({}))) as { ids?: string[] };
+  const me = c.get("userId");
+  if (Array.isArray(body.ids) && body.ids.length) {
+    const ids = body.ids.slice(0, 100);
+    await c.env.DB.prepare(`UPDATE notifications SET read_at = ? WHERE user_id = ? AND workspace_id = ? AND read_at IS NULL AND id IN (${ids.map(() => "?").join(",")})`)
+      .bind(now(), me, wid, ...ids).run();
+  } else {
+    await c.env.DB.prepare("UPDATE notifications SET read_at = ? WHERE user_id = ? AND workspace_id = ? AND read_at IS NULL").bind(now(), me, wid).run();
+  }
+  return c.json({ ok: true });
+});
+
+// ---------- search ----------
+app.get("/api/workspaces/:wid/search", async (c: AppCtx) => {
+  const wid = param(c, "wid");
+  await need(c, wid);
+  const q = (c.req.query("q") ?? "").trim().slice(0, 100);
+  if (q.length < 2) return c.json({ results: [] });
+  const like = `%${q.replace(/[\\%_]/g, (m) => "\\" + m)}%`;
+  const [tasks, comments] = await c.env.DB.batch([
+    c.env.DB.prepare(
+      `SELECT t.id, t.list_id, t.title, t.description FROM tasks t JOIN lists l ON l.id = t.list_id AND l.archived_at IS NULL
+       WHERE t.workspace_id = ? AND (t.title LIKE ? ESCAPE '\\' OR t.description LIKE ? ESCAPE '\\') ORDER BY t.updated_at DESC LIMIT 15`,
+    ).bind(wid, like, like),
+    c.env.DB.prepare(
+      `SELECT cm.task_id, cm.body, t.list_id, t.title FROM comments cm JOIN tasks t ON t.id = cm.task_id
+       WHERE cm.workspace_id = ? AND cm.body LIKE ? ESCAPE '\\' ORDER BY cm.created_at DESC LIMIT 10`,
+    ).bind(wid, like),
+  ]);
+  const snip = (s: string) => {
+    const i = s.toLowerCase().indexOf(q.toLowerCase());
+    return i < 0 ? s.slice(0, 80) : (i > 30 ? "…" : "") + s.slice(Math.max(0, i - 30), i + 60);
+  };
+  return c.json({
+    results: [
+      ...(tasks.results as any[]).map((r) => ({ type: "task", taskId: r.id, listId: r.list_id, title: r.title, snippet: r.title.toLowerCase().includes(q.toLowerCase()) ? "" : snip(r.description) })),
+      ...(comments.results as any[]).map((r) => ({ type: "comment", taskId: r.task_id, listId: r.list_id, title: r.title, snippet: snip(r.body) })),
+    ],
+  });
+});
+
 app.notFound((c) => c.json({ error: { message: "Not found" } }, 404));
 
-export default app;
+/** Daily job (Cloudflare Cron Trigger, free): due-soon and overdue reminders, de-duplicated per task and person. */
+export async function runReminders(env: Env) {
+  const today = new Date().toISOString().slice(0, 10);
+  const tomorrow = new Date(Date.now() + 864e5).toISOString().slice(0, 10);
+  const base = `INSERT OR IGNORE INTO notifications (id, user_id, workspace_id, type, task_id, actor_id, dedupe_key)
+    SELECT lower(hex(randomblob(16))), ta.user_id, t.workspace_id, ?, t.id, NULL, ? || ':' || t.id || ':' || ta.user_id
+    FROM tasks t JOIN task_assignees ta ON ta.task_id = t.id JOIN statuses s ON s.id = t.status_id AND s.category != 'done'`;
+  await env.DB.batch([
+    env.DB.prepare(`${base} WHERE t.due_date >= ? AND t.due_date <= ?`).bind("due_soon", "due_soon", today, tomorrow),
+    env.DB.prepare(`${base} WHERE t.due_date < ?`).bind("overdue", "overdue", today),
+  ]);
+}
+
+export default {
+  fetch: app.fetch,
+  scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext) {
+    ctx.waitUntil(runReminders(env));
+  },
+};

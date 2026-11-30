@@ -71,7 +71,22 @@ export const patchChecklistItemSchema = z.object({
   done: z.boolean().optional(),
 });
 
+export const createCommentSchema = z.object({
+  body: z.string().trim().min(1).max(5000),
+  mentionIds: z.array(z.string()).max(20).optional(),
+});
+export const patchCommentSchema = z.object({ body: z.string().trim().min(1).max(5000) });
+
+export const NOTIFICATION_TYPES = ["assigned", "mentioned", "comment", "due_soon", "overdue"] as const;
+export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
+
 // ---------- response types ----------
+export interface Comment { id: string; taskId: string; authorId: string; authorName: string; body: string; createdAt: string; editedAt: string | null }
+export interface NotificationItem {
+  id: string; type: NotificationType; taskId: string; taskTitle: string; listId: string;
+  actorName: string | null; createdAt: string; read: boolean;
+}
+export interface SearchResult { type: "task" | "comment"; taskId: string; listId: string; title: string; snippet: string }
 export interface User { id: string; email: string; name: string }
 export interface Workspace { id: string; name: string; role: Role }
 export interface Member { userId: string; name: string; email: string; role: Role }

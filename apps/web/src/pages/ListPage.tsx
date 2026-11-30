@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { PRIORITIES, type Priority, type Task } from "@team-pm/shared";
+import { PRIORITIES, type ListDetail, type Priority, type Task } from "@team-pm/shared";
+import Board from "../components/Board";
 import { api } from "../api";
 import { Avatar, PRIORITY_STYLE, StatusChip, formatDate, isOverdue, useRole } from "../components/shared";
 import TaskPanel from "../components/TaskPanel";
@@ -21,6 +22,11 @@ export default function ListPage() {
   const [error, setError] = useState("");
   const addRef = useRef<HTMLInputElement>(null);
   const taskId = params.get("task");
+  const view = params.get("view") === "board" ? "board" : "list";
+  const openTask = (id: string | null) =>
+    setParams((p) => { const n = new URLSearchParams(p); if (id) n.set("task", id); else n.delete("task"); return n; });
+  const setView = (v: "list" | "board") =>
+    setParams((p) => { const n = new URLSearchParams(p); if (v === "board") n.set("view", "board"); else n.delete("view"); return n; });
 
   const list = useQuery({ queryKey: ["list", lid], queryFn: () => api.list(lid) });
   const members = useQuery({ queryKey: ["members", wid], queryFn: () => api.members(wid) });
@@ -33,6 +39,18 @@ export default function ListPage() {
   const onErr = (e: Error) => setError(e.message);
   const create = useMutation({ mutationFn: (b: object) => api.createTask(lid, b), onSuccess: reload, onError: onErr });
   const patch = useMutation({ mutationFn: (v: { id: string; b: object }) => api.patchTask(v.id, v.b), onSuccess: reload, onError: onErr });
+  // Board drag-and-drop: update the cache immediately, roll back if the server rejects it.
+  const move = useMutation({
+    mutationFn: (v: { id: string; statusId: string; position: number }) => api.patchTask(v.id, { statusId: v.statusId, position: v.position }),
+    onMutate: async (v) => {
+      await qc.cancelQueries({ queryKey: ["list", lid] });
+      const prev = qc.getQueryData<ListDetail>(["list", lid]);
+      if (prev) qc.setQueryData<ListDetail>(["list", lid], { ...prev, tasks: prev.tasks.map((t) => (t.id === v.id ? { ...t, statusId: v.statusId, position: v.position } : t)) });
+      return { prev };
+    },
+    onError: (e: Error, _v, ctx) => { if (ctx?.prev) qc.setQueryData(["list", lid], ctx.prev); setError(e.message); },
+    onSettled: reload,
+  });
 
   // Keyboard shortcuts: "c" focuses quick-add, Esc closes the panel.
   useEffect(() => {
@@ -40,11 +58,11 @@ export default function ListPage() {
       const el = e.target as HTMLElement;
       if (/INPUT|TEXTAREA|SELECT/.test(el.tagName) || el.isContentEditable) return;
       if (e.key === "c" && canEdit) { e.preventDefault(); addRef.current?.focus(); }
-      if (e.key === "Escape" && taskId) setParams({});
+      if (e.key === "Escape" && taskId) openTask(null);
     };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
-  }, [canEdit, taskId, setParams]);
+  }, [canEdit, taskId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const groups = useMemo(() => {
     const d = list.data;
@@ -78,11 +96,19 @@ export default function ListPage() {
       <section className="min-w-0 flex-1 overflow-y-auto">
         <header className="sticky top-0 z-10 flex flex-wrap items-center gap-3 border-b border-slate-200 bg-slate-50/95 px-6 py-3 backdrop-blur">
           <h1 className="mr-auto text-xl font-semibold">{d.list.name}</h1>
-          <label className="flex items-center gap-2 text-sm text-slate-600">Group by
-            <select className="input w-32" value={groupBy} onChange={(e) => setGroupBy(e.target.value as GroupBy)}>
-              <option value="status">Status</option><option value="assignee">Assignee</option><option value="priority">Priority</option>
-            </select>
-          </label>
+          <div className="flex rounded-md bg-slate-200 p-0.5 text-sm" role="tablist" aria-label="View">
+            {(["list", "board"] as const).map((v) => (
+              <button key={v} role="tab" aria-selected={view === v} onClick={() => setView(v)}
+                className={`rounded px-3 py-1 capitalize ${view === v ? "bg-white font-medium shadow-sm" : "text-slate-600"}`}>{v}</button>
+            ))}
+          </div>
+          {view === "list" && (
+            <label className="flex items-center gap-2 text-sm text-slate-600">Group by
+              <select className="input w-32" value={groupBy} onChange={(e) => setGroupBy(e.target.value as GroupBy)}>
+                <option value="status">Status</option><option value="assignee">Assignee</option><option value="priority">Priority</option>
+              </select>
+            </label>
+          )}
           {(role === "owner" || role === "admin") && <button className="btn-ghost" onClick={() => setShowStatuses(true)}>Statuses</button>}
           {canEdit && (
             <form className="flex gap-2" onSubmit={(e) => {
@@ -114,6 +140,11 @@ export default function ListPage() {
           </div>
         )}
 
+        {view === "board" ? (
+          <Board statuses={d.statuses} tasks={d.tasks} names={memberName} canEdit={canEdit} activeId={taskId}
+            onOpen={openTask} onAdd={(statusId, title) => create.mutate({ title, statusId })}
+            onMove={(id, statusId, position) => move.mutate({ id, statusId, position })} />
+        ) : (
         <div className="space-y-6 p-6">
           {groups.map((g) => (
             <div key={g.key}>
@@ -125,7 +156,7 @@ export default function ListPage() {
                 {g.tasks.length === 0 && <div className="px-4 py-3 text-sm text-slate-400">No tasks</div>}
                 {g.tasks.map((t) => (
                   <TaskRow key={t.id} task={t} selected={selected.has(t.id)} canEdit={canEdit}
-                    onSelect={() => toggle(t.id)} onOpen={() => setParams({ task: t.id })} active={t.id === taskId}
+                    onSelect={() => toggle(t.id)} onOpen={() => openTask(t.id)} active={t.id === taskId}
                     status={statusById.get(t.statusId)} statuses={d.statuses} names={memberName}
                     onStatus={(statusId) => patch.mutate({ id: t.id, b: { statusId } })} />
                 ))}
@@ -136,9 +167,10 @@ export default function ListPage() {
             </div>
           ))}
         </div>
+        )}
       </section>
 
-      {taskId && <TaskPanel key={taskId} taskId={taskId} wid={wid} statuses={d.statuses} canEdit={canEdit} onClose={() => setParams({})} onChange={reload} />}
+      {taskId && <TaskPanel key={taskId} taskId={taskId} wid={wid} statuses={d.statuses} canEdit={canEdit} onClose={() => openTask(null)} onChange={reload} />}
       {showStatuses && <StatusEditor list={d} onClose={() => setShowStatuses(false)} onChange={reload} />}
     </div>
   );

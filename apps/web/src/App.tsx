@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "./api";
 import { useAuth } from "./auth";
 import AuthPage from "./pages/AuthPage";
+import InboxPage from "./pages/InboxPage";
 import InvitePage from "./pages/InvitePage";
 import Layout from "./pages/Layout";
 import ListPage from "./pages/ListPage";
@@ -43,6 +44,7 @@ export default function App() {
             <Route index element={<WorkspaceIndex />} />
             <Route path="l/:lid" element={<ListPage />} />
             <Route path="my" element={<MyTasksPage />} />
+            <Route path="inbox" element={<InboxPage />} />
             <Route path="members" element={<MembersPage />} />
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />

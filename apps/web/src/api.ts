@@ -1,4 +1,4 @@
-import type { ListDetail, Member, SpaceNode, Task, TaskDetail, User, Workspace } from "@team-pm/shared";
+import type { Comment, ListDetail, Member, NotificationItem, SearchResult, SpaceNode, Task, TaskDetail, User, Workspace } from "@team-pm/shared";
 
 const TOKEN_KEY = "teampm.token";
 export const getToken = () => localStorage.getItem(TOKEN_KEY);
@@ -48,6 +48,13 @@ export const api = {
   patchTask: (id: string, b: object) => req<{ task: Task }>("PATCH", `/tasks/${id}`, b),
   deleteTask: (id: string) => req("DELETE", `/tasks/${id}`),
   myTasks: (wid: string) => req<{ tasks: Task[] }>("GET", `/workspaces/${wid}/my-tasks`),
+  comments: (taskId: string) => req<{ comments: Comment[] }>("GET", `/tasks/${taskId}/comments`),
+  addComment: (taskId: string, b: { body: string; mentionIds: string[] }) => req<{ comment: Comment }>("POST", `/tasks/${taskId}/comments`, b),
+  patchComment: (id: string, body: string) => req("PATCH", `/comments/${id}`, { body }),
+  deleteComment: (id: string) => req("DELETE", `/comments/${id}`),
+  notifications: (wid: string) => req<{ unread: number; notifications: NotificationItem[] }>("GET", `/workspaces/${wid}/notifications`),
+  markRead: (wid: string, ids?: string[]) => req("POST", `/workspaces/${wid}/notifications/read`, ids ? { ids } : {}),
+  search: (wid: string, q: string) => req<{ results: SearchResult[] }>("GET", `/workspaces/${wid}/search?q=${encodeURIComponent(q)}`),
   addChecklist: (taskId: string, text: string) => req("POST", `/tasks/${taskId}/checklist`, { text }),
   patchChecklist: (id: string, b: object) => req("PATCH", `/checklist/${id}`, b),
   deleteChecklist: (id: string) => req("DELETE", `/checklist/${id}`),

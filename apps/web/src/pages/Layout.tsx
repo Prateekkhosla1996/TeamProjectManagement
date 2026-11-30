@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import SearchModal from "../components/SearchModal";
 import { NavLink, Outlet, useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
@@ -14,6 +15,17 @@ export default function Layout() {
   const tree = useQuery({ queryKey: ["tree", wid], queryFn: () => api.tree(wid), enabled: !!ws });
   const canEdit = ws && ws.role !== "guest";
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [searching, setSearching] = useState(false);
+  const notes = useQuery({ queryKey: ["notifications", wid], queryFn: () => api.notifications(wid), enabled: !!ws, refetchInterval: 30_000 });
+  const unread = notes.data?.unread ?? 0;
+
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setSearching(true); }
+    };
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  }, []);
 
   const refresh = () => qc.invalidateQueries({ queryKey: ["tree", wid] });
   const addSpace = useMutation({ mutationFn: (name: string) => api.createSpace(wid, name), onSuccess: refresh });
@@ -39,6 +51,12 @@ export default function Layout() {
           ) : <div className="truncate font-semibold">{ws.name}</div>}
         </div>
         <nav className="flex-1 space-y-1 overflow-y-auto p-2" aria-label="Sidebar">
+          <button className="flex w-full items-center justify-between rounded-md bg-white px-2 py-1.5 text-sm text-slate-500 ring-1 ring-slate-200 hover:ring-slate-300"
+            onClick={() => setSearching(true)}>Search <kbd className="rounded bg-slate-100 px-1.5 text-xs">Ctrl K</kbd></button>
+          <NavLink to={`/w/${wid}/inbox`} className={link}>
+            Inbox
+            {!!unread && <span className="ml-auto rounded-full bg-indigo-600 px-1.5 text-xs font-semibold text-white" aria-label={`${unread} unread`}>{unread}</span>}
+          </NavLink>
           <NavLink to={`/w/${wid}/my`} className={link}>My Tasks</NavLink>
           <NavLink to={`/w/${wid}/members`} className={link}>Members</NavLink>
           <div className="flex items-center justify-between px-2 pt-4 text-xs font-semibold uppercase tracking-wide text-slate-500">
@@ -71,6 +89,7 @@ export default function Layout() {
         </div>
       </aside>
       <main className="min-w-0 flex-1 overflow-hidden"><Outlet context={{ role: ws.role }} /></main>
+      {searching && <SearchModal wid={wid} onClose={() => setSearching(false)} />}
     </div>
   );
 }

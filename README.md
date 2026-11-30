@@ -6,7 +6,11 @@ Docs: [PRD](https://claude.ai/artifact/9ViTaPHLdZLserAVHqLhqG) · [Architecture]
 
 ## Status
 
-**Phase 1 (M0 + M1 foundations) is complete.**
+**Phase 1 (M0 + M1 foundations) and Phase 2 (collaboration) are complete**, except email notifications, file attachments and live push updates (see below).
+
+Phase 2 adds: Board view with drag-and-drop, comments with @mentions (edit/delete), watchers, an in-app Inbox (assigned, mentioned, comment, due soon, overdue), a daily reminder job (free Cloudflare Cron Trigger), and global search (`Ctrl/Cmd+K`) across tasks and comments.
+
+Phase 1 delivered:
 
 - Sign up / sign in, invite links with roles (owner, admin, member, guest)
 - Workspace > Space > List hierarchy, custom statuses per list
@@ -15,7 +19,7 @@ Docs: [PRD](https://claude.ai/artifact/9ViTaPHLdZLserAVHqLhqG) · [Architecture]
 - My Tasks view grouped by due date
 - Server-side permission checks on every route
 
-Next: Phase 2 (M2) adds the Board view, comments with @mentions, notifications, search and attachments.
+Still to do from M2: email notifications (free email-API tier), file attachments (needs free object storage), and live updates without refresh (the inbox polls every 30 s for now). Next: M3 internal beta hardening, then v1.1 (calendar, custom fields, time tracking, dependencies).
 
 ## Run locally
 
@@ -34,7 +38,7 @@ Checks:
 
 ```powershell
 npm run typecheck
-node apps/api/scripts/smoke.mjs   # 44 API checks; needs `npm run dev:api` running
+node apps/api/scripts/smoke.mjs   # 62 API checks; needs `npm run dev:api` running
 ```
 
 ## Deploy for free (Cloudflare)

@@ -1,4 +1,4 @@
-// End-to-end API smoke test. Start the API first (npm run dev:api), then: node apps/api/scripts/smoke.mjs
+﻿// End-to-end API smoke test. Start the API first (npm run dev:api), then: node apps/api/scripts/smoke.mjs
 const BASE = process.env.BASE ?? "http://localhost:8787/api";
 let failures = 0;
 const check = (name, cond, extra = "") => {
@@ -150,6 +150,70 @@ r = await call("DELETE", `/tasks/${t1.id}`, owner);
 check("delete task", r.status === 200);
 r = await call("GET", `/tasks/${sub.id}`, owner);
 check("subtasks cascade-deleted", r.status === 404);
+
+// ---------- Phase 2: comments, notifications, search, reminders ----------
+r = await call("POST", `/workspaces/${wid}/invites`, owner, { role: "member" });
+r = await call("POST", "/auth/register", null, { email: `m2${run}@test.dev`, name: "Max Member", password: "password123", inviteToken: r.data.token });
+const m2 = r.data.token, m2Id = r.data.user.id;
+const ownerId = (await call("GET", "/me", owner)).data.user.id;
+
+r = await call("POST", `/lists/${list0.id}/tasks`, owner, { title: "Plan launch zebra", assigneeIds: [m2Id], dueDate: "2020-01-01" });
+const p2 = r.data.task;
+r = await call("GET", `/workspaces/${wid}/notifications`, m2);
+check("assignee gets 'assigned' notification", r.data.unread === 1 && r.data.notifications[0].type === "assigned" && r.data.notifications[0].taskId === p2.id, JSON.stringify(r.data));
+r = await call("GET", `/workspaces/${wid}/notifications`, owner);
+check("actor is not notified about own action", r.data.unread === 0);
+
+r = await call("POST", `/tasks/${p2.id}/comments`, m2, { body: "Looks good @Olive Owner", mentionIds: [ownerId] });
+check("create comment with mention", r.status === 201 && r.data.comment.authorName === "Max Member", JSON.stringify(r.data));
+const cid = r.data.comment.id;
+r = await call("GET", `/workspaces/${wid}/notifications`, owner);
+check("mentioned user notified exactly once", r.data.notifications.filter((n) => n.type === "mentioned").length === 1 && r.data.notifications.filter((n) => n.type === "comment").length === 0);
+r = await call("POST", `/tasks/${p2.id}/comments`, owner, { body: "Thanks" });
+r = await call("GET", `/workspaces/${wid}/notifications`, m2);
+check("watcher notified of new comment", r.data.notifications.some((n) => n.type === "comment"));
+r = await call("POST", `/tasks/${p2.id}/comments`, m2, { body: "hi", mentionIds: ["nonexistent"] });
+check("mention of non-member rejected", r.status === 400);
+r = await call("POST", `/tasks/${p2.id}/comments`, guest, { body: "guest comment" });
+check("guest cannot comment (403)", r.status === 403);
+r = await call("GET", `/tasks/${p2.id}/comments`, outsider);
+check("outsider cannot read comments (404)", r.status === 404);
+r = await call("PATCH", `/comments/${cid}`, owner, { body: "hijack" });
+check("cannot edit others' comments (403)", r.status === 403);
+r = await call("PATCH", `/comments/${cid}`, m2, { body: "Looks great" });
+r = await call("GET", `/tasks/${p2.id}/comments`, owner);
+check("edited comment saved with editedAt", r.data.comments.length === 2 && r.data.comments[0].body === "Looks great" && !!r.data.comments[0].editedAt);
+
+r = await call("POST", `/workspaces/${wid}/notifications/read`, m2, {});
+r = await call("GET", `/workspaces/${wid}/notifications`, m2);
+check("mark all read", r.data.unread === 0);
+
+r = await call("GET", `/workspaces/${wid}/search?q=zebra`, owner);
+check("search finds task by title", r.data.results.some((x) => x.type === "task" && x.taskId === p2.id));
+r = await call("GET", `/workspaces/${wid}/search?q=great`, owner);
+check("search finds comment text", r.data.results.some((x) => x.type === "comment" && x.taskId === p2.id));
+r = await call("GET", `/workspaces/${wid}/search?q=zebra`, outsider);
+check("search denied for outsider (404)", r.status === 404);
+r = await call("GET", `/workspaces/${wid}/search?q=%25`, owner);
+check("wildcard characters are escaped", r.status === 200 && r.data.results.length === 0);
+
+// Board drag: move to another status at a specific position
+const l0b = (await call("GET", `/lists/${list0.id}`, owner)).data;
+const target = l0b.statuses.find((s) => s.id !== p2.statusId);
+r = await call("PATCH", `/tasks/${p2.id}`, owner, { statusId: target.id, position: 1 });
+check("board move updates status and position", r.data.task.statusId === target.id && r.data.task.position === 1);
+
+// scheduled reminders (only when started with --test-scheduled)
+const sched = await fetch(BASE.replace("/api", "") + "/cdn-cgi/handler/scheduled").catch(() => null);
+if (sched && sched.ok) {
+  await new Promise((res) => setTimeout(res, 500));
+  r = await call("GET", `/workspaces/${wid}/notifications`, m2);
+  check("overdue reminder created for assignee", r.data.notifications.some((n) => n.type === "overdue"));
+  await fetch(BASE.replace("/api", "") + "/cdn-cgi/handler/scheduled");
+  await new Promise((res) => setTimeout(res, 500));
+  r = await call("GET", `/workspaces/${wid}/notifications`, m2);
+  check("reminders are not duplicated", r.data.notifications.filter((n) => n.type === "overdue").length === 1);
+} else console.log("SKIP  reminders (start the API with --test-scheduled to run)");
 
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nAll checks passed");
 process.exit(failures ? 1 : 0);
