@@ -4,6 +4,17 @@ import type { ZodTypeAny, z } from "zod";
 import {
   DEFAULT_STATUSES,
   MAX_LIST_TASKS,
+  MAX_AUTOMATIONS_PER_LIST,
+  MAX_TEMPLATE_TASKS,
+  PRIORITIES,
+  createAutomationSchema,
+  createDocSchema,
+  fromTemplateSchema,
+  guestSpacesSchema,
+  linkDocSchema,
+  patchAutomationSchema,
+  patchDocSchema,
+  saveTemplateSchema,
   changePasswordSchema,
   createFieldSchema,
   createViewSchema,
@@ -117,9 +128,14 @@ async function roleIn(c: AppCtx, workspaceId: string): Promise<Role | null> {
 }
 
 /** Throws 404 if not a member (hides existence), 403 if the role is too low. */
-async function need(c: AppCtx, workspaceId: string, min: Role = "guest"): Promise<Role> {
+async function need(c: AppCtx, workspaceId: string, min: Role = "guest", spaceId?: string): Promise<Role> {
   const role = await roleIn(c, workspaceId);
   if (!role) throw new HTTPException(404, { message: "Not found" });
+  // Guests only see spaces an admin shared with them; anything else looks like it does not exist.
+  if (role === "guest" && spaceId) {
+    const ok = await c.env.DB.prepare("SELECT 1 AS x FROM guest_spaces WHERE user_id = ? AND space_id = ?").bind(c.get("userId"), spaceId).first();
+    if (!ok) throw new HTTPException(404, { message: "Not found" });
+  }
   if (RANK[role] < RANK[min]) throw new HTTPException(403, { message: "You do not have permission to do that" });
   return role;
 }
@@ -148,13 +164,47 @@ function notifyStmts(c: AppCtx, wid: string, userIds: string[], type: Notificati
   );
 }
 
+/** Statements for automations that fire on this trigger. Automation changes never trigger further automations (no loops). */
+async function automationStmts(c: AppCtx, wid: string, listId: string, taskId: string, trigger: "task_created" | "status_changed", statusId = ""): Promise<D1PreparedStatement[]> {
+  const { results } = await c.env.DB.prepare(
+    "SELECT * FROM automations WHERE list_id = ? AND enabled = 1 AND trigger_type = ? AND (trigger_value IS NULL OR trigger_value = ?) ORDER BY created_at",
+  ).bind(listId, trigger, statusId).all<any>();
+  const out: D1PreparedStatement[] = [];
+  for (const a of results) {
+    const db = c.env.DB;
+    switch (a.action_type) {
+      case "assign_user":
+        out.push(
+          db.prepare("INSERT OR IGNORE INTO task_assignees (task_id, user_id) SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM memberships WHERE workspace_id = ?3 AND user_id = ?2)").bind(taskId, a.action_value, wid),
+          db.prepare("INSERT OR IGNORE INTO task_watchers (task_id, user_id) SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM memberships WHERE workspace_id = ?3 AND user_id = ?2)").bind(taskId, a.action_value, wid),
+          ...notifyStmts(c, wid, [a.action_value], "assigned", taskId),
+        );
+        break;
+      case "set_priority":
+        out.push(db.prepare("UPDATE tasks SET priority = ? WHERE id = ?").bind(a.action_value, taskId));
+        break;
+      case "set_due_in_days":
+        out.push(db.prepare("UPDATE tasks SET due_date = date('now', ?) WHERE id = ?").bind(`+${parseInt(a.action_value, 10) || 0} days`, taskId));
+        break;
+      case "set_status":
+        out.push(db.prepare(
+          `UPDATE tasks SET status_id = ?1, completed_at = CASE WHEN (SELECT category FROM statuses WHERE id = ?1) = 'done' THEN COALESCE(completed_at, ?3) ELSE NULL END
+           WHERE id = ?2 AND EXISTS (SELECT 1 FROM statuses WHERE id = ?1 AND list_id = ?4)`,
+        ).bind(a.action_value, taskId, now(), listId));
+        break;
+    }
+    out.push(logActivity(c, wid, "task", taskId, "automation_ran", { name: a.name }));
+  }
+  return out;
+}
+
 // ---------- row mapping ----------
 interface TaskRow {
   id: string; list_id: string; parent_id: string | null; title: string; description: string; status_id: string;
   priority: string; start_date: string | null; due_date: string | null; position: number;
   created_at: string; updated_at: string; completed_at: string | null;
   assignees: string | null; sub_count: number; sub_done: number;
-  estimate_min: number | null; recurrence: Recurrence | null; blocked_count: number; tracked_sec: number;
+  estimate_min: number | null; recurrence: Recurrence | null; blocked_count: number; tracked_sec: number; space_id: string;
 }
 const TASK_SELECT = `
   SELECT t.*,
@@ -163,7 +213,8 @@ const TASK_SELECT = `
     (SELECT count(*) FROM tasks s JOIN statuses st ON st.id = s.status_id WHERE s.parent_id = t.id AND st.category = 'done') AS sub_done,
     (SELECT count(*) FROM task_dependencies d JOIN tasks bt ON bt.id = d.blocked_by_id JOIN statuses bs ON bs.id = bt.status_id
        WHERE d.task_id = t.id AND bs.category != 'done') AS blocked_count,
-    (SELECT COALESCE(SUM(duration_sec), 0) FROM time_entries WHERE task_id = t.id) AS tracked_sec
+    (SELECT COALESCE(SUM(duration_sec), 0) FROM time_entries WHERE task_id = t.id) AS tracked_sec,
+    (SELECT space_id FROM lists WHERE id = t.list_id) AS space_id
   FROM tasks t`;
 const mapTask = (r: TaskRow) => ({
   id: r.id, listId: r.list_id, parentId: r.parent_id, title: r.title, description: r.description, statusId: r.status_id,
@@ -191,6 +242,10 @@ export function addInterval(date: string, rec: Recurrence): string {
 const mapStatus = (r: any) => ({ id: r.id, listId: r.list_id, name: r.name, category: r.category, color: r.color, position: r.position });
 const mapField = (r: any) => ({ id: r.id, listId: r.list_id, name: r.name, type: r.type, options: JSON.parse(r.options || "[]") as string[], position: r.position });
 const mapView = (r: any) => ({ id: r.id, listId: r.list_id, ownerId: r.owner_id, name: r.name, config: JSON.parse(r.config), shared: !!r.shared });
+const mapAutomation = (r: any) => ({
+  id: r.id, listId: r.list_id, name: r.name, triggerType: r.trigger_type, triggerValue: r.trigger_value,
+  actionType: r.action_type, actionValue: r.action_value, enabled: !!r.enabled,
+});
 const mapList = (r: any) => ({ id: r.id, spaceId: r.space_id, name: r.name, position: r.position });
 
 function seedStatuses(c: AppCtx, listId: string) {
@@ -280,10 +335,12 @@ app.post("/api/me/password", async (c: AppCtx) => {
 // ---------- workspace, members, invites ----------
 app.get("/api/workspaces/:wid/tree", async (c: AppCtx) => {
   const wid = param(c, "wid");
-  await need(c, wid);
+  const role = await need(c, wid);
+  const gs = role === "guest" ? " AND space_id IN (SELECT space_id FROM guest_spaces WHERE user_id = ?2)" : "";
+  const bindFor = (sql: string) => (role === "guest" ? c.env.DB.prepare(sql.replace("?", "?1")).bind(wid, c.get("userId")) : c.env.DB.prepare(sql).bind(wid));
   const [spaces, lists] = await c.env.DB.batch([
-    c.env.DB.prepare("SELECT * FROM spaces WHERE workspace_id = ? AND archived_at IS NULL ORDER BY position").bind(wid),
-    c.env.DB.prepare("SELECT * FROM lists WHERE workspace_id = ? AND archived_at IS NULL ORDER BY position").bind(wid),
+    bindFor(`SELECT * FROM spaces WHERE workspace_id = ? AND archived_at IS NULL${gs.replace("space_id", "id")} ORDER BY position`),
+    bindFor(`SELECT * FROM lists WHERE workspace_id = ? AND archived_at IS NULL${gs} ORDER BY position`),
   ]);
   const tree = (spaces.results as any[]).map((s) => ({
     id: s.id, name: s.name, color: s.color, position: s.position,
@@ -294,11 +351,12 @@ app.get("/api/workspaces/:wid/tree", async (c: AppCtx) => {
 
 app.get("/api/workspaces/:wid/members", async (c: AppCtx) => {
   const wid = param(c, "wid");
-  await need(c, wid);
+  const role = await need(c, wid);
   const { results } = await c.env.DB.prepare(
     "SELECT u.id AS userId, u.name, u.email, m.role FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = ? ORDER BY u.name",
-  ).bind(wid).all();
-  return c.json({ members: results });
+  ).bind(wid).all<any>();
+  // Guests can see names (to read assignees) but not other people's email addresses.
+  return c.json({ members: role === "guest" ? results.map((m) => ({ ...m, email: m.userId === c.get("userId") ? m.email : "" })) : results });
 });
 
 app.patch("/api/workspaces/:wid/members/:userId", async (c: AppCtx) => {
@@ -393,9 +451,9 @@ app.patch("/api/lists/:id", async (c: AppCtx) => {
 
 app.get("/api/lists/:id", async (c: AppCtx) => {
   const l = await one<any>(c, "SELECT * FROM lists WHERE id = ?", param(c, "id"));
-  await need(c, l.workspace_id);
+  await need(c, l.workspace_id, "guest", l.space_id);
   // Open work first, capped so one huge list cannot make the page or the free-tier row budget explode.
-  const [statuses, tasks, total, fields, values, views] = await c.env.DB.batch([
+  const [statuses, tasks, total, fields, values, views, deps, automations] = await c.env.DB.batch([
     c.env.DB.prepare("SELECT * FROM statuses WHERE list_id = ? ORDER BY position").bind(l.id),
     c.env.DB.prepare(
       `${TASK_SELECT} JOIN statuses ls ON ls.id = t.status_id WHERE t.list_id = ? AND t.parent_id IS NULL
@@ -405,6 +463,8 @@ app.get("/api/lists/:id", async (c: AppCtx) => {
     c.env.DB.prepare("SELECT * FROM custom_fields WHERE list_id = ? ORDER BY position").bind(l.id),
     c.env.DB.prepare("SELECT v.task_id, v.field_id, v.value FROM custom_field_values v JOIN tasks t ON t.id = v.task_id WHERE t.list_id = ? AND t.parent_id IS NULL").bind(l.id),
     c.env.DB.prepare("SELECT * FROM saved_views WHERE list_id = ? AND (shared = 1 OR owner_id = ?) ORDER BY name").bind(l.id, c.get("userId")),
+    c.env.DB.prepare("SELECT d.task_id, d.blocked_by_id FROM task_dependencies d JOIN tasks t ON t.id = d.task_id WHERE t.list_id = ?").bind(l.id),
+    c.env.DB.prepare("SELECT * FROM automations WHERE list_id = ? ORDER BY created_at").bind(l.id),
   ]);
   const n = (total.results[0] as { n: number }).n;
   const valueMap: Record<string, Record<string, string>> = {};
@@ -418,6 +478,8 @@ app.get("/api/lists/:id", async (c: AppCtx) => {
     fields: (fields.results as any[]).map(mapField),
     values: valueMap,
     views: (views.results as any[]).map(mapView),
+    deps: (deps.results as any[]).map((d) => ({ taskId: d.task_id, blockedById: d.blocked_by_id })),
+    automations: (automations.results as any[]).map(mapAutomation),
   });
 });
 
@@ -503,14 +565,15 @@ app.post("/api/lists/:id/tasks", async (c: AppCtx) => {
     ...watchStmts(c, id, [c.get("userId"), ...assignees]),
     ...notifyStmts(c, l.workspace_id, assignees, "assigned", id),
     logActivity(c, l.workspace_id, "task", id, "created", { title: b.title }),
+    ...(await automationStmts(c, l.workspace_id, l.id, id, "task_created")),
   ]);
   return c.json({ task: mapTask(await loadTask(c, id)) }, 201);
 });
 
 app.get("/api/tasks/:id", async (c: AppCtx) => {
   const t = await loadTask(c, param(c, "id"));
-  await need(c, t.workspace_id);
-  const [checklist, subtasks, fieldValues, blockedBy, blocking] = await c.env.DB.batch([
+  const viewerRole = await need(c, t.workspace_id, "guest", t.space_id);
+  const [checklist, subtasks, fieldValues, blockedBy, blocking, linkedDocs] = await c.env.DB.batch([
     c.env.DB.prepare("SELECT * FROM checklist_items WHERE task_id = ? ORDER BY position").bind(t.id),
     c.env.DB.prepare(`${TASK_SELECT} WHERE t.parent_id = ? ORDER BY t.position`).bind(t.id),
     c.env.DB.prepare("SELECT field_id, value FROM custom_field_values WHERE task_id = ?").bind(t.id),
@@ -522,6 +585,10 @@ app.get("/api/tasks/:id", async (c: AppCtx) => {
       `SELECT b.id, b.title, (s.category = 'done') AS done FROM task_dependencies d JOIN tasks b ON b.id = d.task_id
        JOIN statuses s ON s.id = b.status_id WHERE d.blocked_by_id = ? ORDER BY b.title`,
     ).bind(t.id),
+    c.env.DB.prepare(
+      `SELECT d.id, d.title FROM task_docs td JOIN docs d ON d.id = td.doc_id WHERE td.task_id = ?1
+       ${viewerRole === "guest" ? "AND d.space_id IN (SELECT space_id FROM guest_spaces WHERE user_id = ?2)" : ""} ORDER BY d.title`,
+    ).bind(...(viewerRole === "guest" ? [t.id, c.get("userId")] : [t.id])),
   ]);
   const ref = (r: any) => ({ id: r.id, title: r.title, done: !!r.done });
   return c.json({
@@ -531,6 +598,7 @@ app.get("/api/tasks/:id", async (c: AppCtx) => {
     fieldValues: Object.fromEntries((fieldValues.results as any[]).map((r) => [r.field_id, r.value])),
     blockedBy: (blockedBy.results as any[]).map(ref),
     blocking: (blocking.results as any[]).map(ref),
+    docs: (linkedDocs.results as any[]).map((d) => ({ id: d.id, title: d.title })),
   });
 });
 
@@ -622,6 +690,7 @@ app.patch("/api/tasks/:id", async (c: AppCtx) => {
       stmts.push(c.env.DB.prepare("INSERT INTO custom_field_values (task_id, field_id, value) SELECT ?, field_id, value FROM custom_field_values WHERE task_id = ?").bind(spawnedId, t.id));
     }
   }
+  if (statusId !== t.status_id && listId === t.list_id) stmts.push(...(await automationStmts(c, t.workspace_id, listId, t.id, "status_changed", statusId)));
   await c.env.DB.batch(stmts);
   return c.json({ task: mapTask(await loadTask(c, t.id)), spawnedId });
 });
@@ -638,12 +707,14 @@ app.delete("/api/tasks/:id", async (c: AppCtx) => {
 
 app.get("/api/workspaces/:wid/my-tasks", async (c: AppCtx) => {
   const wid = param(c, "wid");
-  await need(c, wid);
-  const { results } = await c.env.DB.prepare(
-    `${TASK_SELECT} JOIN task_assignees ta ON ta.task_id = t.id AND ta.user_id = ?
+  const role = await need(c, wid);
+  const guestScope = role === "guest" ? " AND t.list_id IN (SELECT l.id FROM lists l JOIN guest_spaces g ON g.space_id = l.space_id AND g.user_id = ?3)" : "";
+  const stmt = c.env.DB.prepare(
+    `${TASK_SELECT} JOIN task_assignees ta ON ta.task_id = t.id AND ta.user_id = ?1
      JOIN statuses st ON st.id = t.status_id AND st.category != 'done'
-     WHERE t.workspace_id = ? ORDER BY (t.due_date IS NULL), t.due_date, t.position`,
-  ).bind(c.get("userId"), wid).all();
+     WHERE t.workspace_id = ?2${guestScope} ORDER BY (t.due_date IS NULL), t.due_date, t.position`,
+  );
+  const { results } = await (role === "guest" ? stmt.bind(c.get("userId"), wid, c.get("userId")) : stmt.bind(c.get("userId"), wid)).all();
   return c.json({ tasks: (results as unknown as TaskRow[]).map(mapTask) });
 });
 
@@ -683,7 +754,7 @@ const COMMENT_SELECT = "SELECT cm.*, u.name AS author_name FROM comments cm JOIN
 
 app.get("/api/tasks/:id/comments", async (c: AppCtx) => {
   const t = await loadTask(c, param(c, "id"));
-  await need(c, t.workspace_id);
+  await need(c, t.workspace_id, "guest", t.space_id);
   const { results } = await c.env.DB.prepare(`${COMMENT_SELECT} WHERE cm.task_id = ? ORDER BY cm.created_at, cm.rowid`).bind(t.id).all();
   return c.json({ comments: results.map(mapComment) });
 });
@@ -731,15 +802,16 @@ app.delete("/api/comments/:id", async (c: AppCtx) => {
 // ---------- notifications ----------
 app.get("/api/workspaces/:wid/notifications", async (c: AppCtx) => {
   const wid = param(c, "wid");
-  await need(c, wid);
+  const role = await need(c, wid);
   const me = c.get("userId");
+  const nScope = role === "guest" ? " AND t.list_id IN (SELECT l.id FROM lists l JOIN guest_spaces g ON g.space_id = l.space_id AND g.user_id = n.user_id)" : "";
   const [items, unread] = await c.env.DB.batch([
     c.env.DB.prepare(
       `SELECT n.id, n.type, n.task_id, n.created_at, n.read_at, t.title, t.list_id, u.name AS actor_name
        FROM notifications n JOIN tasks t ON t.id = n.task_id LEFT JOIN users u ON u.id = n.actor_id
-       WHERE n.user_id = ? AND n.workspace_id = ? ORDER BY n.created_at DESC, n.rowid DESC LIMIT 50`,
+       WHERE n.user_id = ? AND n.workspace_id = ?${nScope} ORDER BY n.created_at DESC, n.rowid DESC LIMIT 50`,
     ).bind(me, wid),
-    c.env.DB.prepare("SELECT count(*) AS n FROM notifications WHERE user_id = ? AND workspace_id = ? AND read_at IS NULL").bind(me, wid),
+    c.env.DB.prepare(`SELECT count(*) AS n FROM notifications n JOIN tasks t ON t.id = n.task_id WHERE n.user_id = ? AND n.workspace_id = ? AND n.read_at IS NULL${nScope}`).bind(me, wid),
   ]);
   return c.json({
     unread: (unread.results[0] as any).n as number,
@@ -768,19 +840,21 @@ app.post("/api/workspaces/:wid/notifications/read", async (c: AppCtx) => {
 // ---------- search ----------
 app.get("/api/workspaces/:wid/search", async (c: AppCtx) => {
   const wid = param(c, "wid");
-  await need(c, wid);
+  const role = await need(c, wid);
   const q = (c.req.query("q") ?? "").trim().slice(0, 100);
   if (q.length < 2) return c.json({ results: [] });
   const like = `%${q.replace(/[\\%_]/g, (m) => "\\" + m)}%`;
+  const gScope = (col: string) => (role === "guest" ? ` AND ${col} IN (SELECT space_id FROM guest_spaces WHERE user_id = ?)` : "");
+  const gArgs = role === "guest" ? [c.get("userId")] : [];
   const [tasks, comments] = await c.env.DB.batch([
     c.env.DB.prepare(
       `SELECT t.id, t.list_id, t.title, t.description FROM tasks t JOIN lists l ON l.id = t.list_id AND l.archived_at IS NULL
-       WHERE t.workspace_id = ? AND (t.title LIKE ? ESCAPE '\\' OR t.description LIKE ? ESCAPE '\\') ORDER BY t.updated_at DESC LIMIT 15`,
-    ).bind(wid, like, like),
+       WHERE t.workspace_id = ? AND (t.title LIKE ? ESCAPE '\\' OR t.description LIKE ? ESCAPE '\\')${gScope("l.space_id")} ORDER BY t.updated_at DESC LIMIT 15`,
+    ).bind(wid, like, like, ...gArgs),
     c.env.DB.prepare(
-      `SELECT cm.task_id, cm.body, t.list_id, t.title FROM comments cm JOIN tasks t ON t.id = cm.task_id
-       WHERE cm.workspace_id = ? AND cm.body LIKE ? ESCAPE '\\' ORDER BY cm.created_at DESC LIMIT 10`,
-    ).bind(wid, like),
+      `SELECT cm.task_id, cm.body, t.list_id, t.title FROM comments cm JOIN tasks t ON t.id = cm.task_id JOIN lists l ON l.id = t.list_id
+       WHERE cm.workspace_id = ? AND cm.body LIKE ? ESCAPE '\\'${gScope("l.space_id")} ORDER BY cm.created_at DESC LIMIT 10`,
+    ).bind(wid, like, ...gArgs),
   ]);
   const snip = (s: string) => {
     const i = s.toLowerCase().indexOf(q.toLowerCase());
@@ -892,7 +966,7 @@ const secondsSince = (iso: string) => Math.max(60, Math.round((Date.now() - new 
 
 app.get("/api/tasks/:id/time", async (c: AppCtx) => {
   const t = await loadTask(c, param(c, "id"));
-  await need(c, t.workspace_id);
+  await need(c, t.workspace_id, "guest", t.space_id);
   const { results } = await c.env.DB.prepare(`${TIME_SELECT} WHERE te.task_id = ? ORDER BY te.started_at DESC LIMIT 100`).bind(t.id).all();
   return c.json({ entries: results.map(mapTime) });
 });
@@ -972,7 +1046,7 @@ app.delete("/api/views/:id", async (c: AppCtx) => {
 // ---------- activity ----------
 app.get("/api/tasks/:id/activity", async (c: AppCtx) => {
   const t = await loadTask(c, param(c, "id"));
-  await need(c, t.workspace_id);
+  await need(c, t.workspace_id, "guest", t.space_id);
   const { results } = await c.env.DB.prepare(
     `SELECT a.id, a.action, a.detail, a.created_at, u.name AS actor_name FROM activity_events a JOIN users u ON u.id = a.actor_id
      WHERE a.entity_type = 'task' AND a.entity_id = ? ORDER BY a.created_at DESC, a.rowid DESC LIMIT 50`,
@@ -980,6 +1054,287 @@ app.get("/api/tasks/:id/activity", async (c: AppCtx) => {
   return c.json({
     events: results.map((r) => ({ id: r.id, actorName: r.actor_name, action: r.action, detail: r.detail ? JSON.parse(r.detail) : null, createdAt: r.created_at })),
   });
+});
+
+// ---------- guest access ----------
+app.get("/api/workspaces/:wid/guest-access", async (c: AppCtx) => {
+  const wid = param(c, "wid");
+  await need(c, wid, "admin");
+  const { results } = await c.env.DB.prepare("SELECT user_id, space_id FROM guest_spaces WHERE workspace_id = ?").bind(wid).all<any>();
+  const access: Record<string, string[]> = {};
+  for (const r of results) (access[r.user_id] ??= []).push(r.space_id);
+  return c.json({ access });
+});
+
+app.put("/api/workspaces/:wid/members/:userId/spaces", async (c: AppCtx) => {
+  const wid = param(c, "wid"), target = param(c, "userId");
+  await need(c, wid, "admin");
+  const { spaceIds } = await parse(c, guestSpacesSchema);
+  const m = await one<{ role: Role }>(c, "SELECT role FROM memberships WHERE workspace_id = ? AND user_id = ?", wid, target);
+  if (m.role !== "guest") throw new HTTPException(400, { message: "Space sharing only applies to guests" });
+  const ids = [...new Set(spaceIds)];
+  if (ids.length) {
+    const r = await c.env.DB.prepare(`SELECT count(*) AS n FROM spaces WHERE workspace_id = ? AND id IN (${ids.map(() => "?").join(",")})`).bind(wid, ...ids).first<{ n: number }>();
+    if (r!.n !== ids.length) throw new HTTPException(400, { message: "Unknown space" });
+  }
+  await c.env.DB.batch([
+    c.env.DB.prepare("DELETE FROM guest_spaces WHERE user_id = ? AND workspace_id = ?").bind(target, wid),
+    ...ids.map((s) => c.env.DB.prepare("INSERT INTO guest_spaces (user_id, workspace_id, space_id) VALUES (?,?,?)").bind(target, wid, s)),
+    logActivity(c, wid, "member", target, "guest_access_changed", { spaceIds: ids }),
+  ]);
+  return c.json({ ok: true });
+});
+
+// ---------- automations ----------
+app.post("/api/lists/:id/automations", async (c: AppCtx) => {
+  const l = await one<any>(c, "SELECT * FROM lists WHERE id = ?", param(c, "id"));
+  await need(c, l.workspace_id, "admin");
+  const b = await parse(c, createAutomationSchema);
+  const bad = (m: string) => new HTTPException(400, { message: m });
+  const count = await c.env.DB.prepare("SELECT count(*) AS n FROM automations WHERE list_id = ?").bind(l.id).first<{ n: number }>();
+  if (count!.n >= MAX_AUTOMATIONS_PER_LIST) throw bad(`A list can have at most ${MAX_AUTOMATIONS_PER_LIST} automations`);
+  const inList = async (statusId: string) => !!(await c.env.DB.prepare("SELECT 1 AS x FROM statuses WHERE id = ? AND list_id = ?").bind(statusId, l.id).first());
+  if (b.triggerType === "status_changed" && b.triggerValue && !(await inList(b.triggerValue))) throw bad("Trigger status is not in this list");
+  switch (b.actionType) {
+    case "assign_user": {
+      const m = await c.env.DB.prepare("SELECT role FROM memberships WHERE workspace_id = ? AND user_id = ?").bind(l.workspace_id, b.actionValue).first<{ role: Role }>();
+      if (!m || m.role === "guest") throw bad("Choose a member of this workspace");
+      break;
+    }
+    case "set_priority": if (!(PRIORITIES as readonly string[]).includes(b.actionValue)) throw bad("Invalid priority"); break;
+    case "set_due_in_days": if (!/^\d{1,3}$/.test(b.actionValue) || Number(b.actionValue) > 365) throw bad("Enter a number of days from 0 to 365"); break;
+    case "set_status": if (!(await inList(b.actionValue))) throw bad("Target status is not in this list"); break;
+  }
+  const id = uid();
+  await c.env.DB.prepare(
+    "INSERT INTO automations (id, workspace_id, list_id, name, trigger_type, trigger_value, action_type, action_value, created_by) VALUES (?,?,?,?,?,?,?,?,?)",
+  ).bind(id, l.workspace_id, l.id, b.name, b.triggerType, b.triggerType === "status_changed" ? b.triggerValue ?? null : null, b.actionType, b.actionValue, c.get("userId")).run();
+  return c.json({ id }, 201);
+});
+
+app.patch("/api/automations/:id", async (c: AppCtx) => {
+  const a = await one<any>(c, "SELECT * FROM automations WHERE id = ?", param(c, "id"));
+  await need(c, a.workspace_id, "admin");
+  const b = await parse(c, patchAutomationSchema);
+  await c.env.DB.prepare("UPDATE automations SET enabled = ?, name = ? WHERE id = ?").bind(b.enabled === undefined ? a.enabled : b.enabled ? 1 : 0, b.name ?? a.name, a.id).run();
+  return c.json({ ok: true });
+});
+
+app.delete("/api/automations/:id", async (c: AppCtx) => {
+  const a = await one<any>(c, "SELECT * FROM automations WHERE id = ?", param(c, "id"));
+  await need(c, a.workspace_id, "admin");
+  await c.env.DB.prepare("DELETE FROM automations WHERE id = ?").bind(a.id).run();
+  return c.json({ ok: true });
+});
+
+// ---------- dashboard ----------
+app.get("/api/workspaces/:wid/dashboard", async (c: AppCtx) => {
+  const wid = param(c, "wid");
+  await need(c, wid, "member");
+  const listId = c.req.query("listId"), spaceId = c.req.query("spaceId");
+  let scope = "";
+  const args: unknown[] = [wid];
+  if (listId) { scope = " AND l.id = ?"; args.push(listId); } else if (spaceId) { scope = " AND l.space_id = ?"; args.push(spaceId); }
+  const from = `FROM tasks t JOIN statuses s ON s.id = t.status_id JOIN lists l ON l.id = t.list_id
+                WHERE t.workspace_id = ? AND t.parent_id IS NULL AND l.archived_at IS NULL${scope}`;
+  const today = new Date().toISOString().slice(0, 10);
+  const weekOut = new Date(Date.now() + 7 * 864e5).toISOString().slice(0, 10);
+  const db = c.env.DB;
+  const [counts, byStatus, byAssignee, weeks, time] = await db.batch([
+    db.prepare(
+      `SELECT
+         SUM(CASE WHEN s.category != 'done' THEN 1 ELSE 0 END) AS open,
+         SUM(CASE WHEN s.category != 'done' AND t.due_date < ? THEN 1 ELSE 0 END) AS overdue,
+         SUM(CASE WHEN s.category != 'done' AND t.due_date >= ? AND t.due_date <= ? THEN 1 ELSE 0 END) AS week,
+         SUM(CASE WHEN s.category != 'done' AND NOT EXISTS (SELECT 1 FROM task_assignees a WHERE a.task_id = t.id) THEN 1 ELSE 0 END) AS unassigned,
+         SUM(CASE WHEN t.completed_at >= datetime('now', '-7 days') THEN 1 ELSE 0 END) AS done7
+       ${from}`,
+    ).bind(today, today, weekOut, ...args),
+    db.prepare(`SELECT s.name, s.category, MIN(s.color) AS color, count(*) AS n ${from} GROUP BY s.name, s.category ORDER BY MIN(s.position)`).bind(...args),
+    db.prepare(
+      `SELECT a.user_id, u.name, SUM(CASE WHEN s.category != 'done' THEN 1 ELSE 0 END) AS open, SUM(CASE WHEN s.category = 'done' THEN 1 ELSE 0 END) AS done
+       ${from.replace("WHERE", "JOIN task_assignees a ON a.task_id = t.id JOIN users u ON u.id = a.user_id WHERE")} GROUP BY a.user_id, u.name ORDER BY open DESC, u.name`,
+    ).bind(...args),
+    db.prepare(
+      `SELECT date(t.completed_at, 'weekday 0', '-6 days') AS week_start, count(*) AS n ${from} AND t.completed_at >= date('now', '-56 days') GROUP BY week_start`,
+    ).bind(...args),
+    db.prepare(
+      `SELECT te.user_id, u.name, SUM(te.duration_sec) AS sec FROM time_entries te JOIN tasks t ON t.id = te.task_id JOIN lists l ON l.id = t.list_id JOIN users u ON u.id = te.user_id
+       WHERE t.workspace_id = ? AND te.duration_sec IS NOT NULL AND te.started_at >= datetime('now', '-30 days')${scope} GROUP BY te.user_id, u.name ORDER BY sec DESC`,
+    ).bind(...args),
+  ]);
+  const k = (counts.results[0] ?? {}) as any;
+  const unassignedOpen = k.unassigned ?? 0;
+  const weekMap = new Map((weeks.results as any[]).map((w) => [w.week_start as string, w.n as number]));
+  const monday = (d: Date) => { const x = new Date(d); x.setUTCDate(x.getUTCDate() - ((x.getUTCDay() + 6) % 7)); return x.toISOString().slice(0, 10); };
+  const completedByWeek = Array.from({ length: 8 }, (_, i) => { const ws = monday(new Date(Date.now() - (7 - i) * 7 * 864e5)); return { weekStart: ws, count: weekMap.get(ws) ?? 0 }; });
+  const timeByUser = (time.results as any[]).map((r) => ({ userId: r.user_id, name: r.name, seconds: r.sec }));
+  return c.json({
+    openTasks: k.open ?? 0, overdue: k.overdue ?? 0, dueThisWeek: k.week ?? 0, unassigned: unassignedOpen, completedLast7: k.done7 ?? 0,
+    byStatus: (byStatus.results as any[]).map((r) => ({ name: r.name, category: r.category, color: r.color, count: r.n })),
+    byAssignee: (byAssignee.results as any[]).map((r) => ({ userId: r.user_id, name: r.name, open: r.open, done: r.done })),
+    completedByWeek,
+    timeByUser,
+    timeLast30Sec: timeByUser.reduce((n, r) => n + r.seconds, 0),
+  });
+});
+
+// ---------- docs ----------
+const mapDocSummary = (r: any) => ({ id: r.id, spaceId: r.space_id, title: r.title, updatedAt: r.updated_at, updatedByName: r.updated_by_name });
+const DOC_SELECT = "SELECT d.*, u.name AS updated_by_name, cu.name AS created_by_name FROM docs d JOIN users u ON u.id = d.updated_by JOIN users cu ON cu.id = d.created_by";
+
+app.get("/api/workspaces/:wid/docs", async (c: AppCtx) => {
+  const wid = param(c, "wid");
+  const role = await need(c, wid);
+  const guest = role === "guest";
+  const { results } = await c.env.DB.prepare(
+    `${DOC_SELECT} WHERE d.workspace_id = ?1${guest ? " AND d.space_id IN (SELECT space_id FROM guest_spaces WHERE user_id = ?2)" : ""} ORDER BY d.updated_at DESC LIMIT 200`,
+  ).bind(...(guest ? [wid, c.get("userId")] : [wid])).all();
+  return c.json({ docs: results.map(mapDocSummary) });
+});
+
+app.post("/api/spaces/:id/docs", async (c: AppCtx) => {
+  const s = await one<any>(c, "SELECT * FROM spaces WHERE id = ?", param(c, "id"));
+  await need(c, s.workspace_id, "member");
+  const b = await parse(c, createDocSchema);
+  const id = uid(), t = now();
+  await c.env.DB.prepare("INSERT INTO docs (id, workspace_id, space_id, title, body, created_by, updated_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)")
+    .bind(id, s.workspace_id, s.id, b.title, b.body, c.get("userId"), c.get("userId"), t, t).run();
+  return c.json({ id, updatedAt: t }, 201);
+});
+
+app.get("/api/docs/:id", async (c: AppCtx) => {
+  const d = await one<any>(c, `${DOC_SELECT} WHERE d.id = ?`, param(c, "id"));
+  await need(c, d.workspace_id, "guest", d.space_id);
+  return c.json({ doc: { ...mapDocSummary(d), body: d.body, createdByName: d.created_by_name } });
+});
+
+app.patch("/api/docs/:id", async (c: AppCtx) => {
+  const d = await one<any>(c, "SELECT * FROM docs WHERE id = ?", param(c, "id"));
+  await need(c, d.workspace_id, "member");
+  const b = await parse(c, patchDocSchema);
+  if (b.baseUpdatedAt && b.baseUpdatedAt !== d.updated_at) {
+    throw new HTTPException(409, { message: "Someone else saved this doc while you were editing. Copy your changes, reload, and apply them again." });
+  }
+  const t = now();
+  await c.env.DB.prepare("UPDATE docs SET title = ?, body = ?, updated_by = ?, updated_at = ? WHERE id = ?")
+    .bind(b.title ?? d.title, b.body ?? d.body, c.get("userId"), t, d.id).run();
+  return c.json({ ok: true, updatedAt: t });
+});
+
+app.delete("/api/docs/:id", async (c: AppCtx) => {
+  const d = await one<any>(c, "SELECT * FROM docs WHERE id = ?", param(c, "id"));
+  const role = await need(c, d.workspace_id, "member");
+  if (d.created_by !== c.get("userId") && RANK[role] < RANK.admin) throw new HTTPException(403, { message: "Only the author or an admin can delete this doc" });
+  await c.env.DB.prepare("DELETE FROM docs WHERE id = ?").bind(d.id).run();
+  return c.json({ ok: true });
+});
+
+app.post("/api/tasks/:id/docs", async (c: AppCtx) => {
+  const t = await loadTask(c, param(c, "id"));
+  await need(c, t.workspace_id, "member");
+  const { docId } = await parse(c, linkDocSchema);
+  const d = await one<any>(c, "SELECT id, workspace_id FROM docs WHERE id = ?", docId);
+  if (d.workspace_id !== t.workspace_id) throw new HTTPException(404, { message: "Not found" });
+  await c.env.DB.prepare("INSERT OR IGNORE INTO task_docs (task_id, doc_id) VALUES (?,?)").bind(t.id, d.id).run();
+  return c.json({ ok: true }, 201);
+});
+
+app.delete("/api/tasks/:id/docs/:docId", async (c: AppCtx) => {
+  const t = await loadTask(c, param(c, "id"));
+  await need(c, t.workspace_id, "member");
+  await c.env.DB.prepare("DELETE FROM task_docs WHERE task_id = ? AND doc_id = ?").bind(t.id, param(c, "docId")).run();
+  return c.json({ ok: true });
+});
+
+// ---------- templates ----------
+interface TemplateData {
+  statuses: { name: string; category: string; color: string }[];
+  fields: { name: string; type: string; options: string[] }[];
+  tasks: { title: string; description: string; priority: string; status: string; estimateMin: number | null; checklist: string[]; subtasks: { title: string; status: string }[] }[];
+}
+
+app.post("/api/lists/:id/save-template", async (c: AppCtx) => {
+  const l = await one<any>(c, "SELECT * FROM lists WHERE id = ?", param(c, "id"));
+  await need(c, l.workspace_id, "admin");
+  const { name } = await parse(c, saveTemplateSchema);
+  const [statuses, fields, tasks, subs, checks] = await c.env.DB.batch([
+    c.env.DB.prepare("SELECT name, category, color FROM statuses WHERE list_id = ? ORDER BY position").bind(l.id),
+    c.env.DB.prepare("SELECT name, type, options FROM custom_fields WHERE list_id = ? ORDER BY position").bind(l.id),
+    c.env.DB.prepare(
+      `SELECT t.id, t.title, t.description, t.priority, t.estimate_min, s.name AS status FROM tasks t JOIN statuses s ON s.id = t.status_id
+       WHERE t.list_id = ? AND t.parent_id IS NULL ORDER BY t.position LIMIT ?`,
+    ).bind(l.id, MAX_TEMPLATE_TASKS),
+    c.env.DB.prepare(
+      `SELECT t.parent_id, t.title, s.name AS status FROM tasks t JOIN statuses s ON s.id = t.status_id WHERE t.list_id = ? AND t.parent_id IS NOT NULL ORDER BY t.position`,
+    ).bind(l.id),
+    c.env.DB.prepare("SELECT ci.task_id, ci.text FROM checklist_items ci JOIN tasks t ON t.id = ci.task_id WHERE t.list_id = ? ORDER BY ci.position").bind(l.id),
+  ]);
+  const data: TemplateData = {
+    statuses: statuses.results as any,
+    fields: (fields.results as any[]).map((f) => ({ name: f.name, type: f.type, options: JSON.parse(f.options) })),
+    tasks: (tasks.results as any[]).map((t) => ({
+      title: t.title, description: String(t.description).slice(0, 2000), priority: t.priority, status: t.status, estimateMin: t.estimate_min,
+      checklist: (checks.results as any[]).filter((x) => x.task_id === t.id).map((x) => x.text).slice(0, 30),
+      subtasks: (subs.results as any[]).filter((x) => x.parent_id === t.id).slice(0, 20).map((x) => ({ title: x.title, status: x.status })),
+    })),
+  };
+  const id = uid();
+  await c.env.DB.prepare("INSERT INTO templates (id, workspace_id, name, data, created_by) VALUES (?,?,?,?,?)")
+    .bind(id, l.workspace_id, name, JSON.stringify(data), c.get("userId")).run();
+  return c.json({ id, taskCount: data.tasks.length }, 201);
+});
+
+app.get("/api/workspaces/:wid/templates", async (c: AppCtx) => {
+  const wid = param(c, "wid");
+  await need(c, wid, "member");
+  const { results } = await c.env.DB.prepare("SELECT id, name, data, created_at FROM templates WHERE workspace_id = ? ORDER BY name").bind(wid).all<any>();
+  return c.json({
+    templates: results.map((r) => {
+      const d = JSON.parse(r.data) as TemplateData;
+      return { id: r.id, name: r.name, taskCount: d.tasks.length, statusCount: d.statuses.length, fieldCount: d.fields.length, createdAt: r.created_at };
+    }),
+  });
+});
+
+app.delete("/api/templates/:id", async (c: AppCtx) => {
+  const tpl = await one<any>(c, "SELECT * FROM templates WHERE id = ?", param(c, "id"));
+  await need(c, tpl.workspace_id, "admin");
+  await c.env.DB.prepare("DELETE FROM templates WHERE id = ?").bind(tpl.id).run();
+  return c.json({ ok: true });
+});
+
+app.post("/api/spaces/:id/lists-from-template", async (c: AppCtx) => {
+  const s = await one<any>(c, "SELECT * FROM spaces WHERE id = ?", param(c, "id"));
+  await need(c, s.workspace_id, "member");
+  const b = await parse(c, fromTemplateSchema);
+  const tpl = await one<any>(c, "SELECT * FROM templates WHERE id = ? AND workspace_id = ?", b.templateId, s.workspace_id);
+  const data = JSON.parse(tpl.data) as TemplateData;
+  const db = c.env.DB, me = c.get("userId"), wid = s.workspace_id;
+  const listId = uid();
+  const pos = await db.prepare("SELECT COALESCE(MAX(position),0)+1000 AS p FROM lists WHERE space_id = ?").bind(s.id).first<{ p: number }>();
+  const statusIds = new Map<string, string>();
+  const stmts: D1PreparedStatement[] = [db.prepare("INSERT INTO lists (id, space_id, workspace_id, name, position) VALUES (?,?,?,?,?)").bind(listId, s.id, wid, b.name, pos!.p)];
+  data.statuses.forEach((st, i) => {
+    const sid = uid(); statusIds.set(st.name, sid);
+    stmts.push(db.prepare("INSERT INTO statuses (id, list_id, name, category, color, position) VALUES (?,?,?,?,?,?)").bind(sid, listId, st.name, st.category, st.color, (i + 1) * 1000));
+  });
+  data.fields.forEach((f, i) => stmts.push(db.prepare("INSERT INTO custom_fields (id, list_id, name, type, options, position) VALUES (?,?,?,?,?,?)").bind(uid(), listId, f.name, f.type, JSON.stringify(f.options), (i + 1) * 1000)));
+  const firstStatus = statusIds.values().next().value as string;
+  data.tasks.forEach((t, i) => {
+    const tid = uid();
+    stmts.push(db.prepare(
+      "INSERT INTO tasks (id, workspace_id, list_id, title, description, status_id, priority, position, created_by, estimate_min) VALUES (?,?,?,?,?,?,?,?,?,?)",
+    ).bind(tid, wid, listId, t.title, t.description, statusIds.get(t.status) ?? firstStatus, t.priority, (i + 1) * 1000, me, t.estimateMin));
+    t.checklist.forEach((text, j) => stmts.push(db.prepare("INSERT INTO checklist_items (id, task_id, text, position) VALUES (?,?,?,?)").bind(uid(), tid, text, (j + 1) * 1000)));
+    t.subtasks.forEach((st, j) => stmts.push(db.prepare(
+      "INSERT INTO tasks (id, workspace_id, list_id, parent_id, title, status_id, position, created_by) VALUES (?,?,?,?,?,?,?,?)",
+    ).bind(uid(), wid, listId, tid, st.title, statusIds.get(st.status) ?? firstStatus, (j + 1) * 1000, me)));
+  });
+  stmts.push(logActivity(c, wid, "list", listId, "created_from_template", { template: tpl.name }));
+  // D1 batches are atomic; keep chunks modest so large templates stay within per-request limits.
+  for (let i = 0; i < stmts.length; i += 90) await db.batch(stmts.slice(i, i + 90));
+  return c.json({ id: listId }, 201);
 });
 
 app.notFound((c) => c.json({ error: { message: "Not found" } }, 404));

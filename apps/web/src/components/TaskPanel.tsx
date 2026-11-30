@@ -1,11 +1,11 @@
-﻿import { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { PRIORITIES, type Status } from "@team-pm/shared";
 import { api } from "../api";
 import { useAuth } from "../auth";
 import Comments from "./Comments";
-import { ActivitySection, DependenciesSection, FieldsSection, ScheduleSection, TimeSection } from "./TaskExtras";
+import { ActivitySection, DependenciesSection, DocsSection, FieldsSection, ScheduleSection, TimeSection } from "./TaskExtras";
 
 interface Props {
   taskId: string;
@@ -47,7 +47,7 @@ export default function TaskPanel({ taskId, wid, statuses, canEdit, onClose, onC
   const delItem = useMutation({ mutationFn: (id: string) => api.deleteChecklist(id), onSuccess: done, onError: fail });
   const del = useMutation({ mutationFn: () => api.deleteTask(taskId), onSuccess: () => { onChange(); onClose(); }, onError: fail });
 
-  if (detail.isLoading || !task) return <aside className="w-[28rem] shrink-0 border-l border-slate-200 bg-white p-6 text-slate-500">Loadingâ€¦</aside>;
+  if (detail.isLoading || !task) return <aside className="w-[28rem] shrink-0 border-l border-slate-200 bg-white p-6 text-slate-500">Loading…</aside>;
   const d = detail.data!;
   const ro = !canEdit;
   const toggleAssignee = (id: string) =>
@@ -58,9 +58,9 @@ export default function TaskPanel({ taskId, wid, statuses, canEdit, onClose, onC
     <aside className="flex w-[28rem] shrink-0 flex-col overflow-y-auto border-l border-slate-200 bg-white" aria-label="Task details">
       <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3">
         {task.parentId
-          ? <button className="text-sm text-indigo-600 hover:underline" onClick={() => setParams({ task: task.parentId! })}>â† Parent task</button>
+          ? <button className="text-sm text-indigo-600 hover:underline" onClick={() => setParams({ task: task.parentId! })}>← Parent task</button>
           : <span className="text-xs uppercase tracking-wide text-slate-500">Task</span>}
-        <button className="btn-ghost" onClick={onClose} aria-label="Close panel">âœ•</button>
+        <button className="btn-ghost" onClick={onClose} aria-label="Close panel">✕</button>
       </div>
 
       <div className="space-y-5 p-5">
@@ -101,7 +101,7 @@ export default function TaskPanel({ taskId, wid, statuses, canEdit, onClose, onC
 
         <div>
           <label className="mb-1 block text-sm font-medium" htmlFor="desc">Description</label>
-          <textarea id="desc" className="input min-h-28" readOnly={ro} value={desc} placeholder="Add detailsâ€¦" onChange={(e) => setDesc(e.target.value)}
+          <textarea id="desc" className="input min-h-28" readOnly={ro} value={desc} placeholder="Add details…" onChange={(e) => setDesc(e.target.value)}
             onBlur={() => desc !== task.description && patch.mutate({ description: desc })} />
         </div>
 
@@ -131,7 +131,7 @@ export default function TaskPanel({ taskId, wid, statuses, canEdit, onClose, onC
               <li key={c.id} className="group flex items-center gap-2 text-sm">
                 <input type="checkbox" disabled={ro} checked={c.done} onChange={(e) => patchItem.mutate({ id: c.id, b: { done: e.target.checked } })} aria-label={c.text} />
                 <span className={`flex-1 ${c.done ? "text-slate-400 line-through" : ""}`}>{c.text}</span>
-                {!ro && <button className="invisible text-slate-400 hover:text-red-600 group-hover:visible" onClick={() => delItem.mutate(c.id)} aria-label={`Delete ${c.text}`}>âœ•</button>}
+                {!ro && <button className="invisible text-slate-400 hover:text-red-600 group-hover:visible" onClick={() => delItem.mutate(c.id)} aria-label={`Delete ${c.text}`}>✕</button>}
               </li>
             ))}
           </ul>
@@ -142,6 +142,7 @@ export default function TaskPanel({ taskId, wid, statuses, canEdit, onClose, onC
 
         <FieldsSection taskId={taskId} fields={listQ.data?.fields ?? []} values={d.fieldValues} members={members.data?.members ?? []} canEdit={canEdit} onChange={done} fail={fail} />
         <DependenciesSection taskId={taskId} detail={d} candidates={listQ.data?.tasks ?? []} canEdit={canEdit} onChange={done} fail={fail} openTask={(id) => setParams({ task: id })} />
+        <DocsSection taskId={taskId} wid={wid} linked={d.docs} canEdit={canEdit} onChange={done} fail={fail} />
         <TimeSection task={task} wid={wid} canEdit={canEdit} onChange={done} fail={fail} isAdmin={isAdmin} />
         <Comments taskId={taskId} members={members.data?.members ?? []} canEdit={canEdit} isAdmin={isAdmin} />
 

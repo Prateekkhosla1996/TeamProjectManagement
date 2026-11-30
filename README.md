@@ -10,6 +10,8 @@ Docs: [PRD](https://claude.ai/artifact/9ViTaPHLdZLserAVHqLhqG) · [Architecture]
 
 Phase 2 adds: Board view with drag-and-drop, comments with @mentions (edit/delete), watchers, an in-app Inbox (assigned, mentioned, comment, due soon, overdue), a daily reminder job (free Cloudflare Cron Trigger), and global search (`Ctrl/Cmd+K`) across tasks and comments.
 
+v1.2 adds: a Timeline (Gantt) view with draggable bars and dependency arrows, a Dashboard (open/overdue/unassigned counts, tasks by status, workload per person, completed per week, time logged), Automations per list (when a task is created or changes status: assign someone, set priority, set a due date, or move to a status; automations never trigger each other), Docs with a Markdown editor, live preview, conflict detection and links from tasks, list Templates (save a list, create new lists from it), and scoped guest access (guests only see the spaces you share with them, read-only).
+
 v1.1 adds: Calendar view (drag tasks onto days to set due dates), filters and saved views (personal or shared), custom fields per list (text, number, dropdown, date, checkbox, URL, person), task dependencies with cycle detection and a warning before finishing a blocked task, recurring tasks (daily, weekly, monthly; the next occurrence is created when one is completed), time tracking (timer, manual entries, estimates, one running timer per person) and a per-task activity log.
 
 Beta hardening (M3) adds: sign-in and sign-up rate limiting, invite-only sign-up in production, change-password and an Account page, request-size limits, security headers and CSP, a 2,000-task cap per list view, a UI error boundary, unit tests, and an operations guide. See [docs/operations.md](docs/operations.md) for deploy, backups and the beta checklist.
@@ -23,7 +25,7 @@ Phase 1 delivered:
 - My Tasks view grouped by due date
 - Server-side permission checks on every route
 
-Still to do from M2: email notifications (free email-API tier), file attachments (needs free object storage), and live updates without refresh (the inbox polls every 30 s for now). Next: v1.2 (Timeline/Gantt view, dashboards, automations, docs, templates, guest sharing).
+Still to do from M2: email notifications (free email-API tier), file attachments (needs free object storage), and live updates without refresh (the inbox polls every 30 s for now). Next ideas: email notifications, file attachments, live updates, guest comments, automations with more triggers (due date reached, assignee changed), CSV/ClickUp import, a mobile-friendly layout pass.
 
 ## Run locally
 
@@ -43,7 +45,7 @@ Checks:
 ```powershell
 npm run typecheck
 npm test                          # unit tests (crypto)
-node apps/api/scripts/smoke.mjs   # 112 API checks; needs `npm run dev:api` running
+node apps/api/scripts/smoke.mjs   # 168 API checks; needs `npm run dev:api` running
 ```
 
 ## Deploy for free (Cloudflare)

@@ -68,7 +68,7 @@ check("member joined owner's workspace (no own workspace)", r.data.workspaces.le
 
 r = await call("POST", `/workspaces/${wid}/invites`, owner, { role: "guest" });
 r = await call("POST", "/auth/register", null, { email: guestEmail, name: "Gus Guest", password: "password123", inviteToken: r.data.token });
-const guest = r.data.token;
+const guest = r.data.token, guestId = r.data.user.id;
 r = await call("POST", "/auth/register", null, { email: outsiderEmail, name: "Ollie Out", password: "password123" });
 const outsider = r.data.token;
 r = await call("POST", "/auth/register", null, { email: `bad${run}@test.dev`, name: "Bad", password: "password123", inviteToken: "nope" });
@@ -87,7 +87,11 @@ check("non-member assignee rejected", r.status === 400);
 r = await call("POST", `/lists/${listId}/tasks`, guest, { title: "Guest task" });
 check("guest cannot create task (403)", r.status === 403);
 r = await call("GET", `/lists/${listId}`, guest);
-check("guest can read list", r.status === 200 && r.data.tasks.length === 1);
+check("guest sees nothing until a space is shared (404)", r.status === 404);
+r = await call("PUT", `/workspaces/${wid}/members/${guestId}/spaces`, owner, { spaceIds: [spaceId] });
+check("admin shares a space with a guest", r.status === 200);
+r = await call("GET", `/lists/${listId}`, guest);
+check("guest can read list in a shared space", r.status === 200 && r.data.tasks.length === 1);
 r = await call("GET", `/lists/${listId}`, outsider);
 check("outsider gets 404 for list", r.status === 404);
 r = await call("GET", `/tasks/${t1.id}`, outsider);
@@ -367,6 +371,149 @@ const otherList = (await call("POST", `/spaces/${(await call("GET", `/workspaces
 r = await call("PATCH", `/tasks/${cf.id}`, owner, { listId: otherList });
 r = await call("GET", `/tasks/${cf.id}`, owner);
 check("moving a task to another list clears its field values", Object.keys(r.data.fieldValues).length === 0);
+
+// ---------- v1.2: guest sharing, automations, dashboard, docs, templates ----------
+const today = new Date().toISOString().slice(0, 10);
+const addDays = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
+const tree = (await call("GET", `/workspaces/${wid}/tree`, owner)).data.spaces;
+const general = tree.find((s) => s.name === "General"), engineering = tree.find((s) => s.name === "Engineering");
+
+// guest sharing
+r = await call("GET", `/workspaces/${wid}/tree`, guest);
+check("guest tree shows only shared spaces", r.data.spaces.length === 1 && r.data.spaces[0].id === engineering.id, JSON.stringify(r.data.spaces.map((s) => s.name)));
+r = await call("GET", `/lists/${list0.id}`, guest);
+check("guest cannot open a list in an unshared space (404)", r.status === 404);
+const secret = await mk("Guest must not see this unicornsecret");
+r = await call("GET", `/tasks/${secret.id}`, guest);
+check("guest cannot open a task in an unshared space (404)", r.status === 404);
+r = await call("GET", `/workspaces/${wid}/search?q=unicornsecret`, guest);
+check("guest search excludes unshared spaces", r.status === 200 && r.data.results.length === 0);
+r = await call("GET", `/workspaces/${wid}/search?q=unicornsecret`, owner);
+check("members still find it", r.data.results.length >= 1);
+r = await call("GET", `/workspaces/${wid}/members`, guest);
+check("guests do not see other people's emails", r.data.members.filter((m) => m.userId !== guestId).every((m) => m.email === ""));
+r = await call("PUT", `/workspaces/${wid}/members/${guestId}/spaces`, m2, { spaceIds: [] });
+check("member cannot change guest access (403)", r.status === 403);
+r = await call("PUT", `/workspaces/${wid}/members/${m2Id}/spaces`, owner, { spaceIds: [general.id] });
+check("space sharing only applies to guests (400)", r.status === 400);
+r = await call("GET", `/workspaces/${wid}/guest-access`, owner);
+check("admin can list guest access", (r.data.access[guestId] ?? []).includes(engineering.id));
+r = await call("GET", `/workspaces/${wid}/dashboard`, guest);
+check("guest cannot view the dashboard (403)", r.status === 403);
+
+// automations
+const auto = (await call("POST", `/spaces/${general.id}/lists`, owner, { name: "Automated" })).data.id;
+const AL = (await call("GET", `/lists/${auto}`, owner)).data;
+const [aTodo, aProg, aReview, aDone] = AL.statuses;
+r = await call("POST", `/lists/${auto}/automations`, m2, { name: "x", triggerType: "task_created", actionType: "set_priority", actionValue: "high" });
+check("member cannot create automations (403)", r.status === 403);
+r = await call("POST", `/lists/${auto}/automations`, owner, { name: "bad", triggerType: "task_created", actionType: "set_priority", actionValue: "meh" });
+check("invalid priority rejected (400)", r.status === 400);
+r = await call("POST", `/lists/${auto}/automations`, owner, { name: "bad", triggerType: "task_created", actionType: "assign_user", actionValue: guestId });
+check("cannot auto-assign a guest (400)", r.status === 400);
+r = await call("POST", `/lists/${auto}/automations`, owner, { name: "bad", triggerType: "status_changed", triggerValue: statuses[0].id, actionType: "set_priority", actionValue: "high" });
+check("trigger status must belong to the list (400)", r.status === 400);
+r = await call("POST", `/lists/${auto}/automations`, owner, { name: "Due in 3 days", triggerType: "task_created", actionType: "set_due_in_days", actionValue: "3" });
+check("create automation", r.status === 201);
+await call("POST", `/lists/${auto}/automations`, owner, { name: "Start work", triggerType: "status_changed", triggerValue: aProg.id, actionType: "set_priority", actionValue: "high" });
+await call("POST", `/lists/${auto}/automations`, owner, { name: "Assign Max", triggerType: "status_changed", triggerValue: aProg.id, actionType: "assign_user", actionValue: m2Id });
+const autoDone = (await call("POST", `/lists/${auto}/automations`, owner, { name: "Review->Done", triggerType: "status_changed", triggerValue: aReview.id, actionType: "set_status", actionValue: aDone.id })).data.id;
+const at = (await call("POST", `/lists/${auto}/tasks`, owner, { title: "Automated task" })).data.task;
+check("task_created automation sets a due date", at.dueDate === addDays(3) || at.dueDate === addDays(2) || at.dueDate === addDays(4), at.dueDate);
+r = await call("GET", `/tasks/${at.id}`, owner);
+check("due date persisted by the automation", !!r.data.task.dueDate);
+const beforeNotes = (await call("GET", `/workspaces/${wid}/notifications`, m2)).data.unread;
+r = await call("PATCH", `/tasks/${at.id}`, owner, { statusId: aProg.id });
+check("status_changed automations set priority and assignee", r.data.task.priority === "high" && r.data.task.assigneeIds.includes(m2Id), JSON.stringify(r.data.task));
+r = await call("GET", `/workspaces/${wid}/notifications`, m2);
+check("auto-assigned person is notified", r.data.unread === beforeNotes + 1);
+r = await call("PATCH", `/tasks/${at.id}`, owner, { statusId: aReview.id });
+check("set_status automation moves the task on, without looping", r.data.task.statusId === aDone.id && !!r.data.task.completedAt);
+r = await call("GET", `/tasks/${at.id}/activity`, owner);
+check("automation runs are logged", r.data.events.some((e) => e.action === "automation_ran"));
+r = await call("PATCH", `/automations/${autoDone}`, owner, { enabled: false });
+const at2 = (await call("POST", `/lists/${auto}/tasks`, owner, { title: "Second automated" })).data.task;
+r = await call("PATCH", `/tasks/${at2.id}`, owner, { statusId: aReview.id });
+check("disabled automation does not fire", r.data.task.statusId === aReview.id);
+r = await call("GET", `/lists/${auto}`, m2);
+check("members can read automations", r.data.automations.length === 4 && r.data.automations.find((a) => a.id === autoDone).enabled === false);
+r = await call("DELETE", `/automations/${autoDone}`, owner);
+check("delete automation", r.status === 200);
+
+// dashboard
+r = await call("GET", `/workspaces/${wid}/dashboard`, owner);
+check("dashboard returns totals", r.status === 200 && r.data.openTasks > 0 && Array.isArray(r.data.byStatus) && r.data.byStatus.length > 0, JSON.stringify(r.data).slice(0, 200));
+check("dashboard has 8 weekly buckets", r.data.completedByWeek.length === 8);
+check("dashboard counts overdue and assignees", r.data.overdue >= 1 && r.data.byAssignee.some((a) => a.userId === m2Id));
+check("dashboard reports logged time", r.data.timeLast30Sec > 0 && r.data.timeByUser.length >= 1);
+const scoped = (await call("GET", `/workspaces/${wid}/dashboard?listId=${auto}`, owner)).data;
+check("dashboard can be scoped to one list", scoped.openTasks === 1 && scoped.completedLast7 === 1, JSON.stringify(scoped));
+r = await call("GET", `/workspaces/${wid}/dashboard`, outsider);
+check("dashboard denied to outsiders (404)", r.status === 404);
+
+// docs
+r = await call("POST", `/spaces/${engineering.id}/docs`, m2, { title: "Runbook", body: "# Runbook\n\nSteps here." });
+check("member creates a doc", r.status === 201);
+const doc = r.data;
+r = await call("GET", `/docs/${doc.id}`, owner);
+check("read doc", r.data.doc.title === "Runbook" && r.data.doc.updatedByName === "Max Member");
+r = await call("PATCH", `/docs/${doc.id}`, owner, { body: "# Runbook\n\nUpdated", baseUpdatedAt: doc.updatedAt });
+check("edit with current base succeeds", r.status === 200);
+r = await call("PATCH", `/docs/${doc.id}`, m2, { body: "stale overwrite", baseUpdatedAt: doc.updatedAt });
+check("stale edit is rejected (409)", r.status === 409);
+r = await call("GET", `/docs/${doc.id}`, guest);
+check("guest can read a doc in a shared space", r.status === 200);
+const hidden = (await call("POST", `/spaces/${general.id}/docs`, owner, { title: "Internal only", body: "x" })).data;
+r = await call("GET", `/docs/${hidden.id}`, guest);
+check("guest cannot read a doc in an unshared space (404)", r.status === 404);
+r = await call("GET", `/workspaces/${wid}/docs`, guest);
+check("guest doc list is scoped", r.data.docs.some((d) => d.id === doc.id) && !r.data.docs.some((d) => d.id === hidden.id));
+r = await call("POST", `/spaces/${engineering.id}/docs`, guest, { title: "nope" });
+check("guest cannot create docs (403)", r.status === 403);
+r = await call("POST", `/tasks/${tt.id}/docs`, m2, { docId: doc.id });
+check("link a doc to a task", r.status === 201);
+r = await call("GET", `/tasks/${tt.id}`, owner);
+check("task detail lists linked docs", r.data.docs.some((d) => d.id === doc.id));
+r = await call("DELETE", `/docs/${doc.id}`, guest);
+check("guest cannot delete docs (403)", r.status === 403);
+r = await call("DELETE", `/docs/${hidden.id}`, m2);
+check("member cannot delete someone else's doc (403)", r.status === 403);
+r = await call("DELETE", `/tasks/${tt.id}/docs/${doc.id}`, m2);
+r = await call("DELETE", `/docs/${hidden.id}`, owner);
+check("author can delete their doc", r.status === 200);
+
+// templates
+await call("POST", `/lists/${auto}/tasks`, owner, { title: "Kickoff" });
+const kick = (await call("GET", `/lists/${auto}`, owner)).data.tasks.find((t) => t.title === "Kickoff");
+await call("POST", `/tasks/${kick.id}/checklist`, owner, { text: "Book room" });
+await call("POST", `/lists/${auto}/tasks`, owner, { title: "Agenda", parentId: kick.id });
+await call("POST", `/lists/${auto}/fields`, owner, { name: "Region", type: "dropdown", options: ["EU", "US"] });
+r = await call("POST", `/lists/${auto}/save-template`, m2, { name: "Nope" });
+check("member cannot save templates (403)", r.status === 403);
+r = await call("POST", `/lists/${auto}/save-template`, owner, { name: "Project kickoff" });
+check("save a list as a template", r.status === 201 && r.data.taskCount >= 3, JSON.stringify(r.data));
+const tplId = r.data.id;
+r = await call("GET", `/workspaces/${wid}/templates`, m2);
+check("members can list templates", r.data.templates.some((t) => t.id === tplId && t.statusCount === 4 && t.fieldCount === 1));
+r = await call("POST", `/spaces/${general.id}/lists-from-template`, m2, { templateId: tplId, name: "From template" });
+check("member creates a list from a template", r.status === 201);
+const fromTpl = (await call("GET", `/lists/${r.data.id}`, m2)).data;
+check("template recreates statuses, fields and tasks", fromTpl.statuses.length === 4 && fromTpl.fields.length === 1 && fromTpl.tasks.some((t) => t.title === "Kickoff" && t.subtaskCount === 1));
+check("template tasks carry no dates or assignees", fromTpl.tasks.every((t) => !t.dueDate && t.assigneeIds.length === 0));
+const kick2 = fromTpl.tasks.find((t) => t.title === "Kickoff");
+check("template checklist is copied", (await call("GET", `/tasks/${kick2.id}`, m2)).data.checklist.some((c) => c.text === "Book room"));
+r = await call("POST", `/spaces/${general.id}/lists-from-template`, outsider, { templateId: tplId, name: "x" });
+check("outsider cannot use templates (404)", r.status === 404);
+r = await call("DELETE", `/templates/${tplId}`, m2);
+check("member cannot delete templates (403)", r.status === 403);
+r = await call("DELETE", `/templates/${tplId}`, owner);
+check("admin deletes a template", r.status === 200);
+
+// dependency edges exposed for the timeline
+const e1 = await mk("Edge one"), e2 = await mk("Edge two");
+await call("POST", `/tasks/${e2.id}/dependencies`, owner, { blockedById: e1.id });
+r = await call("GET", `/lists/${list0.id}`, owner);
+check("list exposes dependency edges", r.data.deps.some((d) => d.taskId === e2.id && d.blockedById === e1.id));
 
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nAll checks passed");
 process.exit(failures ? 1 : 0);

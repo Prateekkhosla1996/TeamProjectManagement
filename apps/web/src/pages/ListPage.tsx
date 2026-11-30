@@ -1,8 +1,10 @@
-﻿import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { PRIORITIES, type ListDetail, type Priority, type Task, type ViewConfig } from "@team-pm/shared";
+import AutomationsManager from "../components/AutomationsManager";
 import CalendarView from "../components/CalendarView";
+import TimelineView from "../components/TimelineView";
 import FieldsManager from "../components/FieldsManager";
 import FilterBar from "../components/FilterBar";
 import { EMPTY_FILTER, applyFilters } from "../components/filters";
@@ -25,16 +27,17 @@ export default function ListPage() {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [showStatuses, setShowStatuses] = useState(false);
   const [showFields, setShowFields] = useState(false);
+  const [showAutomations, setShowAutomations] = useState(false);
   const [filter, setFilter] = useState<ViewConfig>(EMPTY_FILTER);
   const { user } = useAuth();
   const [error, setError] = useState("");
   const addRef = useRef<HTMLInputElement>(null);
   const taskId = params.get("task");
   const viewParam = params.get("view");
-  const view: "list" | "board" | "calendar" = viewParam === "board" || viewParam === "calendar" ? viewParam : "list";
+  const view: "list" | "board" | "calendar" | "timeline" = viewParam === "board" || viewParam === "calendar" || viewParam === "timeline" ? viewParam : "list";
   const openTask = (id: string | null) =>
     setParams((p) => { const n = new URLSearchParams(p); if (id) n.set("task", id); else n.delete("task"); return n; });
-  const setView = (v: "list" | "board" | "calendar") =>
+  const setView = (v: "list" | "board" | "calendar" | "timeline") =>
     setParams((p) => { const n = new URLSearchParams(p); if (v !== "list") n.set("view", v); else n.delete("view"); return n; });
 
   const list = useQuery({ queryKey: ["list", lid], queryFn: () => api.list(lid) });
@@ -66,6 +69,10 @@ export default function ListPage() {
     onSuccess: reload, onError: onErr,
   });
   const removeView = useMutation({ mutationFn: (id: string) => api.deleteView(id), onSuccess: reload, onError: onErr });
+  const timelineMove = useMutation({
+    mutationFn: (v: { id: string; startDate: string | null; dueDate: string | null }) => api.patchTask(v.id, { startDate: v.startDate, dueDate: v.dueDate }),
+    onSuccess: reload, onError: onErr,
+  });
   const reschedule = useMutation({
     mutationFn: (v: { id: string; date: string | null }) => api.patchTask(v.id, { dueDate: v.date }),
     onSuccess: reload, onError: onErr,
@@ -99,7 +106,7 @@ export default function ListPage() {
     ];
   }, [list.data, groupBy, memberName, filtered]);
 
-  if (list.isLoading) return <div className="p-6 text-slate-500">Loadingâ€¦</div>;
+  if (list.isLoading) return <div className="p-6 text-slate-500">Loading…</div>;
   if (list.error) return <div className="p-6 text-red-600">{(list.error as Error).message}</div>;
   const d = list.data!;
 
@@ -125,7 +132,7 @@ export default function ListPage() {
         <header className="sticky top-0 z-10 flex flex-wrap items-center gap-3 border-b border-slate-200 bg-slate-50/95 px-6 py-3 backdrop-blur">
           <h1 className="mr-auto text-xl font-semibold">{d.list.name}</h1>
           <div className="flex rounded-md bg-slate-200 p-0.5 text-sm" role="tablist" aria-label="View">
-            {(["list", "board", "calendar"] as const).map((v) => (
+            {(["list", "board", "calendar", "timeline"] as const).map((v) => (
               <button key={v} role="tab" aria-selected={view === v} onClick={() => setView(v)}
                 className={`rounded px-3 py-1 capitalize ${view === v ? "bg-white font-medium shadow-sm" : "text-slate-600"}`}>{v}</button>
             ))}
@@ -139,6 +146,13 @@ export default function ListPage() {
           )}
           {(role === "owner" || role === "admin") && <button className="btn-ghost" onClick={() => setShowStatuses(true)}>Statuses</button>}
           {(role === "owner" || role === "admin") && <button className="btn-ghost" onClick={() => setShowFields(true)}>Fields</button>}
+          {(role === "owner" || role === "admin") && <button className="btn-ghost" onClick={() => setShowAutomations(true)}>Automations{d.automations.length ? ` (${d.automations.length})` : ""}</button>}
+          {(role === "owner" || role === "admin") && <button className="btn-ghost" onClick={async () => {
+            const tname = window.prompt("Template name", d.list.name)?.trim();
+            if (!tname) return;
+            try { const r = await api.saveTemplate(lid, tname); qc.invalidateQueries({ queryKey: ["templates", wid] }); window.alert(`Saved template "${tname}" with ${r.taskCount} task(s). Use it from the space menu (the copy icon next to a space).`); }
+            catch (e) { setError((e as Error).message); }
+          }}>Save as template</button>}
           {canEdit && (
             <form className="flex gap-2" onSubmit={(e) => {
               e.preventDefault();
@@ -165,10 +179,10 @@ export default function ListPage() {
           <div className="sticky top-[57px] z-10 mx-6 mt-3 flex flex-wrap items-center gap-2 rounded-lg bg-indigo-600 px-3 py-2 text-sm text-white">
             <strong>{selected.size} selected</strong>
             <select className="rounded bg-white/15 px-2 py-1" defaultValue="" onChange={(e) => e.target.value && bulk({ statusId: e.target.value })} aria-label="Set status">
-              <option value="" disabled>Set statusâ€¦</option>{d.statuses.map((s) => <option className="text-black" key={s.id} value={s.id}>{s.name}</option>)}
+              <option value="" disabled>Set status…</option>{d.statuses.map((s) => <option className="text-black" key={s.id} value={s.id}>{s.name}</option>)}
             </select>
             <select className="rounded bg-white/15 px-2 py-1" defaultValue="" onChange={(e) => e.target.value && bulk({ assigneeIds: e.target.value === "none" ? [] : [e.target.value] })} aria-label="Set assignee">
-              <option value="" disabled>Assignâ€¦</option><option className="text-black" value="none">Unassigned</option>
+              <option value="" disabled>Assign…</option><option className="text-black" value="none">Unassigned</option>
               {members.data?.members.map((m) => <option className="text-black" key={m.userId} value={m.userId}>{m.name}</option>)}
             </select>
             <input type="date" className="rounded bg-white/15 px-2 py-1" aria-label="Set due date" onChange={(e) => e.target.value && bulk({ dueDate: e.target.value })} />
@@ -181,6 +195,9 @@ export default function ListPage() {
           <Board statuses={d.statuses} tasks={filtered} names={memberName} canEdit={canEdit} activeId={taskId}
             onOpen={openTask} onAdd={(statusId, title) => create.mutate({ title, statusId })}
             onMove={(id, statusId, position) => { if (confirmUnblocked(id, statusId)) move.mutate({ id, statusId, position }); }} />
+        ) : view === "timeline" ? (
+          <TimelineView tasks={filtered} deps={d.deps} statuses={d.statuses} canEdit={canEdit} activeId={taskId} onOpen={openTask}
+            onReschedule={(id, startDate, dueDate) => timelineMove.mutate({ id, startDate, dueDate })} />
         ) : view === "calendar" ? (
           <CalendarView tasks={filtered} canEdit={canEdit} activeId={taskId} onOpen={openTask} onReschedule={(id, date) => reschedule.mutate({ id, date })} />
         ) : (
@@ -210,6 +227,7 @@ export default function ListPage() {
       </section>
 
       {taskId && <TaskPanel key={taskId} taskId={taskId} wid={wid} statuses={d.statuses} canEdit={canEdit} onClose={() => openTask(null)} onChange={reload} />}
+      {showAutomations && <AutomationsManager list={d} members={members.data?.members ?? []} onClose={() => setShowAutomations(false)} onChange={reload} />}
       {showFields && <FieldsManager list={d} onClose={() => setShowFields(false)} onChange={reload} />}
       {showStatuses && <StatusEditor list={d} onClose={() => setShowStatuses(false)} onChange={reload} />}
     </div>

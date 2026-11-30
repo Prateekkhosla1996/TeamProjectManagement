@@ -113,6 +113,36 @@ export const createViewSchema = z.object({
   shared: z.boolean().default(false),
 });
 
+// ---------- v1.2: guests, automations, docs, templates ----------
+export const guestSpacesSchema = z.object({ spaceIds: z.array(z.string()).max(100) });
+
+export const TRIGGER_TYPES = ["status_changed", "task_created"] as const;
+export const ACTION_TYPES = ["assign_user", "set_priority", "set_due_in_days", "set_status"] as const;
+export type TriggerType = (typeof TRIGGER_TYPES)[number];
+export type ActionType = (typeof ACTION_TYPES)[number];
+export const MAX_AUTOMATIONS_PER_LIST = 20;
+export const createAutomationSchema = z.object({
+  name: z.string().trim().min(1).max(80),
+  triggerType: z.enum(TRIGGER_TYPES),
+  triggerValue: z.string().nullable().optional(),
+  actionType: z.enum(ACTION_TYPES),
+  actionValue: z.string().min(1).max(100),
+});
+export const patchAutomationSchema = z.object({ enabled: z.boolean().optional(), name: z.string().trim().min(1).max(80).optional() });
+
+export const createDocSchema = z.object({ title: z.string().trim().min(1).max(200), body: z.string().max(100_000).default("") });
+export const patchDocSchema = z.object({
+  title: z.string().trim().min(1).max(200).optional(),
+  body: z.string().max(100_000).optional(),
+  /** The updatedAt the editor last saw; a mismatch means someone else saved first. */
+  baseUpdatedAt: z.string().optional(),
+});
+export const linkDocSchema = z.object({ docId: z.string().min(1) });
+
+export const saveTemplateSchema = z.object({ name: z.string().trim().min(1).max(80) });
+export const fromTemplateSchema = z.object({ templateId: z.string().min(1), name: z.string().trim().min(1).max(100) });
+export const MAX_TEMPLATE_TASKS = 100;
+
 export const checklistItemSchema = z.object({ text: z.string().trim().min(1).max(300) });
 export const patchChecklistItemSchema = z.object({
   text: z.string().trim().min(1).max(300).optional(),
@@ -187,8 +217,26 @@ export interface SavedView { id: string; listId: string; ownerId: string; name: 
 export interface TimeEntry { id: string; taskId: string; userId: string; userName: string; startedAt: string; durationSec: number | null; note: string }
 export interface ActivityItem { id: string; actorName: string; action: string; detail: Record<string, unknown> | null; createdAt: string }
 export interface TaskRef { id: string; title: string; done: boolean }
+export interface Automation {
+  id: string; listId: string; name: string; triggerType: TriggerType; triggerValue: string | null;
+  actionType: ActionType; actionValue: string; enabled: boolean;
+}
+export interface DocSummary { id: string; spaceId: string; title: string; updatedAt: string; updatedByName: string }
+export interface DocFull extends DocSummary { body: string; createdByName: string }
+export interface TemplateInfo { id: string; name: string; taskCount: number; statusCount: number; fieldCount: number; createdAt: string }
+export interface DashboardData {
+  openTasks: number; overdue: number; dueThisWeek: number; unassigned: number; completedLast7: number;
+  byStatus: { name: string; category: StatusCategory; color: string; count: number }[];
+  byAssignee: { userId: string | null; name: string; open: number; done: number }[];
+  completedByWeek: { weekStart: string; count: number }[];
+  timeByUser: { userId: string; name: string; seconds: number }[];
+  timeLast30Sec: number;
+}
 export interface ListDetail {
   list: ListInfo & { workspaceId: string };
+  /** Dependency edges between tasks in this list (task is blocked by blockedById). */
+  deps: { taskId: string; blockedById: string }[];
+  automations: Automation[];
   statuses: Status[];
   tasks: Task[];
   truncated?: boolean;
@@ -205,4 +253,5 @@ export interface TaskDetail {
   fieldValues: Record<string, string>;
   blockedBy: TaskRef[];
   blocking: TaskRef[];
+  docs: { id: string; title: string }[];
 }

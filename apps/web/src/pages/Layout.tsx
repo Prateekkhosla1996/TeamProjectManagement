@@ -1,5 +1,6 @@
 ﻿import { useEffect, useState } from "react";
 import SearchModal from "../components/SearchModal";
+import TemplatePicker from "../components/TemplatePicker";
 import { Elapsed } from "../components/TaskExtras";
 import { NavLink, Outlet, useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -17,6 +18,7 @@ export default function Layout() {
   const canEdit = ws && ws.role !== "guest";
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [searching, setSearching] = useState(false);
+  const [templateFor, setTemplateFor] = useState<{ id: string; name: string } | null>(null);
   const notes = useQuery({ queryKey: ["notifications", wid], queryFn: () => api.notifications(wid), enabled: !!ws, refetchInterval: 30_000 });
   const unread = notes.data?.unread ?? 0;
   const timer = useQuery({ queryKey: ["timer", wid], queryFn: () => api.runningTimer(wid), enabled: !!ws, refetchInterval: 60_000 });
@@ -62,6 +64,8 @@ export default function Layout() {
             {!!unread && <span className="ml-auto rounded-full bg-indigo-600 px-1.5 text-xs font-semibold text-white" aria-label={`${unread} unread`}>{unread}</span>}
           </NavLink>
           <NavLink to={`/w/${wid}/my`} className={link}>My Tasks</NavLink>
+          {ws.role !== "guest" && <NavLink to={`/w/${wid}/dashboard`} className={link}>Dashboard</NavLink>}
+          <NavLink to={`/w/${wid}/docs`} className={link}>Docs</NavLink>
           <NavLink to={`/w/${wid}/members`} className={link}>Members</NavLink>
           <div className="flex items-center justify-between px-2 pt-4 text-xs font-semibold uppercase tracking-wide text-slate-500">
             Spaces
@@ -76,6 +80,8 @@ export default function Layout() {
                   <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: s.color }} />
                   <span className="truncate">{s.name}</span>
                 </button>
+                {canEdit && <button className="invisible rounded px-1 text-xs hover:bg-slate-200 group-hover:visible" title="New list from template" aria-label={`New list from template in ${s.name}`}
+                  onClick={() => setTemplateFor({ id: s.id, name: s.name })}>⎘</button>}
                 {canEdit && <button className="invisible rounded px-1 hover:bg-slate-200 group-hover:visible" title="New list"
                   onClick={() => { const n = ask("List name"); if (n) addList.mutate({ spaceId: s.id, name: n }); }}>+</button>}
               </div>
@@ -99,6 +105,8 @@ export default function Layout() {
         </div>
       </aside>
       <main className="min-w-0 flex-1 overflow-hidden"><Outlet context={{ role: ws.role }} /></main>
+      {templateFor && <TemplatePicker wid={wid} spaceId={templateFor.id} spaceName={templateFor.name} isAdmin={ws.role === "owner" || ws.role === "admin"}
+        onClose={() => setTemplateFor(null)} onCreated={(id) => { setTemplateFor(null); nav(`/w/${wid}/l/${id}`); }} />}
       {searching && <SearchModal wid={wid} onClose={() => setSearching(false)} />}
     </div>
   );

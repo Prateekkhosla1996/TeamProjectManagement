@@ -43,7 +43,7 @@ Do not set `DEV_ALLOW_IP_HEADER` in production. It exists only so local tests ca
 | Crashes | A UI error boundary shows a reload prompt instead of a blank page |
 | Dependencies | `npm audit --omit=dev` reports 0 known vulnerabilities |
 
-Known limits to be aware of during beta: tokens live 14 days and cannot be revoked individually (removing a member cuts access immediately because roles are checked on every request; changing a password does not log out other devices); tokens are kept in browser storage, so any XSS bug would expose them (the CSP and React escaping are the defenses); guests can read the whole workspace.
+Known limits to be aware of during beta: tokens live 14 days and cannot be revoked individually (removing a member cuts access immediately because roles are checked on every request; changing a password does not log out other devices); tokens are kept in browser storage, so any XSS bug would expose them (the CSP and React escaping are the defenses); guests are read-only and only see the spaces an admin shares with them (Members > Spaces); they cannot comment yet.
 
 ## 4. Backups and recovery
 

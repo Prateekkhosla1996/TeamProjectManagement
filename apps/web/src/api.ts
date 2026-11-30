@@ -1,4 +1,4 @@
-import type { ActivityItem, TimeEntry, ViewConfig, Comment, ListDetail, Member, NotificationItem, SearchResult, SpaceNode, Task, TaskDetail, User, Workspace } from "@team-pm/shared";
+import type { ActivityItem, DashboardData, DocFull, DocSummary, TemplateInfo, TimeEntry, ViewConfig, Comment, ListDetail, Member, NotificationItem, SearchResult, SpaceNode, Task, TaskDetail, User, Workspace } from "@team-pm/shared";
 
 const TOKEN_KEY = "teampm.token";
 export const getToken = () => localStorage.getItem(TOKEN_KEY);
@@ -71,6 +71,24 @@ export const api = {
   createView: (listId: string, b: { name: string; config: ViewConfig; shared: boolean }) => req<{ id: string }>("POST", `/lists/${listId}/views`, b),
   deleteView: (id: string) => req("DELETE", `/views/${id}`),
   activity: (taskId: string) => req<{ events: ActivityItem[] }>("GET", `/tasks/${taskId}/activity`),
+  dashboard: (wid: string, scope?: { listId?: string; spaceId?: string }) =>
+    req<DashboardData>("GET", `/workspaces/${wid}/dashboard${scope?.listId ? `?listId=${scope.listId}` : scope?.spaceId ? `?spaceId=${scope.spaceId}` : ""}`),
+  guestAccess: (wid: string) => req<{ access: Record<string, string[]> }>("GET", `/workspaces/${wid}/guest-access`),
+  setGuestSpaces: (wid: string, userId: string, spaceIds: string[]) => req("PUT", `/workspaces/${wid}/members/${userId}/spaces`, { spaceIds }),
+  createAutomation: (listId: string, b: object) => req<{ id: string }>("POST", `/lists/${listId}/automations`, b),
+  patchAutomation: (id: string, b: object) => req("PATCH", `/automations/${id}`, b),
+  deleteAutomation: (id: string) => req("DELETE", `/automations/${id}`),
+  docs: (wid: string) => req<{ docs: DocSummary[] }>("GET", `/workspaces/${wid}/docs`),
+  doc: (id: string) => req<{ doc: DocFull }>("GET", `/docs/${id}`),
+  createDoc: (spaceId: string, b: { title: string; body: string }) => req<{ id: string; updatedAt: string }>("POST", `/spaces/${spaceId}/docs`, b),
+  patchDoc: (id: string, b: { title?: string; body?: string; baseUpdatedAt?: string }) => req<{ updatedAt: string }>("PATCH", `/docs/${id}`, b),
+  deleteDoc: (id: string) => req("DELETE", `/docs/${id}`),
+  linkDoc: (taskId: string, docId: string) => req("POST", `/tasks/${taskId}/docs`, { docId }),
+  unlinkDoc: (taskId: string, docId: string) => req("DELETE", `/tasks/${taskId}/docs/${docId}`),
+  templates: (wid: string) => req<{ templates: TemplateInfo[] }>("GET", `/workspaces/${wid}/templates`),
+  saveTemplate: (listId: string, name: string) => req<{ id: string; taskCount: number }>("POST", `/lists/${listId}/save-template`, { name }),
+  deleteTemplate: (id: string) => req("DELETE", `/templates/${id}`),
+  listFromTemplate: (spaceId: string, templateId: string, name: string) => req<{ id: string }>("POST", `/spaces/${spaceId}/lists-from-template`, { templateId, name }),
   addChecklist: (taskId: string, text: string) => req("POST", `/tasks/${taskId}/checklist`, { text }),
   patchChecklist: (id: string, b: object) => req("PATCH", `/checklist/${id}`, b),
   deleteChecklist: (id: string) => req("DELETE", `/checklist/${id}`),

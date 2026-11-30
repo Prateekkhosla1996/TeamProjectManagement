@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
@@ -15,6 +15,13 @@ export default function MembersPage() {
   const [link, setLink] = useState("");
   const [error, setError] = useState("");
   const reload = () => qc.invalidateQueries({ queryKey: ["members", wid] });
+  const tree = useQuery({ queryKey: ["tree", wid], queryFn: () => api.tree(wid), enabled: isAdmin });
+  const access = useQuery({ queryKey: ["guest-access", wid], queryFn: () => api.guestAccess(wid), enabled: isAdmin });
+  const [open, setOpen] = useState<string | null>(null);
+  const setSpaces = useMutation({
+    mutationFn: (v: { userId: string; spaceIds: string[] }) => api.setGuestSpaces(wid, v.userId, v.spaceIds),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["guest-access", wid] }), onError: (e: Error) => setError(e.message),
+  });
 
   const invite = useMutation({
     mutationFn: () => api.createInvite(wid, inviteRole),
@@ -30,7 +37,8 @@ export default function MembersPage() {
       {error && <p role="alert" className="mb-3 text-sm text-red-600">{error}</p>}
       <div className="max-w-2xl overflow-hidden rounded-lg bg-white ring-1 ring-slate-200">
         {members.data?.members.map((m) => (
-          <div key={m.userId} className="flex items-center gap-3 border-b border-slate-100 px-4 py-3 last:border-0">
+          <Fragment key={m.userId}>
+          <div className="flex items-center gap-3 border-b border-slate-100 px-4 py-3 last:border-0">
             <div className="min-w-0 flex-1"><div className="truncate font-medium">{m.name}{m.userId === user?.id && " (you)"}</div><div className="truncate text-sm text-slate-500">{m.email}</div></div>
             {isAdmin && m.role !== "owner" ? (
               <>
@@ -42,7 +50,29 @@ export default function MembersPage() {
                 <button className="btn-danger" onClick={() => confirm(`Remove ${m.name}?`) && remove.mutate(m.userId)}>Remove</button>
               </>
             ) : <span className="chip bg-slate-100 capitalize text-slate-600">{m.role}</span>}
+            {isAdmin && m.role === "guest" && (
+              <button className="btn-ghost" aria-expanded={open === m.userId} onClick={() => setOpen(open === m.userId ? null : m.userId)}>
+                Spaces ({access.data?.access[m.userId]?.length ?? 0})
+              </button>
+            )}
           </div>
+          {isAdmin && m.role === "guest" && open === m.userId && (
+            <div className="border-b border-slate-100 bg-slate-50 px-4 py-3 text-sm">
+              <p className="mb-2 text-slate-600">{m.name} can only read the spaces you tick. Guests cannot edit or comment.</p>
+              <div className="flex flex-wrap gap-x-4 gap-y-1">
+                {tree.data?.spaces.map((s) => {
+                  const cur = access.data?.access[m.userId] ?? [];
+                  const on = cur.includes(s.id);
+                  return (
+                    <label key={s.id} className="flex items-center gap-2">
+                      <input type="checkbox" checked={on} onChange={() => setSpaces.mutate({ userId: m.userId, spaceIds: on ? cur.filter((x) => x !== s.id) : [...cur, s.id] })} />{s.name}
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+          </Fragment>
         ))}
       </div>
       {isAdmin && (

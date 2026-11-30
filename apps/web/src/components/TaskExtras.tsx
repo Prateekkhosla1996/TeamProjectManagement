@@ -181,6 +181,34 @@ export function TimeSection({ task, wid, canEdit, onChange, fail, isAdmin }: { t
   );
 }
 
+// ---------- linked docs ----------
+export function DocsSection({ taskId, wid, linked, canEdit, onChange, fail }: {
+  taskId: string; wid: string; linked: { id: string; title: string }[]; canEdit: boolean; onChange: () => void; fail: Fail;
+}) {
+  const docs = useQuery({ queryKey: ["docs", wid], queryFn: () => api.docs(wid) });
+  const taken = new Set(linked.map((d) => d.id));
+  const options = (docs.data?.docs ?? []).filter((d) => !taken.has(d.id));
+  if (!linked.length && !(canEdit && options.length)) return null;
+  return (
+    <div>
+      <div className="mb-1 text-sm font-medium">Docs</div>
+      <ul className="mb-2 space-y-1">
+        {linked.map((d) => (
+          <li key={d.id} className="flex items-center gap-2 text-sm">
+            <a className="truncate text-indigo-600 hover:underline" href={`/w/${wid}/docs/${d.id}`}>{d.title}</a>
+            {canEdit && <button className="ml-auto text-slate-400 hover:text-red-600" aria-label={`Unlink ${d.title}`} onClick={() => run(() => api.unlinkDoc(taskId, d.id), onChange, fail)}>{"\u2715"}</button>}
+          </li>
+        ))}
+      </ul>
+      {canEdit && options.length > 0 && (
+        <select className="input" value="" aria-label="Link a doc" onChange={(e) => e.target.value && run(() => api.linkDoc(taskId, e.target.value), onChange, fail)}>
+          <option value="">+ Link a doc…</option>{options.map((o) => <option key={o.id} value={o.id}>{o.title}</option>)}
+        </select>
+      )}
+    </div>
+  );
+}
+
 // ---------- activity ----------
 const WHEN = (iso: string) => new Date(iso.replace(" ", "T") + (iso.endsWith("Z") ? "" : "Z")).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 
@@ -188,6 +216,7 @@ export function describeEvent(action: string, detail: Record<string, unknown> | 
   if (action === "created") return [detail?.recurredFrom ? "created this recurring task" : "created this task"];
   if (action === "commented") return ["added a comment"];
   if (action === "dependency_added") return ["added a dependency"];
+  if (action === "automation_ran") return [`ran the automation \u201C${detail?.name ?? ""}\u201D`];
   if (action !== "updated" || !detail) return [action.replace(/_/g, " ")];
   const out: string[] = [];
   if (detail.title !== undefined) out.push(`renamed the task to “${detail.title}”`);
