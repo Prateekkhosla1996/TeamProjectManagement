@@ -53,6 +53,7 @@ export const api = {
   uploadFile,
   fileBlob,
   deleteAttachment: (id: string) => req("DELETE", `/attachments/${id}`),
+  authConfig: () => req<{ allowedDomains: string[]; signup: "open" | "invite-only" }>("GET", "/auth/config"),
   register: (b: { email: string; name: string; password: string; inviteToken?: string }) => req<AuthResult>("POST", "/auth/register", b),
   login: (b: { email: string; password: string }) => req<AuthResult>("POST", "/auth/login", b),
   changePassword: (b: { currentPassword: string; newPassword: string }) => req("POST", "/me/password", b),

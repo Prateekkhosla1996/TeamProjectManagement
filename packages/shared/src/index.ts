@@ -113,6 +113,23 @@ export const createViewSchema = z.object({
   shared: z.boolean().default(false),
 });
 
+// ---------- who may sign up and sign in ----------
+/** "a.com, B.org" -> ["a.com", "b.org"]. An empty list means no restriction. */
+export function parseAllowedDomains(csv: string | undefined | null): string[] {
+  return (csv ?? "").split(",").map((d) => d.trim().toLowerCase().replace(/^@/, "")).filter(Boolean);
+}
+/** Exact-domain match on the part after the last "@". Sub-domains and look-alikes (netcomlearning.com.evil.io) do not match. */
+export function emailDomainAllowed(email: string, allowed: string[]): boolean {
+  if (allowed.length === 0) return true;
+  const at = email.lastIndexOf("@");
+  if (at < 1) return false;
+  return allowed.includes(email.slice(at + 1).trim().toLowerCase());
+}
+export function domainPolicyMessage(allowed: string[]): string {
+  const list = allowed.map((d) => `@${d}`);
+  return `Only ${list.length > 1 ? list.slice(0, -1).join(", ") + " or " + list[list.length - 1] : list[0]} email addresses can use this app.`;
+}
+
 // ---------- file attachments (stored in D1, so deliberately small) ----------
 export const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024;
 export const MAX_ATTACHMENTS_PER_TASK = 20;

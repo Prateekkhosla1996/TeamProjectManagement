@@ -39,6 +39,9 @@ import {
   patchTaskSchema,
   registerSchema,
   updateMemberSchema,
+  domainPolicyMessage,
+  emailDomainAllowed,
+  parseAllowedDomains,
   MAX_ATTACHMENT_BYTES,
   MAX_ATTACHMENTS_PER_TASK,
   WORKSPACE_ATTACHMENT_QUOTA,
@@ -57,6 +60,8 @@ export interface Env {
   JWT_SECRET: string;
   /** Live updates: one Durable Object per workspace holds the open WebSockets. Optional so tests can run without it. */
   HUB?: DurableObjectNamespace;
+  /** Comma-separated list of email domains allowed to sign up and sign in, e.g. "netcomlearning.com". Empty = anyone. */
+  ALLOWED_EMAIL_DOMAINS?: string;
   /** Public address of the app, used for links in emails (no trailing slash). */
   APP_URL?: string;
   /** "resend", "brevo", or "log" (local development only). Leave unset to disable email. */
@@ -310,9 +315,21 @@ function seedStatuses(c: AppCtx, listId: string) {
 // ---------- auth ----------
 app.get("/api/health", (c) => c.json({ ok: true }));
 
+const domainOf = (email: string) => email.slice(email.lastIndexOf("@") + 1).toLowerCase();
+const allowedDomains = (env: Env) => parseAllowedDomains(env.ALLOWED_EMAIL_DOMAINS);
+/** Reject addresses outside the allowed company domain(s). Applies to sign-up, sign-in and every later request. */
+function requireAllowedDomain(env: Env, email: string) {
+  const allowed = allowedDomains(env);
+  if (!emailDomainAllowed(email, allowed)) throw new HTTPException(403, { message: domainPolicyMessage(allowed) });
+}
+
+// Public: lets the sign-in screen tell people which addresses are accepted.
+app.get("/api/auth/config", (c) => c.json({ allowedDomains: allowedDomains(c.env), signup: c.env.SIGNUP === "invite-only" ? "invite-only" : "open" }));
+
 app.post("/api/auth/register", async (c: AppCtx) => {
   await rateLimit(c, `register:${clientIp(c)}`, 15, 3600);
   const body = await parse(c, registerSchema);
+  requireAllowedDomain(c.env, body.email);
   if (c.env.SIGNUP === "invite-only" && !body.inviteToken) {
     // The very first account may always create the workspace; after that, sign-up needs an invite.
     const any = await c.env.DB.prepare("SELECT 1 AS x FROM users LIMIT 1").first();
@@ -340,12 +357,14 @@ app.post("/api/auth/register", async (c: AppCtx) => {
     );
   }
   await c.env.DB.batch(stmts);
-  const token = await signJwt({ sub: userId }, c.env.JWT_SECRET);
+  // "dom" records which domain this session was issued for, so tightening the policy later ends old sessions.
+  const token = await signJwt({ sub: userId, dom: domainOf(body.email) }, c.env.JWT_SECRET);
   return c.json({ token, user: { id: userId, email: body.email, name: body.name } }, 201);
 });
 
 app.post("/api/auth/login", async (c: AppCtx) => {
   const body = await parse(c, loginSchema);
+  requireAllowedDomain(c.env, body.email);
   // Per-account limit slows password guessing; per-IP limit slows spraying many accounts.
   await rateLimit(c, `login:${clientIp(c)}:${body.email}`, 8, 900);
   await rateLimit(c, `login-ip:${clientIp(c)}`, 40, 900);
@@ -353,7 +372,7 @@ app.post("/api/auth/login", async (c: AppCtx) => {
   // Always run a hash to keep timing similar whether or not the user exists.
   const ok = u ? await verifyPassword(body.password, u.password_hash) : (await hashPassword(body.password), false);
   if (!u || !ok) throw new HTTPException(401, { message: "Incorrect email or password" });
-  const token = await signJwt({ sub: u.id }, c.env.JWT_SECRET);
+  const token = await signJwt({ sub: u.id, dom: domainOf(u.email) }, c.env.JWT_SECRET);
   return c.json({ token, user: { id: u.id, email: u.email, name: u.name } });
 });
 
@@ -370,6 +389,9 @@ app.use("/api/*", async (c, next) => {
   }
   const payload = token ? await verifyJwt(token, c.env.JWT_SECRET) : null;
   if (!payload || typeof payload.sub !== "string") throw new HTTPException(401, { message: "Please sign in" });
+  // With a domain policy, a session must have been issued for an allowed domain (older sessions have no "dom" and end here).
+  const allowed = allowedDomains(c.env);
+  if (allowed.length && !(typeof payload.dom === "string" && allowed.includes(payload.dom))) throw new HTTPException(401, { message: "Please sign in again" });
   c.set("userId", payload.sub);
   await next();
 });

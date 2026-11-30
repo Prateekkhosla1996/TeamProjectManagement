@@ -1,5 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import { domainPolicyMessage, emailDomainAllowed } from "@team-pm/shared";
 import { api } from "../api";
 import { useAuth } from "../auth";
 
@@ -12,11 +14,15 @@ export default function AuthPage({ mode }: { mode: "login" | "register" }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
+  const cfg = useQuery({ queryKey: ["auth-config"], queryFn: api.authConfig, staleTime: 5 * 60_000 });
+  const domains = cfg.data?.allowedDomains ?? [];
+
   if (signedIn) return <Navigate to="/" replace />;
 
   async function submit(e: FormEvent) {
     e.preventDefault();
     setError("");
+    if (!emailDomainAllowed(form.email.trim().toLowerCase(), domains)) { setError(domainPolicyMessage(domains)); return; }
     setBusy(true);
     try {
       const res = mode === "register"
@@ -43,7 +49,9 @@ export default function AuthPage({ mode }: { mode: "login" | "register" }) {
           </label>
         )}
         <label className="block text-sm">Email
-          <input className="input mt-1" type="email" required value={form.email} onChange={set("email")} autoComplete="email" />
+          <input className="input mt-1" type="email" required value={form.email} onChange={set("email")} autoComplete="email"
+            placeholder={domains.length ? `you@${domains[0]}` : undefined} />
+          {domains.length > 0 && <span className="text-xs text-slate-500">Use your {domains.map((d) => `@${d}`).join(" or ")} email address</span>}
         </label>
         <label className="block text-sm">Password
           <input className="input mt-1" type="password" required minLength={mode === "register" ? 8 : 1} value={form.password}

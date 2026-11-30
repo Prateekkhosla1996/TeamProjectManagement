@@ -30,6 +30,23 @@ Production is **invite-only** (`SIGNUP=invite-only` in `wrangler.jsonc`). The fi
 
 Do not set `DEV_ALLOW_IP_HEADER` in production. It exists only so local tests can simulate different clients.
 
+### 2a. Company email domain only
+
+Sign-up **and** sign-in are limited to the domain(s) in `ALLOWED_EMAIL_DOMAINS` (`apps/api/wrangler.jsonc`), currently `netcomlearning.com`.
+
+- The match is exact on the part after the last `@`. Sub-domains (`mail.netcomlearning.com`) and look-alikes (`netcomlearning.com.evil.io`, `evilnetcomlearning.com`) are refused. Case is ignored.
+- It applies to every path: registering, registering through an invite link, signing in, and every later request. Sessions are stamped with the domain they were issued for, so changing the setting signs everyone out and re-checks them at next sign-in.
+- The sign-in and sign-up screens tell people which address to use. To allow several domains use a comma list (`"a.com,b.com"`); to remove the restriction delete the line and redeploy.
+- Local development leaves it empty (`.dev.vars`), so tests can use `@test.dev` addresses. To exercise the rule locally, see the header of `apps/api/scripts/restrict.mjs`.
+- **Changing an existing account's address** (for example when the first account was created with a personal address):
+  ```powershell
+  cd apps/api
+  npx wrangler d1 execute team-pm --remote --command "UPDATE users SET email = 'name@netcomlearning.com' WHERE email = 'old@example.com'"
+  ```
+  Use lowercase. The person signs in with the new address and the same password.
+
+**Limit to know about:** this checks the *text* of the address. It does not prove the person owns that mailbox, because sign-up requires an invite link from an admin and email verification needs the email provider connected (section 3a). Until then, only send invite links to people you know, and treat the invite link like a key.
+
 ## 3. Built-in protections
 
 | Area | What is in place |

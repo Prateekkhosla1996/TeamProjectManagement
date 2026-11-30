@@ -19,6 +19,8 @@
   // Local dev overrides this in .dev.vars.
   "vars": {
     "SIGNUP": "invite-only",
+    // Only these email domains can sign up or sign in (comma-separated). Remove the line to allow anyone.
+    "ALLOWED_EMAIL_DOMAINS": "netcomlearning.com",
     "APP_URL": "https://team-pm.team-pm-api.workers.dev"
     // Email is off until you add EMAIL_PROVIDER ("brevo" or "resend"), EMAIL_FROM and the EMAIL_API_KEY secret.
     // See docs/operations.md.

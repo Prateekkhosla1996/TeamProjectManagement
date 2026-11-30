@@ -10,6 +10,8 @@ Docs: [PRD](https://claude.ai/artifact/9ViTaPHLdZLserAVHqLhqG) · [Architecture]
 
 Phase 2 adds: Board view with drag-and-drop, comments with @mentions (edit/delete), watchers, an in-app Inbox (assigned, mentioned, comment, due soon, overdue), a daily reminder job (free Cloudflare Cron Trigger), and global search (`Ctrl/Cmd+K`) across tasks and comments.
 
+Company email only: sign-up and sign-in are limited to `@netcomlearning.com` addresses (configurable in `apps/api/wrangler.jsonc`); see [docs/operations.md](docs/operations.md#2a-company-email-domain-only).
+
 Live updates: changes from teammates appear on your screen without a refresh (a WebSocket per workspace through a free Durable Object, with automatic reconnect and a polling fallback); see [docs/operations.md](docs/operations.md#3c-live-updates).
 
 File attachments: drag and drop, browse or paste a screenshot onto a task (up to 5 MB per file, 20 per task, 200 MB per workspace). Files live in the free D1 database, are served as safe downloads, and respect guest scoping; see [docs/operations.md](docs/operations.md#3b-file-attachments).
@@ -52,6 +54,7 @@ Checks:
 npm run typecheck
 npm test                          # unit tests (crypto)
 node apps/api/scripts/smoke.mjs   # 228 API checks; needs `npm run dev:api` running
+node apps/api/scripts/restrict.mjs prepare   # then restart the API with the domain rule and run `verify` (14 checks; see the file header)
 ```
 
 ## Deploy for free (Cloudflare)
