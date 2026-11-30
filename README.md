@@ -10,6 +10,8 @@ Docs: [PRD](https://claude.ai/artifact/9ViTaPHLdZLserAVHqLhqG) · [Architecture]
 
 Phase 2 adds: Board view with drag-and-drop, comments with @mentions (edit/delete), watchers, an in-app Inbox (assigned, mentioned, comment, due soon, overdue), a daily reminder job (free Cloudflare Cron Trigger), and global search (`Ctrl/Cmd+K`) across tasks and comments.
 
+Beta hardening (M3) adds: sign-in and sign-up rate limiting, invite-only sign-up in production, change-password and an Account page, request-size limits, security headers and CSP, a 2,000-task cap per list view, a UI error boundary, unit tests, and an operations guide. See [docs/operations.md](docs/operations.md) for deploy, backups and the beta checklist.
+
 Phase 1 delivered:
 
 - Sign up / sign in, invite links with roles (owner, admin, member, guest)
@@ -38,7 +40,8 @@ Checks:
 
 ```powershell
 npm run typecheck
-node apps/api/scripts/smoke.mjs   # 62 API checks; needs `npm run dev:api` running
+npm test                          # unit tests (crypto)
+node apps/api/scripts/smoke.mjs   # 72 API checks; needs `npm run dev:api` running
 ```
 
 ## Deploy for free (Cloudflare)
@@ -47,7 +50,7 @@ node apps/api/scripts/smoke.mjs   # 62 API checks; needs `npm run dev:api` runni
 2. `npx wrangler login`
 3. `npx wrangler d1 create team-pm`, then paste the returned `database_id` into `apps/api/wrangler.jsonc`.
 4. `npm run db:migrate:remote -w @team-pm/api`
-5. `npx wrangler secret put JWT_SECRET -c apps/api/wrangler.jsonc` (use a long random string)
+5. `npx wrangler secret put JWT_SECRET -c apps/api/wrangler.jsonc` (a random string of 32+ characters; the API refuses to run with less)
 6. `npm run deploy`
 
 You get a free `*.workers.dev` URL. Free-tier limits change, so check Cloudflare's current Workers and D1 limits; they are far above what a small team needs.

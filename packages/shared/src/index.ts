@@ -25,6 +25,11 @@ export const registerSchema = z.object({
   password: z.string().min(8).max(200),
   inviteToken: z.string().optional(),
 });
+export const changePasswordSchema = z.object({
+  currentPassword: z.string().min(1).max(200),
+  newPassword: z.string().min(8).max(200),
+});
+export const MAX_LIST_TASKS = 2000;
 export const loginSchema = z.object({ email, password: z.string().min(1).max(200) });
 
 export const createInviteSchema = z.object({ role: z.enum(["admin", "member", "guest"]).default("member") });
@@ -112,5 +117,5 @@ export interface Task {
   subtaskCount: number;
   subtaskDone: number;
 }
-export interface ListDetail { list: ListInfo & { workspaceId: string }; statuses: Status[]; tasks: Task[] }
+export interface ListDetail { list: ListInfo & { workspaceId: string }; statuses: Status[]; tasks: Task[]; truncated?: boolean; total?: number }
 export interface TaskDetail { task: Task; checklist: ChecklistItem[]; subtasks: Task[] }

@@ -1,10 +1,15 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { STATUS_CATEGORIES, type ListDetail } from "@team-pm/shared";
 import { api } from "../api";
 
 export default function StatusEditor({ list, onClose, onChange }: { list: ListDetail; onClose: () => void; onChange: () => void }) {
   const [error, setError] = useState("");
   const [name, setName] = useState("");
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  }, [onClose]);
   const run = async (fn: () => Promise<unknown>) => {
     setError("");
     try { await fn(); onChange(); } catch (e) { setError((e as Error).message); }

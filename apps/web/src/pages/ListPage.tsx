@@ -123,6 +123,11 @@ export default function ListPage() {
         </header>
 
         {error && <p role="alert" className="mx-6 mt-3 text-sm text-red-600">{error}</p>}
+        {d.truncated && (
+          <p role="status" className="mx-6 mt-3 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">
+            Showing the first {d.tasks.length} of {d.total} tasks in this list. Archive or move finished work into another list to see the rest.
+          </p>
+        )}
 
         {selected.size > 0 && canEdit && (
           <div className="sticky top-[57px] z-10 mx-6 mt-3 flex flex-wrap items-center gap-2 rounded-lg bg-indigo-600 px-3 py-2 text-sm text-white">

@@ -3,6 +3,8 @@ import { HTTPException } from "hono/http-exception";
 import type { ZodTypeAny, z } from "zod";
 import {
   DEFAULT_STATUSES,
+  MAX_LIST_TASKS,
+  changePasswordSchema,
   checklistItemSchema,
   createCommentSchema,
   createInviteSchema,
@@ -25,6 +27,10 @@ import { hashPassword, signJwt, verifyJwt, verifyPassword } from "./crypto";
 export interface Env {
   DB: D1Database;
   JWT_SECRET: string;
+  /** "open" lets anyone create a workspace; "invite-only" (production default) requires an invite link. */
+  SIGNUP?: string;
+  /** Local testing only: trust the X-Test-Ip header as the client IP. Never set in production. */
+  DEV_ALLOW_IP_HEADER?: string;
 }
 type AppCtx = Context<{ Bindings: Env; Variables: { userId: string } }>;
 
@@ -42,6 +48,45 @@ app.onError((err, c) => {
   console.error(err);
   return c.json({ error: { message: "Internal server error" } }, 500);
 });
+
+// ---------- hardening middleware ----------
+const MAX_BODY_BYTES = 100_000;
+
+app.use("/api/*", async (c, next) => {
+  // Refuse to run with a missing or weak signing secret rather than issue forgeable tokens.
+  if (!c.env.JWT_SECRET || c.env.JWT_SECRET.length < 32) {
+    console.error("JWT_SECRET is missing or shorter than 32 characters");
+    return c.json({ error: { message: "Server is not configured correctly" } }, 500);
+  }
+  const len = Number(c.req.header("Content-Length") ?? 0);
+  if (len > MAX_BODY_BYTES) return c.json({ error: { message: "Request too large" } }, 413);
+  await next();
+  c.header("Cache-Control", "no-store");
+  c.header("X-Content-Type-Options", "nosniff");
+  c.header("Referrer-Policy", "no-referrer");
+  c.header("X-Frame-Options", "DENY");
+});
+
+function clientIp(c: AppCtx) {
+  if (c.env.DEV_ALLOW_IP_HEADER === "1" && c.req.header("X-Test-Ip")) return c.req.header("X-Test-Ip")!;
+  return c.req.header("CF-Connecting-IP") ?? "unknown";
+}
+
+/** Fixed-window limiter backed by D1. Throws 429 once `max` hits occur inside `windowSec`. */
+async function rateLimit(c: AppCtx, key: string, max: number, windowSec: number) {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const row = await c.env.DB.prepare(
+    `INSERT INTO rate_limits (key, count, window_start) VALUES (?1, 1, ?2)
+     ON CONFLICT(key) DO UPDATE SET
+       count = CASE WHEN window_start <= ?2 - ?3 THEN 1 ELSE count + 1 END,
+       window_start = CASE WHEN window_start <= ?2 - ?3 THEN ?2 ELSE window_start END
+     RETURNING count`,
+  ).bind(key, nowSec, windowSec).first<{ count: number }>();
+  if (row && row.count > max) {
+    c.header("Retry-After", String(windowSec));
+    throw new HTTPException(429, { message: "Too many attempts. Please wait a few minutes and try again." });
+  }
+}
 
 // ---------- helpers ----------
 async function parse<S extends ZodTypeAny>(c: AppCtx, schema: S): Promise<z.infer<S>> {
@@ -129,7 +174,13 @@ function seedStatuses(c: AppCtx, listId: string) {
 app.get("/api/health", (c) => c.json({ ok: true }));
 
 app.post("/api/auth/register", async (c: AppCtx) => {
+  await rateLimit(c, `register:${clientIp(c)}`, 15, 3600);
   const body = await parse(c, registerSchema);
+  if (c.env.SIGNUP === "invite-only" && !body.inviteToken) {
+    // The very first account may always create the workspace; after that, sign-up needs an invite.
+    const any = await c.env.DB.prepare("SELECT 1 AS x FROM users LIMIT 1").first();
+    if (any) throw new HTTPException(403, { message: "Sign-up is by invitation only. Ask a workspace admin for an invite link." });
+  }
   const existing = await c.env.DB.prepare("SELECT id FROM users WHERE email = ?").bind(body.email).first();
   if (existing) throw new HTTPException(409, { message: "An account with this email already exists" });
 
@@ -158,6 +209,9 @@ app.post("/api/auth/register", async (c: AppCtx) => {
 
 app.post("/api/auth/login", async (c: AppCtx) => {
   const body = await parse(c, loginSchema);
+  // Per-account limit slows password guessing; per-IP limit slows spraying many accounts.
+  await rateLimit(c, `login:${clientIp(c)}:${body.email}`, 8, 900);
+  await rateLimit(c, `login-ip:${clientIp(c)}`, 40, 900);
   const u = await c.env.DB.prepare("SELECT * FROM users WHERE email = ?").bind(body.email).first<any>();
   // Always run a hash to keep timing similar whether or not the user exists.
   const ok = u ? await verifyPassword(body.password, u.password_hash) : (await hashPassword(body.password), false);
@@ -182,6 +236,15 @@ app.get("/api/me", async (c: AppCtx) => {
     "SELECT w.id, w.name, m.role FROM memberships m JOIN workspaces w ON w.id = m.workspace_id WHERE m.user_id = ? ORDER BY w.name",
   ).bind(user.id).all();
   return c.json({ user, workspaces: results });
+});
+
+app.post("/api/me/password", async (c: AppCtx) => {
+  await rateLimit(c, `pwchange:${c.get("userId")}`, 5, 900);
+  const b = await parse(c, changePasswordSchema);
+  const u = await one<any>(c, "SELECT password_hash FROM users WHERE id = ?", c.get("userId"));
+  if (!(await verifyPassword(b.currentPassword, u.password_hash))) throw new HTTPException(400, { message: "Current password is incorrect" });
+  await c.env.DB.prepare("UPDATE users SET password_hash = ? WHERE id = ?").bind(await hashPassword(b.newPassword), c.get("userId")).run();
+  return c.json({ ok: true });
 });
 
 // ---------- workspace, members, invites ----------
@@ -247,6 +310,7 @@ app.post("/api/workspaces/:wid/invites", async (c: AppCtx) => {
 });
 
 app.post("/api/invites/:token/accept", async (c: AppCtx) => {
+  await rateLimit(c, `invite:${c.get("userId")}`, 20, 3600);
   const inv = await c.env.DB.prepare("SELECT * FROM invites WHERE token = ? AND expires_at > ?").bind(param(c, "token"), now()).first<any>();
   if (!inv) throw new HTTPException(400, { message: "This invite link is invalid or has expired" });
   await c.env.DB.prepare("INSERT OR IGNORE INTO memberships (workspace_id, user_id, role) VALUES (?,?,?)")
@@ -300,14 +364,22 @@ app.patch("/api/lists/:id", async (c: AppCtx) => {
 app.get("/api/lists/:id", async (c: AppCtx) => {
   const l = await one<any>(c, "SELECT * FROM lists WHERE id = ?", param(c, "id"));
   await need(c, l.workspace_id);
-  const [statuses, tasks] = await c.env.DB.batch([
+  // Open work first, capped so one huge list cannot make the page or the free-tier row budget explode.
+  const [statuses, tasks, total] = await c.env.DB.batch([
     c.env.DB.prepare("SELECT * FROM statuses WHERE list_id = ? ORDER BY position").bind(l.id),
-    c.env.DB.prepare(`${TASK_SELECT} WHERE t.list_id = ? AND t.parent_id IS NULL ORDER BY t.position`).bind(l.id),
+    c.env.DB.prepare(
+      `${TASK_SELECT} JOIN statuses ls ON ls.id = t.status_id WHERE t.list_id = ? AND t.parent_id IS NULL
+       ORDER BY (ls.category = 'done'), t.position LIMIT ?`,
+    ).bind(l.id, MAX_LIST_TASKS),
+    c.env.DB.prepare("SELECT count(*) AS n FROM tasks WHERE list_id = ? AND parent_id IS NULL").bind(l.id),
   ]);
+  const n = (total.results[0] as { n: number }).n;
   return c.json({
     list: { ...mapList(l), workspaceId: l.workspace_id },
     statuses: (statuses.results as any[]).map(mapStatus),
-    tasks: (tasks.results as unknown as TaskRow[]).map(mapTask),
+    tasks: (tasks.results as unknown as TaskRow[]).map(mapTask).sort((a, b) => a.position - b.position),
+    truncated: n > MAX_LIST_TASKS,
+    total: n,
   });
 });
 

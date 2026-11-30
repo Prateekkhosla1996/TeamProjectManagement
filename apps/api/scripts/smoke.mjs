@@ -5,10 +5,11 @@ const check = (name, cond, extra = "") => {
   console.log(`${cond ? "PASS" : "FAIL"}  ${name}${cond ? "" : "  " + extra}`);
   if (!cond) failures++;
 };
-async function call(method, path, token, body) {
+const RUN_ID = Date.now();
+async function call(method, path, token, body, ip = `ip-${RUN_ID}`) {
   const res = await fetch(BASE + path, {
     method,
-    headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    headers: { "Content-Type": "application/json", "X-Test-Ip": ip, ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   });
   return { status: res.status, data: await res.json().catch(() => ({})) };
@@ -214,6 +215,35 @@ if (sched && sched.ok) {
   r = await call("GET", `/workspaces/${wid}/notifications`, m2);
   check("reminders are not duplicated", r.data.notifications.filter((n) => n.type === "overdue").length === 1);
 } else console.log("SKIP  reminders (start the API with --test-scheduled to run)");
+
+// ---------- Beta hardening ----------
+r = await call("POST", "/me/password", m2, { currentPassword: "wrong-pass", newPassword: "newpassword1" });
+check("password change rejects wrong current password", r.status === 400);
+r = await call("POST", "/me/password", m2, { currentPassword: "password123", newPassword: "short" });
+check("password change rejects weak new password", r.status === 400);
+r = await call("POST", "/me/password", m2, { currentPassword: "password123", newPassword: "newpassword1" });
+check("password change succeeds", r.status === 200);
+r = await call("POST", "/auth/login", null, { email: `m2${run}@test.dev`, password: "password123" });
+check("old password no longer works", r.status === 401);
+r = await call("POST", "/auth/login", null, { email: `m2${run}@test.dev`, password: "newpassword1" });
+check("new password works", r.status === 200);
+
+const rlIp = `rl-${RUN_ID}`;
+let last;
+for (let i = 0; i < 10; i++) last = await call("POST", "/auth/login", null, { email: `victim${run}@test.dev`, password: "guess" + i }, rlIp);
+check("login is rate limited after repeated failures (429)", last.status === 429, `got ${last.status}`);
+r = await call("POST", "/auth/login", null, { email: `victim${run}@test.dev`, password: "x" }, `other-${RUN_ID}`);
+check("rate limit is per client (other IP not blocked)", r.status === 401);
+
+const big = await fetch(BASE + "/lists/x/tasks", {
+  method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${owner}`, "X-Test-Ip": `ip-${RUN_ID}` },
+  body: JSON.stringify({ title: "x".repeat(200_000) }),
+});
+check("oversized request rejected (413)", big.status === 413, `got ${big.status}`);
+const hres = await fetch(BASE + "/health");
+check("security headers present", hres.headers.get("x-content-type-options") === "nosniff" && hres.headers.get("x-frame-options") === "DENY" && hres.headers.get("cache-control") === "no-store");
+r = await call("POST", `/lists/${list0.id}/tasks`, owner, { title: "<script>alert(1)</script>" });
+check("markup in titles is stored as plain text", r.status === 201 && r.data.task.title === "<script>alert(1)</script>");
 
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nAll checks passed");
 process.exit(failures ? 1 : 0);

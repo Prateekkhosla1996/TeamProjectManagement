@@ -12,6 +12,9 @@
       "migrations_dir": "migrations"
     }
   ],
+  // Production default: only the first account is open; everyone else joins via invite link.
+  // Local dev overrides this in .dev.vars.
+  "vars": { "SIGNUP": "invite-only" },
   // Daily reminders for due-soon / overdue tasks (free Cron Trigger).
   "triggers": { "crons": ["0 6 * * *"] },
   // Serves the built React app from the same free Worker; /api/* goes to the Hono API.
