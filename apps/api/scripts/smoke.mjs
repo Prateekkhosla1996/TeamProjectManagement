@@ -1,4 +1,4 @@
-﻿// End-to-end API smoke test. Start the API first (npm run dev:api), then: node apps/api/scripts/smoke.mjs
+// End-to-end API smoke test. Start the API first (npm run dev:api), then: node apps/api/scripts/smoke.mjs
 const BASE = process.env.BASE ?? "http://localhost:8787/api";
 let failures = 0;
 const check = (name, cond, extra = "") => {
@@ -589,6 +589,100 @@ await call("PATCH", `/tasks/${capTask.id}`, owner, { assigneeIds: [cap.id] });
 await sleepMs(4000);
 const capMails = await emailsOf(cap.token);
 check("instant emails stop at the daily cap", capMails.length > 0 && capMails.length <= 30, `got ${capMails.length}`);
+
+// ---------- File attachments ----------
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
+const upload = async (token, taskId, name, bytes) => {
+  const res = await fetch(`${BASE}/tasks/${taskId}/attachments`, {
+    method: "POST", body: bytes,
+    headers: { Authorization: `Bearer ${token}`, "X-Test-Ip": `ip-${RUN_ID}`, "X-File-Name": encodeURIComponent(name), "Content-Type": "application/octet-stream" },
+  });
+  return { status: res.status, data: await res.json().catch(() => ({})) };
+};
+const download = (token, id) => fetch(`${BASE}/attachments/${id}/content`, { headers: { Authorization: `Bearer ${token}`, "X-Test-Ip": `ip-${RUN_ID}` } });
+const att = await mk("Attachment task");
+
+r = await upload(m2, att.id, "notes.txt", Buffer.from("hello attachments"));
+check("member uploads a file", r.status === 201 && r.data.attachment.name === "notes.txt" && r.data.attachment.kind === "file" && r.data.attachment.size === 17 && r.data.attachment.uploaderName === "Max Member", JSON.stringify(r.data));
+const aTxt = r.data.attachment;
+let dl = await download(owner, aTxt.id);
+check("download returns the same bytes", dl.status === 200 && (await dl.text()) === "hello attachments");
+check("download is forced, typed safely and sandboxed",
+  /^attachment;/.test(dl.headers.get("content-disposition")) && dl.headers.get("content-type") === "application/octet-stream" &&
+  dl.headers.get("x-content-type-options") === "nosniff" && /sandbox/.test(dl.headers.get("content-security-policy")));
+
+r = await upload(owner, att.id, "pixel.png", PNG);
+check("real PNG is recognised as an image", r.data.attachment?.kind === "image" && r.data.attachment.mime === "image/png");
+dl = await download(owner, r.data.attachment.id);
+check("image bytes round-trip", Buffer.from(await dl.arrayBuffer()).equals(PNG) && dl.headers.get("content-type") === "image/png");
+
+r = await upload(owner, att.id, "evil.html", Buffer.from("<html><script>alert(1)</script></html>"));
+dl = await download(owner, r.data.attachment.id);
+check("HTML upload is never served as HTML", r.data.attachment.kind === "file" && dl.headers.get("content-type") === "application/octet-stream");
+r = await upload(owner, att.id, "logo.svg", Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'));
+check("SVG is treated as a plain file, not an image", r.data.attachment?.kind === "file" && r.data.attachment.mime === "application/octet-stream");
+r = await upload(owner, att.id, "photo.png", Buffer.from("this is not really a png"));
+check("a wrong extension cannot fake an image", r.data.attachment?.kind === "file");
+r = await upload(owner, att.id, "../../etc/passwd.txt", Buffer.from("x"));
+check("path tricks are stripped from names", r.data.attachment?.name === "passwd.txt", JSON.stringify(r.data));
+r = await upload(owner, att.id, "setup.exe", Buffer.from("MZ"));
+check("programs are rejected (400)", r.status === 400);
+r = await upload(owner, att.id, "empty.txt", Buffer.alloc(0));
+check("empty files are rejected (400)", r.status === 400);
+
+const bigFile = Buffer.alloc(600 * 1024).map((_, i) => (i * 131 + 17) & 255);
+r = await upload(m2, att.id, "big.bin", bigFile);
+check("a multi-chunk file uploads", r.status === 201 && r.data.attachment.size === bigFile.length);
+dl = await download(owner, r.data.attachment.id);
+check("a multi-chunk file downloads byte-for-byte", Buffer.from(await dl.arrayBuffer()).equals(bigFile));
+const bigId = r.data.attachment.id;
+
+r = await upload(owner, att.id, "huge.bin", Buffer.alloc(5 * 1024 * 1024 + 1024));
+check("files over 5 MB are rejected (413)", r.status === 413, `got ${r.status}`);
+
+r = await call("GET", `/tasks/${att.id}`, owner);
+check("task detail lists attachments", r.data.attachments.length >= 6 && r.data.task.attachmentCount === r.data.attachments.length);
+r = await call("GET", `/tasks/${att.id}/activity`, owner);
+check("uploads are logged", r.data.events.some((e) => e.action === "attachment_added"));
+
+// access control
+r = await upload(guest, att.id, "g.txt", Buffer.from("x"));
+check("guests cannot upload (403)", r.status === 403);
+r = await upload(outsider, att.id, "o.txt", Buffer.from("x"));
+check("outsiders cannot upload (404)", r.status === 404);
+check("outsiders cannot download (404)", (await download(outsider, aTxt.id)).status === 404);
+const unsharedTask = await mk("Unshared attachment task");
+const unsharedFile = (await upload(owner, unsharedTask.id, "private.txt", Buffer.from("secret"))).data.attachment;
+check("guests cannot download from an unshared space (404)", (await download(guest, unsharedFile.id)).status === 404);
+const sharedTask = (await call("POST", `/lists/${listId}/tasks`, owner, { title: "Shared attachment task" })).data.task;
+const sharedFile = (await upload(owner, sharedTask.id, "public.txt", Buffer.from("hi guest"))).data.attachment;
+dl = await download(guest, sharedFile.id);
+check("guests can download from a shared space", dl.status === 200 && (await dl.text()) === "hi guest");
+r = await call("GET", `/tasks/${sharedTask.id}`, guest);
+check("guests see attachment lists in a shared space", r.data.attachments.length === 1);
+r = await call("DELETE", `/attachments/${sharedFile.id}`, guest);
+check("guests cannot delete files (403)", r.status === 403);
+check("unauthenticated download is refused (401)", (await fetch(`${BASE}/attachments/${aTxt.id}/content`)).status === 401);
+
+// delete rules
+r = await call("DELETE", `/attachments/${aTxt.id}`, guest);
+r = await call("DELETE", `/attachments/${bigId}`, owner);
+check("an admin can delete another person's file", r.status === 200);
+const own = (await upload(owner, att.id, "mine.txt", Buffer.from("m"))).data.attachment;
+r = await call("DELETE", `/attachments/${own.id}`, m2);
+check("a member cannot delete someone else's file (403)", r.status === 403);
+r = await call("DELETE", `/attachments/${own.id}`, owner);
+check("the uploader can delete their file", r.status === 200);
+check("a deleted file is gone (404)", (await download(owner, own.id)).status === 404);
+
+// per-task limit and cascade
+const limitTask = await mk("Attachment limit task");
+let lastUp;
+for (let i = 0; i < 21; i++) lastUp = await upload(owner, limitTask.id, `f${i}.txt`, Buffer.from(`file ${i}`));
+check("a task holds at most 20 attachments (400)", lastUp.status === 400 && /at most 20/.test(lastUp.data.error?.message ?? ""), JSON.stringify(lastUp.data));
+const firstOfLimit = (await call("GET", `/tasks/${limitTask.id}`, owner)).data.attachments[0];
+await call("DELETE", `/tasks/${limitTask.id}`, owner);
+check("deleting a task removes its files", (await download(owner, firstOfLimit.id)).status === 404);
 
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nAll checks passed");
 process.exit(failures ? 1 : 0);

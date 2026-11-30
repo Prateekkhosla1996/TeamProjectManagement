@@ -1,4 +1,4 @@
-import type { EmailMode, MeResponse, ActivityItem, DashboardData, DocFull, DocSummary, TemplateInfo, TimeEntry, ViewConfig, Comment, ListDetail, Member, NotificationItem, SearchResult, SpaceNode, Task, TaskDetail, User, Workspace } from "@team-pm/shared";
+import type { Attachment, EmailMode, MeResponse, ActivityItem, DashboardData, DocFull, DocSummary, TemplateInfo, TimeEntry, ViewConfig, Comment, ListDetail, Member, NotificationItem, SearchResult, SpaceNode, Task, TaskDetail, User, Workspace } from "@team-pm/shared";
 
 const TOKEN_KEY = "teampm.token";
 export const getToken = () => localStorage.getItem(TOKEN_KEY);
@@ -25,7 +25,34 @@ async function req<T>(method: string, path: string, body?: unknown): Promise<T> 
 
 type AuthResult = { token: string; user: User };
 
+/** Raw-body upload (not JSON). The browser sets Content-Length from the File, which the server requires. */
+async function uploadFile(taskId: string, file: File): Promise<Attachment> {
+  const token = getToken();
+  const res = await fetch(`/api/tasks/${taskId}/attachments`, {
+    method: "POST",
+    body: file,
+    headers: { "Content-Type": "application/octet-stream", "X-File-Name": encodeURIComponent(file.name || "file"), ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    if (res.status === 401 && token) { setToken(null); window.dispatchEvent(new Event("teampm:signout")); }
+    throw new ApiError(res.status, data?.error?.message ?? `Upload failed (${res.status})`);
+  }
+  return data.attachment as Attachment;
+}
+
+/** Files need the sign-in header, so they are fetched as blobs rather than linked directly. */
+async function fileBlob(id: string): Promise<Blob> {
+  const token = getToken();
+  const res = await fetch(`/api/attachments/${id}/content`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+  if (!res.ok) throw new ApiError(res.status, (await res.json().catch(() => ({})))?.error?.message ?? `Could not load the file (${res.status})`);
+  return res.blob();
+}
+
 export const api = {
+  uploadFile,
+  fileBlob,
+  deleteAttachment: (id: string) => req("DELETE", `/attachments/${id}`),
   register: (b: { email: string; name: string; password: string; inviteToken?: string }) => req<AuthResult>("POST", "/auth/register", b),
   login: (b: { email: string; password: string }) => req<AuthResult>("POST", "/auth/login", b),
   changePassword: (b: { currentPassword: string; newPassword: string }) => req("POST", "/me/password", b),

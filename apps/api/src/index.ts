@@ -39,6 +39,9 @@ import {
   patchTaskSchema,
   registerSchema,
   updateMemberSchema,
+  MAX_ATTACHMENT_BYTES,
+  MAX_ATTACHMENTS_PER_TASK,
+  WORKSPACE_ATTACHMENT_QUOTA,
   MAX_INSTANT_EMAILS_PER_DAY,
   emailPrefsSchema,
   type EmailMode,
@@ -46,6 +49,7 @@ import {
 } from "@team-pm/shared";
 import { hashPassword, signJwt, verifyJwt, verifyPassword } from "./crypto";
 import { buildEmail, emailConfigured, sendEmail, type EmailItem } from "./email";
+import { contentDisposition, fromChunks, isBlockedName, safeName, sniffKind, toChunks } from "./attachments";
 
 export interface Env {
   DB: D1Database;
@@ -89,8 +93,13 @@ app.use("/api/*", async (c, next) => {
     console.error("JWT_SECRET is missing or shorter than 32 characters");
     return c.json({ error: { message: "Server is not configured correctly" } }, 500);
   }
+  // JSON bodies are tiny; only file uploads may be larger, and they must declare their size up front.
+  const isUpload = c.req.method === "POST" && /^\/api\/tasks\/[^/]+\/attachments$/.test(c.req.path);
   const len = Number(c.req.header("Content-Length") ?? 0);
-  if (len > MAX_BODY_BYTES) return c.json({ error: { message: "Request too large" } }, 413);
+  if (isUpload && !c.req.header("Content-Length")) return c.json({ error: { message: "Content-Length is required for uploads" } }, 411);
+  if (len > (isUpload ? MAX_ATTACHMENT_BYTES : MAX_BODY_BYTES)) {
+    return c.json({ error: { message: isUpload ? `Files can be at most ${MAX_ATTACHMENT_BYTES / 1024 / 1024} MB` : "Request too large" } }, 413);
+  }
   await next();
   // After any successful write, email instant-mode people about the notifications it created (off the request path).
   if (c.req.method !== "GET" && c.res.status < 400 && emailConfigured(c.env)) {
@@ -220,7 +229,7 @@ interface TaskRow {
   priority: string; start_date: string | null; due_date: string | null; position: number;
   created_at: string; updated_at: string; completed_at: string | null;
   assignees: string | null; sub_count: number; sub_done: number;
-  estimate_min: number | null; recurrence: Recurrence | null; blocked_count: number; tracked_sec: number; space_id: string;
+  estimate_min: number | null; recurrence: Recurrence | null; blocked_count: number; tracked_sec: number; space_id: string; attachment_count: number;
 }
 const TASK_SELECT = `
   SELECT t.*,
@@ -230,7 +239,8 @@ const TASK_SELECT = `
     (SELECT count(*) FROM task_dependencies d JOIN tasks bt ON bt.id = d.blocked_by_id JOIN statuses bs ON bs.id = bt.status_id
        WHERE d.task_id = t.id AND bs.category != 'done') AS blocked_count,
     (SELECT COALESCE(SUM(duration_sec), 0) FROM time_entries WHERE task_id = t.id) AS tracked_sec,
-    (SELECT space_id FROM lists WHERE id = t.list_id) AS space_id
+    (SELECT space_id FROM lists WHERE id = t.list_id) AS space_id,
+    (SELECT count(*) FROM attachments WHERE task_id = t.id) AS attachment_count
   FROM tasks t`;
 const mapTask = (r: TaskRow) => ({
   id: r.id, listId: r.list_id, parentId: r.parent_id, title: r.title, description: r.description, statusId: r.status_id,
@@ -238,7 +248,7 @@ const mapTask = (r: TaskRow) => ({
   assigneeIds: r.assignees ? r.assignees.split(",") : [],
   createdAt: r.created_at, updatedAt: r.updated_at, completedAt: r.completed_at,
   subtaskCount: r.sub_count, subtaskDone: r.sub_done,
-  estimateMin: r.estimate_min, recurrence: r.recurrence, blockedCount: r.blocked_count, trackedSec: r.tracked_sec,
+  estimateMin: r.estimate_min, recurrence: r.recurrence, blockedCount: r.blocked_count, trackedSec: r.tracked_sec, attachmentCount: r.attachment_count,
 });
 
 /** Next occurrence of a YYYY-MM-DD date for a recurring task (monthly clamps to month end). */
@@ -256,6 +266,11 @@ export function addInterval(date: string, rec: Recurrence): string {
   return d.toISOString().slice(0, 10);
 }
 const mapStatus = (r: any) => ({ id: r.id, listId: r.list_id, name: r.name, category: r.category, color: r.color, position: r.position });
+const ATTACHMENT_SELECT = "SELECT a.*, u.name AS uploader_name FROM attachments a JOIN users u ON u.id = a.uploader_id";
+const mapAttachment = (r: any) => ({
+  id: r.id, taskId: r.task_id, name: r.name, mime: r.mime, kind: r.kind as "image" | "file", size: r.size,
+  uploaderId: r.uploader_id, uploaderName: r.uploader_name, createdAt: r.created_at,
+});
 const mapField = (r: any) => ({ id: r.id, listId: r.list_id, name: r.name, type: r.type, options: JSON.parse(r.options || "[]") as string[], position: r.position });
 const mapView = (r: any) => ({ id: r.id, listId: r.list_id, ownerId: r.owner_id, name: r.name, config: JSON.parse(r.config), shared: !!r.shared });
 const mapAutomation = (r: any) => ({
@@ -612,7 +627,7 @@ app.post("/api/lists/:id/tasks", async (c: AppCtx) => {
 app.get("/api/tasks/:id", async (c: AppCtx) => {
   const t = await loadTask(c, param(c, "id"));
   const viewerRole = await need(c, t.workspace_id, "guest", t.space_id);
-  const [checklist, subtasks, fieldValues, blockedBy, blocking, linkedDocs] = await c.env.DB.batch([
+  const [checklist, subtasks, fieldValues, blockedBy, blocking, linkedDocs, files] = await c.env.DB.batch([
     c.env.DB.prepare("SELECT * FROM checklist_items WHERE task_id = ? ORDER BY position").bind(t.id),
     c.env.DB.prepare(`${TASK_SELECT} WHERE t.parent_id = ? ORDER BY t.position`).bind(t.id),
     c.env.DB.prepare("SELECT field_id, value FROM custom_field_values WHERE task_id = ?").bind(t.id),
@@ -628,6 +643,7 @@ app.get("/api/tasks/:id", async (c: AppCtx) => {
       `SELECT d.id, d.title FROM task_docs td JOIN docs d ON d.id = td.doc_id WHERE td.task_id = ?1
        ${viewerRole === "guest" ? "AND d.space_id IN (SELECT space_id FROM guest_spaces WHERE user_id = ?2)" : ""} ORDER BY d.title`,
     ).bind(...(viewerRole === "guest" ? [t.id, c.get("userId")] : [t.id])),
+    c.env.DB.prepare(`${ATTACHMENT_SELECT} WHERE a.task_id = ? ORDER BY a.created_at, a.rowid`).bind(t.id),
   ]);
   const ref = (r: any) => ({ id: r.id, title: r.title, done: !!r.done });
   return c.json({
@@ -638,6 +654,7 @@ app.get("/api/tasks/:id", async (c: AppCtx) => {
     blockedBy: (blockedBy.results as any[]).map(ref),
     blocking: (blocking.results as any[]).map(ref),
     docs: (linkedDocs.results as any[]).map((d) => ({ id: d.id, title: d.title })),
+    attachments: (files.results as any[]).map(mapAttachment),
   });
 });
 
@@ -1093,6 +1110,81 @@ app.get("/api/tasks/:id/activity", async (c: AppCtx) => {
   return c.json({
     events: results.map((r) => ({ id: r.id, actorName: r.actor_name, action: r.action, detail: r.detail ? JSON.parse(r.detail) : null, createdAt: r.created_at })),
   });
+});
+
+// ---------- attachments ----------
+app.post("/api/tasks/:id/attachments", async (c: AppCtx) => {
+  const t = await loadTask(c, param(c, "id"));
+  await need(c, t.workspace_id, "member");
+  await rateLimit(c, `upload:${c.get("userId")}`, 40, 3600);
+  const name = safeName(decodeURIComponent(c.req.header("X-File-Name") ?? "file").slice(0, 400));
+  if (isBlockedName(name)) throw new HTTPException(400, { message: "This file type is not allowed (programs and scripts cannot be attached)" });
+
+  const bytes = new Uint8Array(await c.req.arrayBuffer());
+  if (bytes.length === 0) throw new HTTPException(400, { message: "That file is empty" });
+  if (bytes.length > MAX_ATTACHMENT_BYTES) throw new HTTPException(413, { message: `Files can be at most ${MAX_ATTACHMENT_BYTES / 1024 / 1024} MB` });
+
+  const usage = await c.env.DB.prepare(
+    "SELECT (SELECT count(*) FROM attachments WHERE task_id = ?1) AS on_task, (SELECT COALESCE(SUM(size), 0) FROM attachments WHERE workspace_id = ?2) AS used",
+  ).bind(t.id, t.workspace_id).first<{ on_task: number; used: number }>();
+  if (usage!.on_task >= MAX_ATTACHMENTS_PER_TASK) throw new HTTPException(400, { message: `A task can have at most ${MAX_ATTACHMENTS_PER_TASK} attachments` });
+  if (usage!.used + bytes.length > WORKSPACE_ATTACHMENT_QUOTA) throw new HTTPException(400, { message: "This workspace has used all of its attachment storage. Delete some files first." });
+
+  const { kind, mime } = sniffKind(bytes);
+  const chunks = toChunks(bytes);
+  const id = uid();
+  const db = c.env.DB;
+  const head = [
+    db.prepare("INSERT INTO attachments (id, task_id, workspace_id, uploader_id, name, mime, kind, size, chunk_count) VALUES (?,?,?,?,?,?,?,?,?)")
+      .bind(id, t.id, t.workspace_id, c.get("userId"), name, mime, kind, bytes.length, chunks.length),
+  ];
+  await db.batch(head);
+  try {
+    // Chunks go in small batches; if anything fails the half-written attachment is removed.
+    for (let i = 0; i < chunks.length; i += 12) {
+      await db.batch(chunks.slice(i, i + 12).map((data, j) => db.prepare("INSERT INTO attachment_chunks (attachment_id, idx, data) VALUES (?,?,?)").bind(id, i + j, data)));
+    }
+  } catch (e) {
+    await db.prepare("DELETE FROM attachments WHERE id = ?").bind(id).run().catch(() => undefined);
+    throw e;
+  }
+  await logActivity(c, t.workspace_id, "task", t.id, "attachment_added", { name }).run();
+  const row = await one<any>(c, `${ATTACHMENT_SELECT} WHERE a.id = ?`, id);
+  return c.json({ attachment: mapAttachment(row) }, 201);
+});
+
+app.get("/api/attachments/:id/content", async (c: AppCtx) => {
+  const a = await one<any>(
+    c,
+    `SELECT a.*, (SELECT space_id FROM lists WHERE id = t.list_id) AS space_id FROM attachments a JOIN tasks t ON t.id = a.task_id WHERE a.id = ?`,
+    param(c, "id"),
+  );
+  await need(c, a.workspace_id, "guest", a.space_id);
+  const { results } = await c.env.DB.prepare("SELECT data FROM attachment_chunks WHERE attachment_id = ? ORDER BY idx").bind(a.id).all<{ data: string }>();
+  if (results.length !== a.chunk_count) throw new HTTPException(500, { message: "This file is damaged and cannot be read" });
+  const body = fromChunks(results.map((r) => r.data));
+  // Served as a download with a type we verified ourselves; the sandbox CSP stops anything from running even if opened directly.
+  return new Response(body, {
+    headers: {
+      "Content-Type": a.mime,
+      "Content-Length": String(body.length),
+      "Content-Disposition": contentDisposition(a.name),
+      "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": "default-src 'none'; sandbox",
+      "Cache-Control": "private, no-store",
+    },
+  });
+});
+
+app.delete("/api/attachments/:id", async (c: AppCtx) => {
+  const a = await one<any>(c, "SELECT * FROM attachments WHERE id = ?", param(c, "id"));
+  const role = await need(c, a.workspace_id, "member");
+  if (a.uploader_id !== c.get("userId") && RANK[role] < RANK.admin) throw new HTTPException(403, { message: "Only the uploader or an admin can delete this file" });
+  await c.env.DB.batch([
+    c.env.DB.prepare("DELETE FROM attachments WHERE id = ?").bind(a.id),
+    logActivity(c, a.workspace_id, "task", a.task_id, "attachment_removed", { name: a.name }),
+  ]);
+  return c.json({ ok: true });
 });
 
 // ---------- guest access ----------

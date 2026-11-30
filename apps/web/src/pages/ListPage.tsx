@@ -257,6 +257,7 @@ function TaskRow(p: {
         <span className={t.completedAt ? "text-slate-400 line-through" : ""}>{t.title}</span>
         {t.subtaskCount > 0 && <span className="ml-2 text-xs text-slate-500">{t.subtaskDone}/{t.subtaskCount}</span>}
         {t.blockedCount > 0 && <span className="chip ml-2 bg-red-50 text-red-700" title="Waiting on other tasks">Blocked</span>}
+        {t.attachmentCount > 0 && <span className="ml-2 text-xs text-slate-500" title={`${t.attachmentCount} attachment(s)`} aria-label={`${t.attachmentCount} attachments`}>{"\u{1F4CE}"} {t.attachmentCount}</span>}
         {t.recurrence && <span className="ml-2 text-xs text-slate-500" title={`Repeats ${t.recurrence}`}>↻</span>}
       </button>
       {p.canEdit ? (

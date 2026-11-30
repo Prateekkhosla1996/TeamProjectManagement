@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { RECURRENCES, formatDuration, parseDuration, type CustomField, type Member, type Status, type Task, type TaskDetail } from "@team-pm/shared";
+import { MAX_ATTACHMENTS_PER_TASK, MAX_ATTACHMENT_BYTES, RECURRENCES, formatDuration, parseDuration, type Attachment, type CustomField, type Member, type Status, type Task, type TaskDetail } from "@team-pm/shared";
 import { api } from "../api";
 import { useAuth } from "../auth";
 
@@ -209,6 +209,106 @@ export function DocsSection({ taskId, wid, linked, canEdit, onChange, fail }: {
   );
 }
 
+// ---------- attachments ----------
+const formatBytes = (n: number) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
+
+function Thumb({ file, onOpen }: { file: Attachment; onOpen: (url: string) => void }) {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true, made: string | null = null;
+    api.fileBlob(file.id).then((b) => { if (alive) { made = URL.createObjectURL(b); setUrl(made); } }).catch(() => undefined);
+    return () => { alive = false; if (made) URL.revokeObjectURL(made); };
+  }, [file.id]);
+  if (!url) return <span className="grid h-10 w-10 shrink-0 place-items-center rounded bg-slate-100 text-xs text-slate-400" aria-hidden="true">{"\u{1F5BC}"}</span>;
+  return <button type="button" onClick={() => onOpen(url)} aria-label={`Preview ${file.name}`}><img src={url} alt="" className="h-10 w-10 shrink-0 rounded object-cover" /></button>;
+}
+
+export function AttachmentsSection({ taskId, files, canEdit, isAdmin, onChange, fail }: {
+  taskId: string; files: Attachment[]; canEdit: boolean; isAdmin: boolean; onChange: () => void; fail: Fail;
+}) {
+  const { user } = useAuth();
+  const input = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [over, setOver] = useState(false);
+  const [preview, setPreview] = useState<{ url: string; name: string } | null>(null);
+  useEffect(() => {
+    if (!preview) return;
+    const h = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopImmediatePropagation(); setPreview(null); } };
+    window.addEventListener("keydown", h, true);
+    return () => window.removeEventListener("keydown", h, true);
+  }, [preview]);
+
+  const addFiles = async (list: FileList | File[]) => {
+    for (const f of Array.from(list)) {
+      if (f.size > MAX_ATTACHMENT_BYTES) { fail(new Error(`"${f.name}" is ${formatBytes(f.size)}. Files can be at most ${MAX_ATTACHMENT_BYTES / 1024 / 1024} MB.`)); continue; }
+      if (f.size === 0) { fail(new Error(`"${f.name}" is empty.`)); continue; }
+      setBusy(f.name);
+      try { await api.uploadFile(taskId, f); onChange(); } catch (e) { fail(e as Error); }
+    }
+    setBusy(null);
+  };
+
+  // Pasting a screenshot anywhere in the panel attaches it.
+  useEffect(() => {
+    if (!canEdit) return;
+    const h = (e: ClipboardEvent) => {
+      const imgs = Array.from(e.clipboardData?.files ?? []).filter((f) => f.type.startsWith("image/"));
+      if (imgs.length) { e.preventDefault(); addFiles(imgs.map((f, i) => new File([f], f.name && f.name !== "image.png" ? f.name : `screenshot-${Date.now()}-${i}.png`, { type: f.type }))); }
+    };
+    window.addEventListener("paste", h);
+    return () => window.removeEventListener("paste", h);
+  }, [canEdit, taskId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const download = async (f: Attachment) => {
+    try {
+      const url = URL.createObjectURL(await api.fileBlob(f.id));
+      const a = document.createElement("a"); a.href = url; a.download = f.name; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    } catch (e) { fail(e as Error); }
+  };
+
+  if (!files.length && !canEdit) return null;
+  return (
+    <div>
+      <div className="mb-1 text-sm font-medium">Attachments {files.length > 0 && <span className="font-normal text-slate-500">{files.length}</span>}</div>
+      <ul className="space-y-2">
+        {files.map((f) => (
+          <li key={f.id} className="group flex items-center gap-3 text-sm">
+            {f.kind === "image" && f.size <= 2 * 1024 * 1024 ? <Thumb file={f} onOpen={(u) => setPreview({ url: u, name: f.name })} /> : <span className="grid h-10 w-10 shrink-0 place-items-center rounded bg-slate-100 text-slate-500" aria-hidden="true">{"\u{1F4C4}"}</span>}
+            <div className="min-w-0 flex-1">
+              <button className="block max-w-full truncate text-left font-medium text-indigo-700 hover:underline" onClick={() => download(f)} title="Download">{f.name}</button>
+              <div className="text-xs text-slate-500">{formatBytes(f.size)} · {f.uploaderName} · {new Date(f.createdAt.replace(" ", "T") + "Z").toLocaleDateString(undefined, { month: "short", day: "numeric" })}</div>
+            </div>
+            {canEdit && (f.uploaderId === user?.id || isAdmin) && (
+              <button className="invisible text-slate-400 hover:text-red-600 group-hover:visible focus:visible" aria-label={`Delete ${f.name}`}
+                onClick={() => confirm(`Delete "${f.name}"?`) && run(() => api.deleteAttachment(f.id), onChange, fail)}>{"✕"}</button>
+            )}
+          </li>
+        ))}
+      </ul>
+      {canEdit && (
+        <div className={`mt-2 rounded-lg border-2 border-dashed p-3 text-center text-sm ${over ? "border-indigo-400 bg-indigo-50" : "border-slate-200 text-slate-500"}`}
+          onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)}
+          onDrop={(e) => { e.preventDefault(); setOver(false); if (e.dataTransfer.files.length) addFiles(e.dataTransfer.files); }}>
+          {busy ? <span role="status">Uploading {busy}…</span> : <>
+            Drop files here, paste a screenshot, or <button type="button" className="font-medium text-indigo-600 hover:underline" onClick={() => input.current?.click()}>browse</button>
+            <div className="mt-1 text-xs text-slate-400">Up to {MAX_ATTACHMENT_BYTES / 1024 / 1024} MB each, {MAX_ATTACHMENTS_PER_TASK} per task</div>
+          </>}
+          <input ref={input} type="file" multiple className="sr-only" aria-label="Attach files" onChange={(e) => { if (e.target.files?.length) addFiles(e.target.files); e.target.value = ""; }} />
+        </div>
+      )}
+      {preview && (
+        <div className="fixed inset-0 z-[60] grid place-items-center bg-black/70 p-6" role="dialog" aria-modal="true" aria-label={`Preview of ${preview.name}`} onClick={() => setPreview(null)}>
+          <figure className="max-h-full max-w-full" onClick={(e) => e.stopPropagation()}>
+            <img src={preview.url} alt={preview.name} className="max-h-[80vh] max-w-full rounded bg-white object-contain" />
+            <figcaption className="mt-2 flex items-center justify-between gap-4 text-sm text-white"><span className="truncate">{preview.name}</span><button className="rounded bg-white/20 px-3 py-1 hover:bg-white/30" onClick={() => setPreview(null)}>Close</button></figcaption>
+          </figure>
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ---------- activity ----------
 const WHEN = (iso: string) => new Date(iso.replace(" ", "T") + (iso.endsWith("Z") ? "" : "Z")).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 
@@ -216,6 +316,8 @@ export function describeEvent(action: string, detail: Record<string, unknown> | 
   if (action === "created") return [detail?.recurredFrom ? "created this recurring task" : "created this task"];
   if (action === "commented") return ["added a comment"];
   if (action === "dependency_added") return ["added a dependency"];
+  if (action === "attachment_added") return [`attached “${detail?.name ?? "a file"}”`];
+  if (action === "attachment_removed") return [`removed the attachment “${detail?.name ?? "a file"}”`];
   if (action === "automation_ran") return [`ran the automation \u201C${detail?.name ?? ""}\u201D`];
   if (action !== "updated" || !detail) return [action.replace(/_/g, " ")];
   const out: string[] = [];

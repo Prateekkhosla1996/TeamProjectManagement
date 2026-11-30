@@ -5,7 +5,7 @@ import { PRIORITIES, type Status } from "@team-pm/shared";
 import { api } from "../api";
 import { useAuth } from "../auth";
 import Comments from "./Comments";
-import { ActivitySection, DependenciesSection, DocsSection, FieldsSection, ScheduleSection, TimeSection } from "./TaskExtras";
+import { ActivitySection, AttachmentsSection, DependenciesSection, DocsSection, FieldsSection, ScheduleSection, TimeSection } from "./TaskExtras";
 
 interface Props {
   taskId: string;
@@ -142,6 +142,7 @@ export default function TaskPanel({ taskId, wid, statuses, canEdit, onClose, onC
 
         <FieldsSection taskId={taskId} fields={listQ.data?.fields ?? []} values={d.fieldValues} members={members.data?.members ?? []} canEdit={canEdit} onChange={done} fail={fail} />
         <DependenciesSection taskId={taskId} detail={d} candidates={listQ.data?.tasks ?? []} canEdit={canEdit} onChange={done} fail={fail} openTask={(id) => setParams({ task: id })} />
+        <AttachmentsSection taskId={taskId} files={d.attachments} canEdit={canEdit} isAdmin={isAdmin} onChange={done} fail={fail} />
         <DocsSection taskId={taskId} wid={wid} linked={d.docs} canEdit={canEdit} onChange={done} fail={fail} />
         <TimeSection task={task} wid={wid} canEdit={canEdit} onChange={done} fail={fail} isAdmin={isAdmin} />
         <Comments taskId={taskId} members={members.data?.members ?? []} canEdit={canEdit} isAdmin={isAdmin} />

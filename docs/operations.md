@@ -77,6 +77,27 @@ The app can email people when they are assigned, mentioned, or a followed task g
 - Never set `EMAIL_PROVIDER` to `log` in production. It is for local testing only and stores email bodies in the database.
 - To check delivery, look at the provider's dashboard, and at `npx wrangler tail team-pm` for lines starting `email send failed`.
 
+## 3b. File attachments
+
+Files attach to tasks (drag and drop, paste a screenshot, or browse). To stay completely free and need no card, files are stored **inside the D1 database**, split into small chunks. That keeps everything in one place, but it means the limits are small:
+
+| Limit | Value | Why |
+| --- | --- | --- |
+| Size per file | 5 MB | Keeps requests and database rows within free-tier limits |
+| Files per task | 20 | Keeps task pages fast |
+| Storage per workspace | 200 MB | The free D1 database is limited to a few hundred MB in total; check Cloudflare's current limit |
+| Uploads per person | 40 per hour | Stops runaway uploads |
+
+**Safety:** programs and scripts (`.exe`, `.bat`, `.js`, `.ps1` and similar) are refused. The server checks the real file contents, so only genuine PNG, JPEG, GIF and WebP files are shown as images; SVG and HTML are treated as plain downloads. Every download is forced as an attachment with a sandbox policy, needs a signed-in session, and guests can only reach files in spaces shared with them.
+
+**Good to know**
+
+- Attachments count toward your D1 storage, and they are included in the weekly export and restores (section 4). Large exports will be bigger once people attach files.
+- To check usage: `npx wrangler d1 execute team-pm --remote --command "SELECT COUNT(*) AS files, SUM(size)/1048576 AS mb FROM attachments"`.
+- Deleting a task, a file, or a workspace removes its stored chunks.
+- If you outgrow this, the storage code lives in one place (`apps/api/src/attachments.ts` and three routes in `apps/api/src/index.ts`) and can be pointed at Cloudflare R2 or another object store. R2 needs a payment method on file even for its free tier, which is why it is not the default.
+- After the first deployment, upload one file of about 4 to 5 MB as a real-world check. The automated tests run against a local database, which does not enforce Cloudflare's service limits.
+
 ## 4. Backups and recovery
 
 - **Export (do this weekly during beta):**

@@ -64,6 +64,7 @@ export default function Board({ statuses, tasks, names, canEdit, activeId, onOpe
                     <div className="mt-2 flex items-center gap-2 text-xs">
                       {t.priority !== "none" && <span className={`chip ${PRIORITY_STYLE[t.priority as Priority]}`}>{t.priority}</span>}
                       {t.blockedCount > 0 && <span className="chip bg-red-50 text-red-700">Blocked</span>}
+                      {t.attachmentCount > 0 && <span className="text-slate-500" aria-label={`${t.attachmentCount} attachments`}>{"\u{1F4CE}"} {t.attachmentCount}</span>}
                       {t.recurrence && <span className="text-slate-500" title={`Repeats ${t.recurrence}`}>↻</span>}
                       {t.subtaskCount > 0 && <span className="text-slate-500">{t.subtaskDone}/{t.subtaskCount}</span>}
                       {t.dueDate && <span className={isOverdue(t) ? "font-semibold text-red-600" : "text-slate-500"}>{formatDate(t.dueDate)}</span>}

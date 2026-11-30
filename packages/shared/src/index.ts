@@ -113,6 +113,12 @@ export const createViewSchema = z.object({
   shared: z.boolean().default(false),
 });
 
+// ---------- file attachments (stored in D1, so deliberately small) ----------
+export const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024;
+export const MAX_ATTACHMENTS_PER_TASK = 20;
+/** Total attachment bytes per workspace; the free D1 database is capped at a few hundred MB overall. */
+export const WORKSPACE_ATTACHMENT_QUOTA = 200 * 1024 * 1024;
+
 // ---------- email notifications ----------
 export const EMAIL_MODES = ["off", "instant", "digest"] as const;
 export type EmailMode = (typeof EMAIL_MODES)[number];
@@ -183,6 +189,9 @@ export function formatDuration(totalSec: number): string {
 }
 
 // ---------- response types ----------
+export interface Attachment {
+  id: string; taskId: string; name: string; mime: string; kind: "image" | "file"; size: number; uploaderId: string; uploaderName: string; createdAt: string;
+}
 export interface Comment { id: string; taskId: string; authorId: string; authorName: string; body: string; createdAt: string; editedAt: string | null }
 export interface NotificationItem {
   id: string; type: NotificationType; taskId: string; taskTitle: string; listId: string;
@@ -223,6 +232,7 @@ export interface Task {
   /** Number of blocking tasks that are not done yet. */
   blockedCount: number;
   trackedSec: number;
+  attachmentCount: number;
 }
 export interface CustomField { id: string; listId: string; name: string; type: FieldType; options: string[]; position: number }
 export interface SavedView { id: string; listId: string; ownerId: string; name: string; config: ViewConfig; shared: boolean }
@@ -266,4 +276,5 @@ export interface TaskDetail {
   blockedBy: TaskRef[];
   blocking: TaskRef[];
   docs: { id: string; title: string }[];
+  attachments: Attachment[];
 }
