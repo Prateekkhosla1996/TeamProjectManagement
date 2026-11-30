@@ -66,8 +66,14 @@ export interface Env {
   APP_URL?: string;
   /** "resend", "brevo", or "log" (local development only). Leave unset to disable email. */
   EMAIL_PROVIDER?: string;
-  /** Secret: the provider's API key. */
+  /** Secret: the provider's API key (Brevo or Resend only; not needed for SMTP). */
   EMAIL_API_KEY?: string;
+  /** SMTP (company mail server): host, port, security ("starttls" | "tls"), account name; the password is the SMTP_PASS secret. */
+  SMTP_HOST?: string;
+  SMTP_PORT?: string;
+  SMTP_SECURITY?: string;
+  SMTP_USER?: string;
+  SMTP_PASS?: string;
   /** Sender shown on emails, e.g. "Team PM <notifications@example.com>". Must be verified with the provider. */
   EMAIL_FROM?: string;
   /** "open" lets anyone create a workspace; "invite-only" (production default) requires an invite link. */

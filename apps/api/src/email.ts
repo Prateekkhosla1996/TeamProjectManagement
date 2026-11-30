@@ -1,9 +1,19 @@
-// Email building and delivery. Delivery uses a plain HTTPS API (no SMTP), so it runs on free Cloudflare Workers.
-// Providers: "resend", "brevo" (both have free tiers) and "log" (local development only: records to the email_log table).
+// Email building and delivery, all of which runs on free Cloudflare Workers.
+// Providers: "smtp" (the company's own mail server, no third party), "resend" and "brevo" (HTTPS APIs with free tiers),
+// and "log" (local development only: records to the email_log table).
+import { validAddress } from "./smtp-message";
 
 export interface EmailEnv {
   DB: D1Database;
+  /** "smtp" (your own mail server), "resend", "brevo", or "log" (local development only). */
   EMAIL_PROVIDER?: string;
+  SMTP_HOST?: string;
+  SMTP_PORT?: string;
+  /** "starttls" (default for port 587), "tls" (default for port 465), or "none" (loopback test servers only). */
+  SMTP_SECURITY?: string;
+  SMTP_USER?: string;
+  /** Secret. */
+  SMTP_PASS?: string;
   EMAIL_API_KEY?: string;
   /** e.g. "Team PM <notifications@example.com>"; must be a sender the provider has verified. */
   EMAIL_FROM?: string;
@@ -14,9 +24,18 @@ export interface OutgoingEmail { to: string; toName?: string; subject: string; t
 export type NotificationKind = "assigned" | "mentioned" | "comment" | "due_soon" | "overdue";
 export interface EmailItem { type: NotificationKind; actorName: string | null; taskTitle: string; url: string }
 
-export function emailConfigured(env: Pick<EmailEnv, "EMAIL_PROVIDER" | "EMAIL_API_KEY" | "EMAIL_FROM">): boolean {
+export function smtpSettings(env: Pick<EmailEnv, "SMTP_HOST" | "SMTP_PORT" | "SMTP_SECURITY">): { host: string; port: number; security: "tls" | "starttls" | "none" } | null {
+  const host = (env.SMTP_HOST ?? "").trim();
+  const port = Number(env.SMTP_PORT) || (env.SMTP_SECURITY === "tls" ? 465 : 587);
+  const security = (env.SMTP_SECURITY ?? (port === 465 ? "tls" : "starttls")).toLowerCase();
+  if (!host || !(port > 0 && port < 65536) || !["tls", "starttls", "none"].includes(security)) return null;
+  return { host, port, security: security as "tls" | "starttls" | "none" };
+}
+
+export function emailConfigured(env: Pick<EmailEnv, "EMAIL_PROVIDER" | "EMAIL_API_KEY" | "EMAIL_FROM" | "SMTP_HOST" | "SMTP_PORT" | "SMTP_SECURITY">): boolean {
   const p = env.EMAIL_PROVIDER;
   if (p === "log") return true;
+  if (p === "smtp") return !!smtpSettings(env) && !!env.EMAIL_FROM && validAddress(parseFrom(env.EMAIL_FROM).email);
   return (p === "resend" || p === "brevo") && !!env.EMAIL_API_KEY && !!env.EMAIL_FROM;
 }
 
@@ -74,6 +93,18 @@ export async function sendEmail(env: EmailEnv, msg: OutgoingEmail): Promise<void
   const provider = env.EMAIL_PROVIDER;
   if (provider === "log") {
     await env.DB.prepare("INSERT INTO email_log (id, to_email, subject, body_text) VALUES (?,?,?,?)").bind(crypto.randomUUID(), msg.to, msg.subject, msg.text).run();
+    return;
+  }
+  if (provider === "smtp") {
+    const s = smtpSettings(env);
+    if (!s) throw new Error("SMTP is not configured");
+    const from = parseFrom(env.EMAIL_FROM ?? "");
+    // Loaded on demand: it needs Workers-only sockets, which keeps this file importable by plain-Node unit tests.
+    const { sendViaSmtp } = await import("./smtp");
+    await sendViaSmtp(
+      { ...s, user: env.SMTP_USER, pass: env.SMTP_PASS, from, allowInsecure: ["127.0.0.1", "localhost", "::1"].includes(s.host) },
+      { to: msg.to, toName: msg.toName, subject: msg.subject, text: msg.text, html: msg.html },
+    );
     return;
   }
   const from = parseFrom(env.EMAIL_FROM ?? "");

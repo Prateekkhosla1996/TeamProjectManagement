@@ -16,7 +16,7 @@ Live updates: changes from teammates appear on your screen without a refresh (a 
 
 File attachments: drag and drop, browse or paste a screenshot onto a task (up to 5 MB per file, 20 per task, 200 MB per workspace). Files live in the free D1 database, are served as safe downloads, and respect guest scoping; see [docs/operations.md](docs/operations.md#3b-file-attachments).
 
-Email notifications: people opt in under Account (Off, Instant, or Daily digest) to be emailed about assignments, mentions, comments on followed tasks and due-date reminders. It uses a free email-provider API (Brevo or Resend) and stays off until you connect one; see [docs/operations.md](docs/operations.md#3a-email-notifications).
+Email notifications: people opt in under Account (Off, Instant, or Daily digest) to be emailed about assignments, mentions, comments on followed tasks and due-date reminders. The app sends through your own company mail server with a built-in SMTP client (no third-party service; Brevo and Resend are optional alternatives) and stays off until you configure it; see [docs/operations.md](docs/operations.md#3a-email-notifications).
 
 v1.2 adds: a Timeline (Gantt) view with draggable bars and dependency arrows, a Dashboard (open/overdue/unassigned counts, tasks by status, workload per person, completed per week, time logged), Automations per list (when a task is created or changes status: assign someone, set priority, set a due date, or move to a status; automations never trigger each other), Docs with a Markdown editor, live preview, conflict detection and links from tasks, list Templates (save a list, create new lists from it), and scoped guest access (guests only see the spaces you share with them, read-only).
 
@@ -54,6 +54,7 @@ Checks:
 npm run typecheck
 npm test                          # unit tests (crypto)
 node apps/api/scripts/smoke.mjs   # 228 API checks; needs `npm run dev:api` running
+node apps/api/scripts/smtp-test.mjs          # 20 checks of the SMTP sender against a fake mail server (see the file header for how to start the API)
 node apps/api/scripts/restrict.mjs prepare   # then restart the API with the domain rule and run `verify` (14 checks; see the file header)
 ```
 
@@ -73,5 +74,5 @@ You get a free `*.workers.dev` URL. Free-tier limits change, so check Cloudflare
 - One Worker serves both the API (`/api/*`) and the React app (static assets), so there is a single deployable.
 - Live updates use one free SQLite-backed Durable Object per workspace to hold WebSockets.
 - File attachments are stored in D1 (Cloudflare R2 asks for a payment method even on its free tier), hence the small size limits.
-- Email notifications can use a free email-API tier (for example Resend) when added.
+- Email notifications go out through your own mail server over SMTP (Workers can open outbound TCP connections on ports 587/465).
 - Passwords use PBKDF2 (WebCrypto), the strongest hash available on the free Workers runtime without extra libraries.

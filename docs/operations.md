@@ -64,36 +64,55 @@ Known limits to be aware of during beta: tokens live 14 days and cannot be revok
 
 ## 3a. Email notifications
 
-The app can email people when they are assigned, mentioned, or a followed task gets a comment, plus due-soon and overdue reminders. It is **off until you connect an email provider**, because sending needs an account that only you can create. Until then, the Account page tells people email is not available, and everything still works in the Inbox.
+The app can email people when they are assigned, mentioned, or a followed task gets a comment, plus due-soon and overdue reminders. It is **off until you connect a mail server**. Until then, the Account page tells people email is not available, and everything still works in the Inbox.
+
+**How it sends.** The app contains its own SMTP client, so it can send through **your company's mail server** with no third-party email service involved. A web app cannot deliver mail to inboxes by itself, because receiving servers only trust mail from servers with the right DNS records and reputation, and Cloudflare blocks the classic server-to-server port (25). Sending through your own organisation's mail server, as a normal mail client would, avoids both problems.
 
 **How it behaves**
 
 - Each person chooses **Off** (the default), **Instant**, or **Daily digest** under Account. Nothing is sent to an address until its owner opts in, and only updates made after opting in are emailed.
-- Instant emails go out right after the change that caused them. Each person gets at most 30 instant emails a day (this protects the free quota); anything over the cap goes out on a later day's run.
+- Instant emails go out right after the change that caused them. Each person gets at most 30 instant emails a day (this protects your mail server and quotas); anything over the cap goes out on a later day's run.
 - The daily digest and the due-soon/overdue reminders go out from the 06:00 UTC cron job.
-- Failed sends are retried up to 3 times. Emails contain the task title and the name of the person who acted, and link back to the task.
+- Failed sends are retried up to 3 times, then dropped. Emails contain the task title and the name of the person who acted, and link back to the task. Automatic replies (out-of-office) are suppressed.
 
-**Set up with Brevo** (free plan; check Brevo's current daily limit)
+**What your IT team needs to provide** (send them this list)
 
-1. Create a Brevo account and verify a sender address (Senders & IP, then add a sender and click the link they email you). A personal address works, no domain is needed.
-2. Create an API key (SMTP & API, then API keys).
-3. In `apps/api/wrangler.jsonc`, add to `vars`: `"EMAIL_PROVIDER": "brevo"` and `"EMAIL_FROM": "Team PM <your-verified-address>"`.
-4. Store the key as a secret and deploy:
+1. A mailbox the app may send from, for example `notifications@netcomlearning.com`.
+2. The SMTP server address and port. Use **587 with STARTTLS** (preferred) or **465 with TLS**. Port 25 will not work.
+3. The mailbox's SMTP username and password. If the account uses two-factor sign-in, an **app password**.
+4. Confirmation that "authenticated SMTP" / "SMTP AUTH" is enabled for that mailbox. Some providers disable it by default or are phasing out password sign-in for SMTP, so IT should confirm what your system allows. Typical hosts are `smtp.office365.com` (Microsoft 365) and `smtp.gmail.com` (Google Workspace); a company-run relay also works.
+5. Permission to send **as** the chosen From address, and ideally the standard sender records (SPF and DKIM) already set up for the domain, so messages are not marked as spam.
+
+**Turn it on**
+
+1. In `apps/api/wrangler.jsonc`, add to `vars` (use what IT gave you):
+   ```jsonc
+   "EMAIL_PROVIDER": "smtp",
+   "SMTP_HOST": "smtp.office365.com",
+   "SMTP_PORT": "587",
+   "SMTP_SECURITY": "starttls",
+   "SMTP_USER": "notifications@netcomlearning.com",
+   "EMAIL_FROM": "Team PM <notifications@netcomlearning.com>"
+   ```
+2. Store the password as a secret (it is never written to a file) and deploy:
    ```powershell
    cd apps/api
-   npx wrangler secret put EMAIL_API_KEY
+   npx wrangler secret put SMTP_PASS
    npm run deploy
    ```
+3. Sign in, open **Account**, choose **Instant**, then have a teammate assign you a task. Look for `email send failed` in `npx wrangler tail team-pm` if nothing arrives; the line includes the mail server's own error code (for example `SMTP 535` means the sign-in was refused).
 
-**Resend** also works (`"EMAIL_PROVIDER": "resend"`). On its free plan you can only send to other people after verifying a domain you own, so Brevo is simpler for a small team.
+**Safety built in.** The client refuses to send a password over an unencrypted connection and stops if the server does not offer STARTTLS. Addresses and header text are checked so task titles and names cannot inject extra recipients or headers. Credentials are never included in error messages or logs.
+
+**Tested and not tested.** All of the message building, SMTP conversation, sign-in (PLAIN and LOGIN), retries and injection attempts are covered by automated tests against a local stand-in mail server (`apps/api/scripts/smtp-test.mjs`). The encrypted connection (STARTTLS/TLS) cannot be exercised locally, so the first send to your real server is the real test: send yourself one and tell the developer what you see.
+
+**Alternative: an email service.** If you would rather not use your own mail server, Brevo and Resend also work through their HTTPS APIs (`"EMAIL_PROVIDER": "brevo"` or `"resend"`, plus `EMAIL_FROM`, and the key stored with `npx wrangler secret put EMAIL_API_KEY`). Brevo's free plan only needs a verified sender address; Resend can only send to other people once you verify a domain. Check each plan's current limits.
 
 **Good to know**
 
 - Email addresses are not verified at sign-up (people join by invite link), so only invite people you trust. Each person can switch email off themselves.
-- Emails pass through the provider, so they see task titles and names. Do not turn this on if that is a concern.
+- Emails travel through whichever mail server you configure, so it sees task titles and names.
 - Never set `EMAIL_PROVIDER` to `log` in production. It is for local testing only and stores email bodies in the database.
-- To check delivery, look at the provider's dashboard, and at `npx wrangler tail team-pm` for lines starting `email send failed`.
-
 ## 3b. File attachments
 
 Files attach to tasks (drag and drop, paste a screenshot, or browse). To stay completely free and need no card, files are stored **inside the D1 database**, split into small chunks. That keeps everything in one place, but it means the limits are small:
