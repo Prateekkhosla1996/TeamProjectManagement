@@ -1,4 +1,5 @@
-import { useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import { useAuth } from "../auth";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { NotificationItem } from "@team-pm/shared";
 import { api } from "../api";
@@ -22,6 +23,7 @@ function ago(iso: string) {
 export default function InboxPage() {
   const { wid = "" } = useParams();
   const nav = useNavigate();
+  const { email } = useAuth();
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ["notifications", wid], queryFn: () => api.notifications(wid) });
   const refresh = () => qc.invalidateQueries({ queryKey: ["notifications", wid] });
@@ -37,6 +39,11 @@ export default function InboxPage() {
         <h1 className="text-xl font-semibold">Inbox</h1>
         <button className="btn-ghost" disabled={!q.data?.unread} onClick={() => readAll.mutate()}>Mark all read</button>
       </div>
+      {email.available && email.mode === "off" && (
+        <p className="mb-4 max-w-2xl rounded-lg bg-indigo-50 p-3 text-sm text-indigo-900">
+          Want these in your email too? <Link className="font-medium underline" to={`/w/${wid}/account`}>Turn on email notifications</Link>.
+        </p>
+      )}
       {q.isLoading && <p className="text-slate-500">Loading…</p>}
       {q.data?.notifications.length === 0 && <p className="rounded-lg bg-white p-6 text-center text-slate-500 ring-1 ring-slate-200">You're all caught up.</p>}
       <div className="max-w-2xl overflow-hidden rounded-lg bg-white ring-1 ring-slate-200">

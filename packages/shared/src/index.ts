@@ -113,6 +113,13 @@ export const createViewSchema = z.object({
   shared: z.boolean().default(false),
 });
 
+// ---------- email notifications ----------
+export const EMAIL_MODES = ["off", "instant", "digest"] as const;
+export type EmailMode = (typeof EMAIL_MODES)[number];
+export const emailPrefsSchema = z.object({ mode: z.enum(EMAIL_MODES) });
+/** Instant emails per person per day; protects the free email quota. Overflow is sent by a later daily run (within 2 days). */
+export const MAX_INSTANT_EMAILS_PER_DAY = 30;
+
 // ---------- v1.2: guests, automations, docs, templates ----------
 export const guestSpacesSchema = z.object({ spaceIds: z.array(z.string()).max(100) });
 
@@ -183,6 +190,11 @@ export interface NotificationItem {
 }
 export interface SearchResult { type: "task" | "comment"; taskId: string; listId: string; title: string; snippet: string }
 export interface User { id: string; email: string; name: string }
+export interface MeResponse {
+  user: User;
+  workspaces: Workspace[];
+  email: { mode: EmailMode; available: boolean };
+}
 export interface Workspace { id: string; name: string; role: Role }
 export interface Member { userId: string; name: string; email: string; role: Role }
 export interface Status { id: string; listId: string; name: string; category: StatusCategory; color: string; position: number }

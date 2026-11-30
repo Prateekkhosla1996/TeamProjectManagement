@@ -10,6 +10,8 @@ Docs: [PRD](https://claude.ai/artifact/9ViTaPHLdZLserAVHqLhqG) · [Architecture]
 
 Phase 2 adds: Board view with drag-and-drop, comments with @mentions (edit/delete), watchers, an in-app Inbox (assigned, mentioned, comment, due soon, overdue), a daily reminder job (free Cloudflare Cron Trigger), and global search (`Ctrl/Cmd+K`) across tasks and comments.
 
+Email notifications: people opt in under Account (Off, Instant, or Daily digest) to be emailed about assignments, mentions, comments on followed tasks and due-date reminders. It uses a free email-provider API (Brevo or Resend) and stays off until you connect one; see [docs/operations.md](docs/operations.md#3a-email-notifications).
+
 v1.2 adds: a Timeline (Gantt) view with draggable bars and dependency arrows, a Dashboard (open/overdue/unassigned counts, tasks by status, workload per person, completed per week, time logged), Automations per list (when a task is created or changes status: assign someone, set priority, set a due date, or move to a status; automations never trigger each other), Docs with a Markdown editor, live preview, conflict detection and links from tasks, list Templates (save a list, create new lists from it), and scoped guest access (guests only see the spaces you share with them, read-only).
 
 v1.1 adds: Calendar view (drag tasks onto days to set due dates), filters and saved views (personal or shared), custom fields per list (text, number, dropdown, date, checkbox, URL, person), task dependencies with cycle detection and a warning before finishing a blocked task, recurring tasks (daily, weekly, monthly; the next occurrence is created when one is completed), time tracking (timer, manual entries, estimates, one running timer per person) and a per-task activity log.
@@ -25,7 +27,7 @@ Phase 1 delivered:
 - My Tasks view grouped by due date
 - Server-side permission checks on every route
 
-Still to do from M2: email notifications (free email-API tier), file attachments (needs free object storage), and live updates without refresh (the inbox polls every 30 s for now). Next ideas: email notifications, file attachments, live updates, guest comments, automations with more triggers (due date reached, assignee changed), CSV/ClickUp import, a mobile-friendly layout pass.
+Still to do from M2: file attachments (needs free object storage) and live updates without refresh (the inbox polls every 30 s for now). Next ideas: file attachments, live updates, guest comments, automations with more triggers (due date reached, assignee changed), CSV/ClickUp import, a mobile-friendly layout pass.
 
 ## Run locally
 
@@ -45,7 +47,7 @@ Checks:
 ```powershell
 npm run typecheck
 npm test                          # unit tests (crypto)
-node apps/api/scripts/smoke.mjs   # 168 API checks; needs `npm run dev:api` running
+node apps/api/scripts/smoke.mjs   # 182 API checks; needs `npm run dev:api` running
 ```
 
 ## Deploy for free (Cloudflare)

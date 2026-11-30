@@ -1,4 +1,4 @@
-import type { ActivityItem, DashboardData, DocFull, DocSummary, TemplateInfo, TimeEntry, ViewConfig, Comment, ListDetail, Member, NotificationItem, SearchResult, SpaceNode, Task, TaskDetail, User, Workspace } from "@team-pm/shared";
+import type { EmailMode, MeResponse, ActivityItem, DashboardData, DocFull, DocSummary, TemplateInfo, TimeEntry, ViewConfig, Comment, ListDetail, Member, NotificationItem, SearchResult, SpaceNode, Task, TaskDetail, User, Workspace } from "@team-pm/shared";
 
 const TOKEN_KEY = "teampm.token";
 export const getToken = () => localStorage.getItem(TOKEN_KEY);
@@ -29,7 +29,8 @@ export const api = {
   register: (b: { email: string; name: string; password: string; inviteToken?: string }) => req<AuthResult>("POST", "/auth/register", b),
   login: (b: { email: string; password: string }) => req<AuthResult>("POST", "/auth/login", b),
   changePassword: (b: { currentPassword: string; newPassword: string }) => req("POST", "/me/password", b),
-  me: () => req<{ user: User; workspaces: Workspace[] }>("GET", "/me"),
+  me: () => req<MeResponse>("GET", "/me"),
+  setEmailMode: (mode: EmailMode) => req<{ mode: EmailMode; available: boolean }>("PUT", "/me/email", { mode }),
   tree: (wid: string) => req<{ spaces: SpaceNode[] }>("GET", `/workspaces/${wid}/tree`),
   members: (wid: string) => req<{ members: Member[] }>("GET", `/workspaces/${wid}/members`),
   setMemberRole: (wid: string, uid: string, role: string) => req("PATCH", `/workspaces/${wid}/members/${uid}`, { role }),

@@ -1,8 +1,44 @@
 import { useState, type FormEvent } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import type { EmailMode } from "@team-pm/shared";
 import { api } from "../api";
 import { useAuth } from "../auth";
 
 export const FEEDBACK_URL = "https://github.com/Prateekkhosla1996/TeamProjectManagement/issues/new";
+
+const MODES: { value: EmailMode; label: string; help: string }[] = [
+  { value: "off", label: "Off", help: "No emails. You will still see everything in your Inbox." },
+  { value: "instant", label: "Instant", help: "An email soon after you are assigned, mentioned, or a followed task gets a comment." },
+  { value: "digest", label: "Daily digest", help: "One summary email each morning (about 06:00 UTC), including due-soon and overdue reminders." },
+];
+
+export function EmailSettings() {
+  const { user, email } = useAuth();
+  const qc = useQueryClient();
+  const [error, setError] = useState("");
+  const save = useMutation({
+    mutationFn: (mode: EmailMode) => api.setEmailMode(mode),
+    onSuccess: () => { setError(""); qc.invalidateQueries({ queryKey: ["me"] }); },
+    onError: (e: Error) => setError(e.message),
+  });
+  return (
+    <fieldset className="space-y-3 rounded-lg bg-white p-4 ring-1 ring-slate-200" disabled={save.isPending}>
+      <legend className="sr-only">Email notifications</legend>
+      <h2 className="font-medium">Email notifications</h2>
+      <p className="text-sm text-slate-600">Sent to <strong>{user?.email}</strong>. Only updates after you turn this on are emailed.</p>
+      {!email.available && <p role="status" className="rounded-md bg-amber-50 p-2 text-sm text-amber-800">Email is not set up on this server yet, so it cannot be turned on. An admin can enable it (see the operations guide).</p>}
+      <div className="space-y-2" role="radiogroup" aria-label="Email notification mode">
+        {MODES.map((m) => (
+          <label key={m.value} className={`flex cursor-pointer items-start gap-3 rounded-md p-2 ring-1 ${email.mode === m.value ? "bg-indigo-50 ring-indigo-300" : "ring-slate-200"} ${!email.available && m.value !== "off" ? "opacity-50" : ""}`}>
+            <input type="radio" name="email-mode" className="mt-1" checked={email.mode === m.value} disabled={!email.available && m.value !== "off"} onChange={() => save.mutate(m.value)} />
+            <span><span className="font-medium">{m.label}</span><br /><span className="text-sm text-slate-600">{m.help}</span></span>
+          </label>
+        ))}
+      </div>
+      {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
+    </fieldset>
+  );
+}
 
 export default function AccountPage() {
   const { user, signOut } = useAuth();
@@ -30,6 +66,7 @@ export default function AccountPage() {
           <div className="font-medium">{user?.name}</div>
           <div className="text-sm text-slate-500">{user?.email}</div>
         </div>
+        <EmailSettings />
         <form onSubmit={submit} className="space-y-3 rounded-lg bg-white p-4 ring-1 ring-slate-200">
           <h2 className="font-medium">Change password</h2>
           <label className="block text-sm">Current password

@@ -1,11 +1,12 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import type { User, Workspace } from "@team-pm/shared";
+import type { EmailMode, User, Workspace } from "@team-pm/shared";
 import { api, getToken, setToken } from "./api";
 
 interface AuthState {
   user: User | null;
   workspaces: Workspace[];
+  email: { mode: EmailMode; available: boolean };
   loading: boolean;
   signedIn: boolean;
   signIn: (token: string) => Promise<void>;
@@ -41,6 +42,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       value={{
         user: me.data?.user ?? null,
         workspaces: me.data?.workspaces ?? [],
+        email: me.data?.email ?? { mode: "off", available: false },
         loading: !!token && me.isLoading,
         signedIn: !!token,
         signIn,

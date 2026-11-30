@@ -45,6 +45,38 @@ Do not set `DEV_ALLOW_IP_HEADER` in production. It exists only so local tests ca
 
 Known limits to be aware of during beta: tokens live 14 days and cannot be revoked individually (removing a member cuts access immediately because roles are checked on every request; changing a password does not log out other devices); tokens are kept in browser storage, so any XSS bug would expose them (the CSP and React escaping are the defenses); guests are read-only and only see the spaces an admin shares with them (Members > Spaces); they cannot comment yet.
 
+## 3a. Email notifications
+
+The app can email people when they are assigned, mentioned, or a followed task gets a comment, plus due-soon and overdue reminders. It is **off until you connect an email provider**, because sending needs an account that only you can create. Until then, the Account page tells people email is not available, and everything still works in the Inbox.
+
+**How it behaves**
+
+- Each person chooses **Off** (the default), **Instant**, or **Daily digest** under Account. Nothing is sent to an address until its owner opts in, and only updates made after opting in are emailed.
+- Instant emails go out right after the change that caused them. Each person gets at most 30 instant emails a day (this protects the free quota); anything over the cap goes out on a later day's run.
+- The daily digest and the due-soon/overdue reminders go out from the 06:00 UTC cron job.
+- Failed sends are retried up to 3 times. Emails contain the task title and the name of the person who acted, and link back to the task.
+
+**Set up with Brevo** (free plan; check Brevo's current daily limit)
+
+1. Create a Brevo account and verify a sender address (Senders & IP, then add a sender and click the link they email you). A personal address works, no domain is needed.
+2. Create an API key (SMTP & API, then API keys).
+3. In `apps/api/wrangler.jsonc`, add to `vars`: `"EMAIL_PROVIDER": "brevo"` and `"EMAIL_FROM": "Team PM <your-verified-address>"`.
+4. Store the key as a secret and deploy:
+   ```powershell
+   cd apps/api
+   npx wrangler secret put EMAIL_API_KEY
+   npm run deploy
+   ```
+
+**Resend** also works (`"EMAIL_PROVIDER": "resend"`). On its free plan you can only send to other people after verifying a domain you own, so Brevo is simpler for a small team.
+
+**Good to know**
+
+- Email addresses are not verified at sign-up (people join by invite link), so only invite people you trust. Each person can switch email off themselves.
+- Emails pass through the provider, so they see task titles and names. Do not turn this on if that is a concern.
+- Never set `EMAIL_PROVIDER` to `log` in production. It is for local testing only and stores email bodies in the database.
+- To check delivery, look at the provider's dashboard, and at `npx wrangler tail team-pm` for lines starting `email send failed`.
+
 ## 4. Backups and recovery
 
 - **Export (do this weekly during beta):**

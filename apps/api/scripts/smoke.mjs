@@ -515,5 +515,80 @@ await call("POST", `/tasks/${e2.id}/dependencies`, owner, { blockedById: e1.id }
 r = await call("GET", `/lists/${list0.id}`, owner);
 check("list exposes dependency edges", r.data.deps.some((d) => d.taskId === e2.id && d.blockedById === e1.id));
 
+// ---------- Email notifications (uses the local "log" provider) ----------
+const sleepMs = (ms) => new Promise((res) => setTimeout(res, ms));
+const emailsOf = async (token) => (await call("GET", "/dev/emails", token)).data.emails ?? [];
+const waitForEmails = async (token, n, ms = 6000) => { const end = Date.now() + ms; let e = []; while (Date.now() < end) { e = await emailsOf(token); if (e.length >= n) return e; await sleepMs(250); } return e; };
+const newMember = async (name) => {
+  const inv = (await call("POST", `/workspaces/${wid}/invites`, owner, { role: "member" })).data.token;
+  const reg = await call("POST", "/auth/register", null, { email: `${name.toLowerCase().replace(/\W/g, "")}${run}@test.dev`, name, password: "password123", inviteToken: inv });
+  return { token: reg.data.token, id: reg.data.user.id };
+};
+const emailList = (await call("GET", `/lists/${list0.id}`, owner)).data;
+
+r = await call("GET", "/me", owner);
+check("email defaults to off and is available", r.data.email.mode === "off" && r.data.email.available === true, JSON.stringify(r.data.email));
+r = await call("PUT", "/me/email", owner, { mode: "sometimes" });
+check("invalid email mode rejected (400)", r.status === 400);
+
+// opted-out people never get email
+const quiet = await mk("Quiet task");
+await call("PATCH", `/tasks/${quiet.id}`, m2, { assigneeIds: [ownerId] });
+await sleepMs(1500);
+check("no email while mode is off", (await emailsOf(owner)).length === 0);
+
+// instant mode: old notifications are not sent, new ones are
+const ia = await newMember("Ivy Instant");
+const oldTask = await mk("Before opt-in");
+await call("PATCH", `/tasks/${oldTask.id}`, owner, { assigneeIds: [ia.id] });
+r = await call("PUT", "/me/email", ia.token, { mode: "instant" });
+check("opt in to instant email", r.status === 200 && r.data.mode === "instant");
+await sleepMs(1200); // timestamps have one-second precision; "after opt-in" is strictly later
+await call("POST", `/tasks/${oldTask.id}/comments`, owner, { body: "poke" });
+await sleepMs(1000);
+const afterOptIn = await emailsOf(ia.token);
+check("opting in does not send older notifications, only new ones", afterOptIn.length === 1 && /commented/.test(afterOptIn[0].subject), JSON.stringify(afterOptIn.map((e) => e.subject)));
+const hot = await mk("Hot task <b>bold</b>");
+await call("PATCH", `/tasks/${hot.id}`, owner, { assigneeIds: [ia.id] });
+const em = await waitForEmails(ia.token, 2);
+check("assignment emails the person instantly", em.length === 2 && /assigned you/.test(em[0].subject), JSON.stringify(em.map((e) => e.subject)));
+check("email links to the task", em[0].body_text.includes(`?task=${hot.id}`) && em[0].body_text.includes("http://localhost:8787/w/"));
+check("email explains how to turn it off", /Account/.test(em[0].body_text));
+const quietBefore = (await emailsOf(owner)).length;
+await call("PATCH", `/tasks/${hot.id}`, ia.token, { priority: "high" });
+await sleepMs(800);
+check("people are not emailed about their own actions", (await emailsOf(ia.token)).length === 2);
+r = await call("PUT", "/me/email", ia.token, { mode: "off" });
+const t3 = await mk("After opt-out");
+await call("PATCH", `/tasks/${t3.id}`, owner, { assigneeIds: [ia.id] });
+await sleepMs(1000);
+check("opting out stops email", (await emailsOf(ia.token)).length === 2);
+
+// daily digest: one email at the scheduled run, never repeated
+const dg = await newMember("Dina Digest");
+await call("PUT", "/me/email", dg.token, { mode: "digest" });
+await sleepMs(1200);
+for (const title of ["Digest one", "Digest two"]) { const t = await mk(title); await call("PATCH", `/tasks/${t.id}`, owner, { assigneeIds: [dg.id] }); }
+await sleepMs(1200);
+check("digest mode sends nothing instantly", (await emailsOf(dg.token)).length === 0);
+await fetch(BASE.replace("/api", "") + "/cdn-cgi/handler/scheduled");
+const dgm = await waitForEmails(dg.token, 1);
+check("scheduled run sends one digest with all updates", dgm.length === 1 && /digest/i.test(dgm[0].subject) && /Digest one/.test(dgm[0].body_text) && /Digest two/.test(dgm[0].body_text), JSON.stringify(dgm.map((e) => e.subject)));
+await fetch(BASE.replace("/api", "") + "/cdn-cgi/handler/scheduled");
+await sleepMs(1500);
+check("digest is not sent twice", (await emailsOf(dg.token)).length === 1);
+
+// daily cap protects the free email quota
+const cap = await newMember("Cap Carl");
+await call("PUT", "/me/email", cap.token, { mode: "instant" });
+await sleepMs(1200);
+const capTask = await mk("Cap task");
+for (let i = 0; i < 33; i++) await call("POST", `/tasks/${capTask.id}/comments`, owner, { body: `ping ${i}` });
+await sleepMs(500);
+await call("PATCH", `/tasks/${capTask.id}`, owner, { assigneeIds: [cap.id] });
+await sleepMs(4000);
+const capMails = await emailsOf(cap.token);
+check("instant emails stop at the daily cap", capMails.length > 0 && capMails.length <= 30, `got ${capMails.length}`);
+
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nAll checks passed");
 process.exit(failures ? 1 : 0);

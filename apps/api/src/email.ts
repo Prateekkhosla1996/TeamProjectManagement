@@ -1,0 +1,99 @@
+// Email building and delivery. Delivery uses a plain HTTPS API (no SMTP), so it runs on free Cloudflare Workers.
+// Providers: "resend", "brevo" (both have free tiers) and "log" (local development only: records to the email_log table).
+
+export interface EmailEnv {
+  DB: D1Database;
+  EMAIL_PROVIDER?: string;
+  EMAIL_API_KEY?: string;
+  /** e.g. "Team PM <notifications@example.com>"; must be a sender the provider has verified. */
+  EMAIL_FROM?: string;
+}
+
+export interface OutgoingEmail { to: string; toName?: string; subject: string; text: string; html: string }
+
+export type NotificationKind = "assigned" | "mentioned" | "comment" | "due_soon" | "overdue";
+export interface EmailItem { type: NotificationKind; actorName: string | null; taskTitle: string; url: string }
+
+export function emailConfigured(env: Pick<EmailEnv, "EMAIL_PROVIDER" | "EMAIL_API_KEY" | "EMAIL_FROM">): boolean {
+  const p = env.EMAIL_PROVIDER;
+  if (p === "log") return true;
+  return (p === "resend" || p === "brevo") && !!env.EMAIL_API_KEY && !!env.EMAIL_FROM;
+}
+
+export function escapeHtml(s: string): string {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+
+/** Strip control characters and cap the length so a task title can never break a header or a layout. */
+export function clean(s: string, max = 120): string {
+  const t = s.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim();
+  return t.length > max ? t.slice(0, max - 1) + "…" : t;
+}
+
+export function parseFrom(from: string): { name: string; email: string } {
+  const m = /^\s*(?:"?([^"<]*?)"?\s*)?<([^>]+)>\s*$/.exec(from);
+  return m ? { name: (m[1] ?? "").trim() || "Team PM", email: m[2].trim() } : { name: "Team PM", email: from.trim() };
+}
+
+const LINE: Record<NotificationKind, (i: EmailItem) => string> = {
+  assigned: (i) => `${i.actorName ?? "Someone"} assigned you to “${i.taskTitle}”`,
+  mentioned: (i) => `${i.actorName ?? "Someone"} mentioned you on “${i.taskTitle}”`,
+  comment: (i) => `${i.actorName ?? "Someone"} commented on “${i.taskTitle}”`,
+  due_soon: (i) => `“${i.taskTitle}” is due soon`,
+  overdue: (i) => `“${i.taskTitle}” is overdue`,
+};
+
+export function buildEmail(items: EmailItem[], opts: { appUrl: string; mode: "instant" | "digest"; recipientName: string }): { subject: string; text: string; html: string } {
+  const safe = items.map((i) => ({ ...i, taskTitle: clean(i.taskTitle), actorName: i.actorName ? clean(i.actorName, 60) : null }));
+  const one = safe.length === 1;
+  const subject = one
+    ? clean(LINE[safe[0].type](safe[0]), 150)
+    : opts.mode === "digest" ? `Your Team PM digest: ${safe.length} updates` : `${safe.length} new updates in Team PM`;
+  const account = `${opts.appUrl.replace(/\/$/, "")}/`;
+  const intro = opts.mode === "digest" ? "Here is what happened since your last digest:" : "Here is what is new:";
+
+  const text = [
+    `Hi ${clean(opts.recipientName, 60)},`, "",
+    one ? "" : intro, one ? "" : "",
+    ...safe.map((i) => `- ${LINE[i.type](i)}\n  ${i.url}`),
+    "", "You are receiving this because you turned on email notifications in Team PM.",
+    `Change this any time under Account: ${account}`,
+  ].filter((l, idx, a) => !(l === "" && a[idx - 1] === "")).join("\n");
+
+  const html = `<!doctype html><html><body style="font-family:system-ui,-apple-system,Segoe UI,sans-serif;color:#1e293b;max-width:560px;margin:0 auto;padding:16px">
+<p>Hi ${escapeHtml(clean(opts.recipientName, 60))},</p>
+${one ? "" : `<p>${escapeHtml(intro)}</p>`}
+<ul style="padding-left:18px">${safe.map((i) => `<li style="margin:8px 0">${escapeHtml(LINE[i.type](i))}<br><a href="${escapeHtml(i.url)}" style="color:#4f46e5">Open task</a></li>`).join("")}</ul>
+<p style="color:#64748b;font-size:12px">You are receiving this because you turned on email notifications in Team PM. <a href="${escapeHtml(account)}" style="color:#64748b">Change this under Account</a>.</p>
+</body></html>`;
+  return { subject, text, html };
+}
+
+/** Send one email. Throws on failure so the caller can retry later. */
+export async function sendEmail(env: EmailEnv, msg: OutgoingEmail): Promise<void> {
+  const provider = env.EMAIL_PROVIDER;
+  if (provider === "log") {
+    await env.DB.prepare("INSERT INTO email_log (id, to_email, subject, body_text) VALUES (?,?,?,?)").bind(crypto.randomUUID(), msg.to, msg.subject, msg.text).run();
+    return;
+  }
+  const from = parseFrom(env.EMAIL_FROM ?? "");
+  let res: Response;
+  if (provider === "resend") {
+    res = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${env.EMAIL_API_KEY}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ from: `${from.name} <${from.email}>`, to: [msg.to], subject: msg.subject, text: msg.text, html: msg.html }),
+      signal: AbortSignal.timeout(10_000),
+    });
+  } else if (provider === "brevo") {
+    res = await fetch("https://api.brevo.com/v3/smtp/email", {
+      method: "POST",
+      headers: { "api-key": env.EMAIL_API_KEY ?? "", "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ sender: from, to: [{ email: msg.to, name: msg.toName }], subject: msg.subject, textContent: msg.text, htmlContent: msg.html }),
+      signal: AbortSignal.timeout(10_000),
+    });
+  } else {
+    throw new Error("Email provider is not configured");
+  }
+  if (!res.ok) throw new Error(`Email provider returned ${res.status}: ${(await res.text().catch(() => "")).slice(0, 200)}`);
+}

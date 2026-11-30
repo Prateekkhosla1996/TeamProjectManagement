@@ -39,13 +39,25 @@ import {
   patchTaskSchema,
   registerSchema,
   updateMemberSchema,
+  MAX_INSTANT_EMAILS_PER_DAY,
+  emailPrefsSchema,
+  type EmailMode,
   type Role,
 } from "@team-pm/shared";
 import { hashPassword, signJwt, verifyJwt, verifyPassword } from "./crypto";
+import { buildEmail, emailConfigured, sendEmail, type EmailItem } from "./email";
 
 export interface Env {
   DB: D1Database;
   JWT_SECRET: string;
+  /** Public address of the app, used for links in emails (no trailing slash). */
+  APP_URL?: string;
+  /** "resend", "brevo", or "log" (local development only). Leave unset to disable email. */
+  EMAIL_PROVIDER?: string;
+  /** Secret: the provider's API key. */
+  EMAIL_API_KEY?: string;
+  /** Sender shown on emails, e.g. "Team PM <notifications@example.com>". Must be verified with the provider. */
+  EMAIL_FROM?: string;
   /** "open" lets anyone create a workspace; "invite-only" (production default) requires an invite link. */
   SIGNUP?: string;
   /** Local testing only: trust the X-Test-Ip header as the client IP. Never set in production. */
@@ -80,6 +92,10 @@ app.use("/api/*", async (c, next) => {
   const len = Number(c.req.header("Content-Length") ?? 0);
   if (len > MAX_BODY_BYTES) return c.json({ error: { message: "Request too large" } }, 413);
   await next();
+  // After any successful write, email instant-mode people about the notifications it created (off the request path).
+  if (c.req.method !== "GET" && c.res.status < 400 && emailConfigured(c.env)) {
+    try { c.executionCtx.waitUntil(sendPendingEmails(c.env, "instant", new URL(c.req.url).origin).catch((e) => console.error("instant email failed:", (e as Error).message))); } catch { /* no execution context (tests) */ }
+  }
   c.header("Cache-Control", "no-store");
   c.header("X-Content-Type-Options", "nosniff");
   c.header("Referrer-Policy", "no-referrer");
@@ -316,11 +332,34 @@ app.use("/api/*", async (c, next) => {
 });
 
 app.get("/api/me", async (c: AppCtx) => {
-  const user = await one<any>(c, "SELECT id, email, name FROM users WHERE id = ?", c.get("userId"));
+  const row = await one<any>(c, "SELECT id, email, name, email_mode FROM users WHERE id = ?", c.get("userId"));
   const { results } = await c.env.DB.prepare(
     "SELECT w.id, w.name, m.role FROM memberships m JOIN workspaces w ON w.id = m.workspace_id WHERE m.user_id = ? ORDER BY w.name",
-  ).bind(user.id).all();
-  return c.json({ user, workspaces: results });
+  ).bind(row.id).all();
+  return c.json({
+    user: { id: row.id, email: row.email, name: row.name },
+    workspaces: results,
+    email: { mode: row.email_mode as EmailMode, available: emailConfigured(c.env) },
+  });
+});
+
+app.put("/api/me/email", async (c: AppCtx) => {
+  const { mode } = await parse(c, emailPrefsSchema);
+  const u = await one<any>(c, "SELECT email_mode FROM users WHERE id = ?", c.get("userId"));
+  if (mode !== "off" && !emailConfigured(c.env)) throw new HTTPException(400, { message: "Email is not set up on this server yet. Ask an admin to enable it." });
+  // Only notifications created after opting in are ever emailed.
+  await c.env.DB.prepare(
+    "UPDATE users SET email_mode = ?1, email_enabled_at = CASE WHEN ?2 = 'off' AND ?1 != 'off' THEN datetime('now') ELSE email_enabled_at END WHERE id = ?3",
+  ).bind(mode, u.email_mode, c.get("userId")).run();
+  return c.json({ mode, available: emailConfigured(c.env) });
+});
+
+// Local development only: read back what the "log" provider recorded for the signed-in user.
+app.get("/api/dev/emails", async (c: AppCtx) => {
+  if (c.env.DEV_ALLOW_IP_HEADER !== "1") throw new HTTPException(404, { message: "Not found" });
+  const me = await one<any>(c, "SELECT email FROM users WHERE id = ?", c.get("userId"));
+  const { results } = await c.env.DB.prepare("SELECT subject, body_text, created_at FROM email_log WHERE to_email = ? ORDER BY created_at DESC, rowid DESC LIMIT 50").bind(me.email).all();
+  return c.json({ emails: results });
 });
 
 app.post("/api/me/password", async (c: AppCtx) => {
@@ -1352,9 +1391,72 @@ export async function runReminders(env: Env) {
   ]);
 }
 
+/**
+ * Email people their unsent notifications. Rows are claimed first (so overlapping runs never double-send),
+ * grouped into one email per person, and released for retry if delivery fails. Returns the number of emails sent.
+ *  - "instant": people who chose instant mode (capped per day; anything over the cap goes out on a later day's run)
+ *  - "digest":  people who chose the daily digest
+ */
+export async function sendPendingEmails(env: Env, scope: "instant" | "digest", originHint?: string): Promise<number> {
+  if (!emailConfigured(env)) return 0;
+  const appUrl = (env.APP_URL ?? originHint ?? "").replace(/\/$/, "");
+  const cap = scope === "instant"
+    ? ` AND (SELECT count(*) FROM notifications n2 WHERE n2.user_id = notifications.user_id AND n2.emailed_at >= date('now')) < ${MAX_INSTANT_EMAILS_PER_DAY}`
+    : "";
+  const claimed = await env.DB.prepare(
+    `UPDATE notifications SET emailed_at = ?1
+     WHERE emailed_at IS NULL AND email_attempts < 3
+       AND created_at >= datetime('now', ?2)
+       AND user_id IN (SELECT id FROM users WHERE email_mode = ?3)
+       AND created_at > COALESCE((SELECT email_enabled_at FROM users u WHERE u.id = notifications.user_id), '9999')${cap}
+     RETURNING id`,
+  ).bind(new Date().toISOString(), scope === "instant" ? "-2 days" : "-36 hours", scope).all<{ id: string }>();
+  const ids = claimed.results.map((r) => r.id);
+  if (!ids.length) return 0;
+
+  const rows: any[] = [];
+  for (let i = 0; i < ids.length; i += 90) {
+    const part = ids.slice(i, i + 90);
+    const { results } = await env.DB.prepare(
+      `SELECT n.id, n.user_id, n.type, n.task_id, n.workspace_id, t.title, t.list_id, a.name AS actor_name, u.email, u.name AS user_name
+       FROM notifications n JOIN tasks t ON t.id = n.task_id JOIN users u ON u.id = n.user_id LEFT JOIN users a ON a.id = n.actor_id
+       WHERE n.id IN (${part.map(() => "?").join(",")}) ORDER BY n.created_at, n.rowid`,
+    ).bind(...part).all<any>();
+    rows.push(...results);
+  }
+
+  const byUser = new Map<string, any[]>();
+  for (const r of rows) byUser.set(r.user_id, [...(byUser.get(r.user_id) ?? []), r]);
+  let sent = 0;
+  for (const [, list] of byUser) {
+    const items: EmailItem[] = list.slice(0, 50).map((r) => ({
+      type: r.type, actorName: r.actor_name, taskTitle: r.title, url: `${appUrl}/w/${r.workspace_id}/l/${r.list_id}?task=${r.task_id}`,
+    }));
+    const mail = buildEmail(items, { appUrl, mode: scope, recipientName: list[0].user_name });
+    try {
+      await sendEmail(env, { to: list[0].email, toName: list[0].user_name, ...mail });
+      sent++;
+    } catch (e) {
+      console.error("email send failed:", (e as Error).message);
+      for (let i = 0; i < list.length; i += 90) {
+        const part = list.slice(i, i + 90).map((r) => r.id);
+        await env.DB.prepare(`UPDATE notifications SET emailed_at = NULL, email_attempts = email_attempts + 1 WHERE id IN (${part.map(() => "?").join(",")})`).bind(...part).run();
+      }
+    }
+  }
+  return sent;
+}
+
 export default {
   fetch: app.fetch,
   scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext) {
-    ctx.waitUntil(runReminders(env));
+    ctx.waitUntil(
+      (async () => {
+        await runReminders(env);
+        // Reminders are new notifications: send them to instant-mode people now, and everyone's digest.
+        await sendPendingEmails(env, "instant");
+        await sendPendingEmails(env, "digest");
+      })().catch((e) => console.error("scheduled job failed:", (e as Error).message)),
+    );
   },
 };
