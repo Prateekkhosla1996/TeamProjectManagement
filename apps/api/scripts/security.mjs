@@ -86,8 +86,9 @@ const ids = {
   wid: A.wid, userId: memberA.id, space: spaceA, list: listA, status: statusA, task: taskA.id, task2: task2A.id,
   checklist: detail.checklist[0]?.id, comment: (comments.comments ?? comments)[0]?.id, field: listData.fields[0]?.id,
   time: times.entries?.[0]?.id, view: listData.views[0]?.id, attachment: detail.attachments[0]?.id, automation: listData.automations[0]?.id,
-  doc: docA.id, template: tmplA.id, tag: tagA.id, token: "x",
+  doc: docA.id, template: tmplA.id, tag: tagA.id, token: "x", invite: undefined,
 };
+ids.invite = (await call("GET", `/workspaces/${A.wid}/invites`, A.token)).data.invites[0]?.id ?? (await call("POST", `/workspaces/${A.wid}/invites`, A.token, { role: "member" }), (await call("GET", `/workspaces/${A.wid}/invites`, A.token)).data.invites[0]?.id);
 const missing = Object.entries(ids).filter(([, v]) => !v).map(([k]) => k);
 if (missing.length) { console.log("setup is missing resources:", missing.join(", ")); }
 check("test data created for workspace A (every resource type)", missing.length === 0, missing.join(","));
@@ -104,7 +105,7 @@ const typeFor = (path, name) => {
   if (name === "blockedById") return ids.task2;
   if (name === "docId") return ids.doc;
   const seg = path.slice(0, path.indexOf(":" + name)).split("/").filter(Boolean).pop();
-  return { spaces: ids.space, lists: ids.list, statuses: ids.status, tags: ids.tag, tasks: ids.task, checklist: ids.checklist, comments: ids.comment, fields: ids.field, time: ids.time, views: ids.view, attachments: ids.attachment, automations: ids.automation, docs: ids.doc, templates: ids.template }[seg];
+  return { spaces: ids.space, lists: ids.list, statuses: ids.status, tags: ids.tag, tasks: ids.task, checklist: ids.checklist, comments: ids.comment, fields: ids.field, time: ids.time, views: ids.view, attachments: ids.attachment, automations: ids.automation, docs: ids.doc, templates: ids.template, invites: ids.invite }[seg];
 };
 const bodyFor = (method, path) => {
   if (method === "GET" || method === "DELETE") return undefined;
@@ -181,6 +182,21 @@ const adminInv = await call("POST", `/workspaces/${A.wid}/invites`, A.token, { r
 check("the owner can invite an admin, and that link lasts one day", adminInv.status === 201 && Math.abs(new Date(adminInv.data.expiresAt) - Date.now() - 864e5) < 60_000, adminInv.data.expiresAt);
 check("ownership cannot be handed out through the API (400)", (await call("PATCH", `/workspaces/${A.wid}/members/${memberA.id}`, A.token, { role: "owner" })).status === 400);
 check("an invite cannot carry the owner role (400)", (await call("POST", `/workspaces/${A.wid}/invites`, A.token, { role: "owner" })).status === 400);
+
+// invite links: who can see and revoke what
+const ownerAdminInvite = (await call("POST", `/workspaces/${A.wid}/invites`, A.token, { role: "admin" })).data;
+const seenByAdmin = (await call("GET", `/workspaces/${A.wid}/invites`, adminA.token)).data.invites;
+check("an admin sees that an owner-made invite exists but never its secret", seenByAdmin.length > 0 && !JSON.stringify(seenByAdmin).includes(ownerAdminInvite.token));
+const ownerAdminRow = (await call("GET", `/workspaces/${A.wid}/invites`, A.token)).data.invites.find((x) => x.token === ownerAdminInvite.token);
+check("an admin cannot revoke the owner's admin invite (403)", (await call("DELETE", `/workspaces/${A.wid}/invites/${ownerAdminRow.id}`, adminA.token)).status === 403);
+check("a member cannot list invites (403)", (await call("GET", `/workspaces/${A.wid}/invites`, memberA.token)).status === 403);
+check("a guest cannot revoke invites (403 or 404)", [403, 404].includes((await call("DELETE", `/workspaces/${A.wid}/invites/${ownerAdminRow.id}`, guestA.token)).status));
+check("B's owner cannot revoke A's invite by its number (404)", (await call("DELETE", `/workspaces/${A.wid}/invites/${ownerAdminRow.id}`, B.token)).status === 404);
+const bOwnId = (await call("POST", `/workspaces/${B.wid}/invites`, B.token, { role: "member" }), (await call("GET", `/workspaces/${B.wid}/invites`, B.token)).data.invites[0].id);
+check("A's owner cannot revoke B's invite using A's workspace id (404)", (await call("DELETE", `/workspaces/${A.wid}/invites/${bOwnId}`, A.token)).status === 404);
+check("...and B's invite is still there", (await call("GET", `/workspaces/${B.wid}/invites`, B.token)).data.invites.some((x) => x.id === bOwnId));
+check("the owner can revoke it, and then it is dead", (await call("DELETE", `/workspaces/${A.wid}/invites/${ownerAdminRow.id}`, A.token)).status === 200 && (await call("POST", "/auth/register", null, { email: `late${RUN}@sec.test`, name: "Late", password: "password123", inviteToken: ownerAdminInvite.token }, { "X-Test-Ip": `sec-${RUN}-late` })).status === 400);
+check("invite ids that are not numbers are a clean 404", (await call("DELETE", `/workspaces/${A.wid}/invites/1%27%20OR%201=1`, A.token)).status === 404);
 
 // ---------- phase 3: cross-workspace references ----------
 console.log("\n--- Phase 3: an insider in B tries to reach A through ids in request bodies ---");

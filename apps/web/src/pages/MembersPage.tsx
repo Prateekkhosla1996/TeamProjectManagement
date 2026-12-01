@@ -4,6 +4,16 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
 import { useAuth } from "../auth";
 
+/** "expires in 6 days" / "expires in 5 hours" / "expires soon". */
+function expiresIn(iso: string) {
+  const ms = new Date(iso).getTime() - Date.now();
+  if (ms <= 60_000) return "expires now";
+  const h = Math.floor(ms / 3_600_000);
+  if (h >= 48) return `expires in ${Math.round(h / 24)} days`;
+  if (h >= 1) return `expires in ${h} hour${h === 1 ? "" : "s"}`;
+  return `expires in ${Math.max(1, Math.floor(ms / 60_000))} minutes`;
+}
+
 export default function MembersPage() {
   const { wid = "" } = useParams();
   const { user, workspaces } = useAuth();
@@ -12,6 +22,7 @@ export default function MembersPage() {
   const isAdmin = myRole === "owner" || myRole === "admin";
   const members = useQuery({ queryKey: ["members", wid], queryFn: () => api.members(wid) });
   const [inviteRole, setInviteRole] = useState("member");
+  const [singleUse, setSingleUse] = useState(false);
   const [link, setLink] = useState("");
   const [error, setError] = useState("");
   const [resetFor, setResetFor] = useState<{ userId: string; name: string; url: string } | null>(null);
@@ -29,11 +40,21 @@ export default function MembersPage() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ["guest-access", wid] }), onError: (e: Error) => setError(e.message),
   });
 
+  const invites = useQuery({ queryKey: ["invites", wid], queryFn: () => api.invites(wid), enabled: isAdmin });
   const invite = useMutation({
-    mutationFn: () => api.createInvite(wid, inviteRole),
-    onSuccess: (r) => setLink(`${location.origin}/invite/${r.token}`),
+    mutationFn: () => api.createInvite(wid, inviteRole, singleUse),
+    onSuccess: (r) => { setLink(`${location.origin}/invite/${r.token}`); qc.invalidateQueries({ queryKey: ["invites", wid] }); },
     onError: (e: Error) => setError(e.message),
   });
+  const revoke = useMutation({
+    mutationFn: (id: number) => api.revokeInvite(wid, id),
+    onSuccess: () => { setError(""); setLink(""); qc.invalidateQueries({ queryKey: ["invites", wid] }); },
+    onError: (e: Error) => setError(e.message),
+  });
+  const [copied, setCopied] = useState<number | null>(null);
+  const copyInvite = (id: number, token: string) => {
+    navigator.clipboard.writeText(`${location.origin}/invite/${token}`).then(() => { setCopied(id); setTimeout(() => setCopied((c) => (c === id ? null : c)), 2000); }, () => setError("Could not copy. Select the link and copy it by hand."));
+  };
   const setRole = useMutation({ mutationFn: (v: { id: string; role: string }) => api.setMemberRole(wid, v.id, v.role), onSuccess: reload, onError: (e: Error) => setError(e.message) });
   const remove = useMutation({ mutationFn: (id: string) => api.removeMember(wid, id), onSuccess: reload, onError: (e: Error) => setError(e.message) });
 
@@ -103,15 +124,39 @@ export default function MembersPage() {
             <select className="input w-32" value={inviteRole} onChange={(e) => setInviteRole(e.target.value)} aria-label="Invite role">
               {myRole === "owner" && <option value="admin">Admin</option>}<option value="member">Member</option><option value="guest">Guest</option>
             </select>
-            <button className="btn-primary" onClick={() => { setError(""); invite.mutate(); }}>Create invite link</button>
+            <button className="btn-primary" disabled={invite.isPending} onClick={() => { setError(""); invite.mutate(); }}>Create invite link</button>
           </div>
+          <label className="mt-2 flex items-center gap-2 text-sm text-slate-700 pointer-coarse:min-h-11"><input type="checkbox" checked={singleUse} onChange={(e) => setSingleUse(e.target.checked)} />Single use: stops working after one person joins</label>
           {link && (
             <div className="mt-3 flex gap-2">
               <input className="input" readOnly value={link} onFocus={(e) => e.target.select()} aria-label="Invite link" />
               <button className="btn-ghost" onClick={() => navigator.clipboard.writeText(link)}>Copy</button>
             </div>
           )}
-          <p className="mt-2 text-xs text-slate-500">Links expire after 7 days. Share them privately.</p>
+          <p className="mt-2 text-xs text-slate-500">Member and guest links expire after 7 days, admin links after 1 day. Share them privately, and revoke any you no longer need.</p>
+
+          <h3 className="mb-2 mt-5 text-sm font-medium">Open invite links{invites.data ? ` (${invites.data.invites.length})` : ""}</h3>
+          {invites.isLoading && <p className="text-sm text-slate-500">Loading…</p>}
+          {invites.data?.invites.length === 0 && <p className="rounded-md bg-slate-50 p-3 text-sm text-slate-500">No open invite links. Links that expired, were used up or were revoked are not shown.</p>}
+          <ul className="space-y-2">
+            {invites.data?.invites.map((i) => {
+              const canRevoke = myRole === "owner" || i.role !== "admin" || i.mine;
+              return (
+                <li key={i.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md p-2 text-sm ring-1 ring-slate-200">
+                  <span className="chip bg-indigo-50 capitalize text-indigo-700">{i.role}</span>
+                  <span className="min-w-0 flex-1 text-slate-600">
+                    {i.maxUses === 1 ? "Single use" : i.uses > 0 ? `Used ${i.uses} time${i.uses === 1 ? "" : "s"}` : "Not used yet"}
+                    <span className="text-slate-400"> · by {i.mine ? "you" : i.createdByName} · {expiresIn(i.expiresAt)}</span>
+                  </span>
+                  {i.token && <button className="btn-ghost" onClick={() => copyInvite(i.id, i.token!)} aria-label={`Copy the ${i.role} invite link`}>{copied === i.id ? "Copied" : "Copy link"}</button>}
+                  {canRevoke
+                    ? <button className="btn-danger" disabled={revoke.isPending} aria-label={`Revoke the ${i.role} invite link`}
+                        onClick={() => confirm(`Revoke this ${i.role} invite link?\n\nAnyone who has it will no longer be able to join with it. People who already joined stay.`) && revoke.mutate(i.id)}>Revoke</button>
+                    : <span className="text-xs text-slate-400" title="Only the owner can revoke an admin link made by someone else">Owner only</span>}
+                </li>
+              );
+            })}
+          </ul>
         </div>
       )}
     </div>

@@ -1122,5 +1122,54 @@ check("importing into an archived list is refused (409)", (await impAs(impMember
 await call("PATCH", `/lists/${impList}`, owner, { archived: false });
 check("markup in a title or description is stored as plain text", (await impAs(impMember.token, [{ title: "<script>alert(1)</script>", description: "<img src=x onerror=alert(1)>" }])).status === 201);
 
+// invite links: list, single use, revoke
+const invAdmin = await joinFresh("Invite Admin", "admin");
+const invMember = await joinFresh("Invite Member");
+const mkInvite = async (tok, role = "member", singleUse = false) => (await call("POST", `/workspaces/${wid}/invites`, tok, { role, singleUse })).data;
+const regVia = (label, token) => call("POST", "/auth/register", null, { email: `${label}${run}@test.dev`, name: label, password: "password123", inviteToken: token }, onbIp);
+let inv1 = await mkInvite(owner, "member");
+r = await call("GET", `/workspaces/${wid}/invites`, owner);
+const row1 = r.data.invites.find((x) => x.token === inv1.token);
+check("the owner sees their own open invite link, with its secret", r.status === 200 && !!row1 && row1.role === "member" && row1.uses === 0 && row1.maxUses === null && row1.mine === true);
+check("a member cannot list invites (403)", (await call("GET", `/workspaces/${wid}/invites`, invMember.token)).status === 403);
+check("a guest cannot list invites (403)", (await call("GET", `/workspaces/${wid}/invites`, tagGuest)).status === 403);
+check("signed-out cannot list invites (401)", (await call("GET", `/workspaces/${wid}/invites`, null)).status === 401);
+r = await regVia("viainvite1", inv1.token);
+check("a multi-use link works for a first person", r.status === 201);
+r = await regVia("viainvite2", inv1.token);
+check("...and for a second", r.status === 201);
+r = await call("GET", `/workspaces/${wid}/invites`, owner);
+check("the list counts how often a link was used", r.data.invites.find((x) => x.token === inv1.token)?.uses === 2);
+const adminList = (await call("GET", `/workspaces/${wid}/invites`, invAdmin.token)).data.invites;
+check("an admin sees the owner's link exists but not its secret", adminList.some((x) => x.id === row1.id && x.mine === false && x.token === undefined) && !JSON.stringify(adminList).includes(inv1.token));
+const ownerAdminInv = await mkInvite(owner, "admin");
+const ownerAdminRow = (await call("GET", `/workspaces/${wid}/invites`, owner)).data.invites.find((x) => x.token === ownerAdminInv.token);
+check("an admin cannot revoke an admin link the owner made (403)", (await call("DELETE", `/workspaces/${wid}/invites/${ownerAdminRow.id}`, invAdmin.token)).status === 403);
+check("...but can revoke a member link made by someone else", (await call("DELETE", `/workspaces/${wid}/invites/${row1.id}`, invAdmin.token)).status === 200);
+check("a member cannot revoke (403)", (await call("DELETE", `/workspaces/${wid}/invites/${ownerAdminRow.id}`, invMember.token)).status === 403);
+r = await regVia("afterrevoke", inv1.token);
+check("a revoked link no longer lets anyone register (400)", r.status === 400);
+check("a revoked link no longer lets a signed-in user join (400)", (await call("POST", `/invites/${inv1.token}/accept`, outsider, {})).status === 400);
+check("the owner can revoke an admin link", (await call("DELETE", `/workspaces/${wid}/invites/${ownerAdminRow.id}`, owner)).status === 200);
+check("revoking twice is a 404", (await call("DELETE", `/workspaces/${wid}/invites/${ownerAdminRow.id}`, owner)).status === 404);
+check("a revoked admin link cannot create an admin (400)", (await regVia("afterrevokeadmin", ownerAdminInv.token)).status === 400);
+check("the revoked links are gone from the list", !(await call("GET", `/workspaces/${wid}/invites`, owner)).data.invites.some((x) => x.id === row1.id || x.id === ownerAdminRow.id));
+// single use
+const single = await mkInvite(owner, "guest", true);
+check("a single-use link is created", !!single.token && single.singleUse === true);
+check("a bad id is a 404, not an error", (await call("DELETE", `/workspaces/${wid}/invites/abc`, owner)).status === 404);
+const [s1, s2] = await Promise.all([regVia("singlea", single.token), regVia("singleb", single.token)]);
+check("two people racing for a single-use link: exactly one gets it", [s1.status, s2.status].sort().join() === "201,400", `${s1.status},${s2.status}`);
+check("a used-up single-use link disappears from the list", !(await call("GET", `/workspaces/${wid}/invites`, owner)).data.invites.some((x) => x.token === single.token));
+check("...and cannot be used again to join (400)", (await call("POST", `/invites/${single.token}/accept`, outsider, {})).status === 400);
+// someone already in does not use it up
+const single2 = await mkInvite(owner, "member", true);
+r = await call("POST", `/invites/${single2.token}/accept`, invMember.token, {});
+check("a person already in the workspace is just taken there", r.status === 200 && r.data.workspaceId === wid);
+check("...and the single-use link is still unused", (await call("GET", `/workspaces/${wid}/invites`, owner)).data.invites.find((x) => x.token === single2.token)?.uses === 0);
+check("...so a newcomer can still use it", (await regVia("singlenewcomer", single2.token)).status === 201);
+check("creating an admin link is still owner-only", (await call("POST", `/workspaces/${wid}/invites`, invAdmin.token, { role: "admin" })).status === 403);
+check("the invite list never exposes other people's secrets in any field", !JSON.stringify((await call("GET", `/workspaces/${wid}/invites`, invAdmin.token)).data.invites.filter((x) => !x.mine)).includes('"token"'));
+
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nAll checks passed");
 process.exit(failures ? 1 : 0);

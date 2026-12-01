@@ -57,6 +57,7 @@ import {
   mapPriority,
   mapStatus as matchImportStatus,
   type ImportResult,
+  type InviteInfo,
   type EmailMode,
   type Role,
 } from "@team-pm/shared";
@@ -359,6 +360,14 @@ app.get("/api/auth/config", (c) => c.json({
   passwordResetByEmail: emailConfigured(c.env),
 }));
 
+/** Uses up one use of an invite in a single step, so two people cannot both take the last use of a single-use link.
+ *  Returns null when the link is unknown, expired, revoked or used up. */
+async function claimInvite(env: Env, token: string): Promise<{ workspace_id: string; role: Role } | null> {
+  return env.DB.prepare(
+    "UPDATE invites SET uses = uses + 1 WHERE token = ?1 AND expires_at > ?2 AND (max_uses IS NULL OR uses < max_uses) RETURNING workspace_id, role",
+  ).bind(token, now()).first<{ workspace_id: string; role: Role }>();
+}
+
 app.post("/api/auth/register", async (c: AppCtx) => {
   await rateLimit(c, `register:${clientIp(c)}`, 15, 3600);
   const body = await parse(c, registerSchema);
@@ -376,8 +385,8 @@ app.post("/api/auth/register", async (c: AppCtx) => {
   const stmts = [c.env.DB.prepare("INSERT INTO users (id, email, name, password_hash) VALUES (?,?,?,?)").bind(userId, body.email, body.name, passwordHash)];
 
   if (body.inviteToken) {
-    const inv = await c.env.DB.prepare("SELECT * FROM invites WHERE token = ? AND expires_at > ?").bind(body.inviteToken, now()).first<any>();
-    if (!inv) throw new HTTPException(400, { message: "This invite link is invalid or has expired" });
+    const inv = await claimInvite(c.env, body.inviteToken);
+    if (!inv) throw new HTTPException(400, { message: "This invite link is invalid, has expired, was revoked or has already been used" });
     stmts.push(c.env.DB.prepare("INSERT INTO memberships (workspace_id, user_id, role) VALUES (?,?,?)").bind(inv.workspace_id, userId, inv.role));
   } else {
     const wsId = uid(), spaceId = uid(), listId = uid();
@@ -641,24 +650,74 @@ app.delete("/api/workspaces/:wid/members/:userId", async (c: AppCtx) => {
 app.post("/api/workspaces/:wid/invites", async (c: AppCtx) => {
   const wid = param(c, "wid");
   const viewerRole = await need(c, wid, "admin");
-  const { role } = await parse(c, createInviteSchema);
+  const { role, singleUse } = await parse(c, createInviteSchema);
   // An admin invite is a way to create a new admin, so it follows the same rule as promoting someone: owner only.
   if (role === "admin" && viewerRole !== "owner") throw new HTTPException(403, { message: "Only the owner can invite an admin" });
   const token = uid().replace(/-/g, "") + uid().replace(/-/g, "").slice(0, 8);
   // A link that creates an admin is the most dangerous one to leave lying around, so it lives for a day, not a week.
   const expires = new Date(Date.now() + (role === "admin" ? 1 : 7) * 864e5).toISOString();
-  await c.env.DB.prepare("INSERT INTO invites (token, workspace_id, role, created_by, expires_at) VALUES (?,?,?,?,?)")
-    .bind(token, wid, role, c.get("userId"), expires).run();
-  return c.json({ token, role, expiresAt: expires }, 201);
+  // Keep a tidy list: an admin can have only so many open links at once.
+  const open = await one<{ n: number }>(c, "SELECT count(*) AS n FROM invites WHERE workspace_id = ? AND expires_at > ?", wid, now());
+  if (open.n >= MAX_OPEN_INVITES) throw new HTTPException(400, { message: `There are already ${MAX_OPEN_INVITES} open invite links. Revoke some you no longer need.` });
+  await c.env.DB.batch([
+    c.env.DB.prepare("INSERT INTO invites (token, workspace_id, role, created_by, expires_at, max_uses) VALUES (?,?,?,?,?,?)")
+      .bind(token, wid, role, c.get("userId"), expires, singleUse ? 1 : null),
+    logActivity(c, wid, "invite", token.slice(0, 8), "created", { role, singleUse }),
+  ]);
+  return c.json({ token, role, expiresAt: expires, singleUse }, 201);
+});
+
+const MAX_OPEN_INVITES = 50;
+
+// The open invite links, so an admin can see what is out there and take a link back.
+// A link's secret is shown only to the person who made it; everyone else sees that it exists and can revoke it.
+app.get("/api/workspaces/:wid/invites", async (c: AppCtx) => {
+  const wid = param(c, "wid");
+  await need(c, wid, "admin");
+  const { results } = await c.env.DB.prepare(
+    `SELECT i.rowid AS id, i.token, i.role, i.created_by, i.created_at, i.expires_at, i.uses, i.max_uses, u.name AS created_by_name
+     FROM invites i LEFT JOIN users u ON u.id = i.created_by
+     WHERE i.workspace_id = ? AND i.expires_at > ? AND (i.max_uses IS NULL OR i.uses < i.max_uses)
+     ORDER BY i.created_at DESC, i.rowid DESC LIMIT 100`,
+  ).bind(wid, now()).all<any>();
+  const me = c.get("userId");
+  const invites: InviteInfo[] = results.map((r) => ({
+    id: r.id, role: r.role, createdByName: r.created_by_name ?? "Former member", createdAt: r.created_at, expiresAt: r.expires_at,
+    uses: r.uses, maxUses: r.max_uses, mine: r.created_by === me, ...(r.created_by === me ? { token: r.token } : {}),
+  }));
+  return c.json({ invites });
+});
+
+// Revoking kills the link at once. The owner can revoke any link; an admin can revoke member and guest links,
+// and their own admin links, but not an admin link the owner made.
+app.delete("/api/workspaces/:wid/invites/:id", async (c: AppCtx) => {
+  const wid = param(c, "wid");
+  const role = await need(c, wid, "admin");
+  const rowid = Number(param(c, "id"));
+  if (!Number.isInteger(rowid)) throw new HTTPException(404, { message: "Not found" });
+  const inv = await one<any>(c, "SELECT rowid AS id, token, role, created_by FROM invites WHERE rowid = ? AND workspace_id = ?", rowid, wid);
+  if (role !== "owner" && inv.role === "admin" && inv.created_by !== c.get("userId")) throw new HTTPException(403, { message: "Only the owner can revoke an admin invite made by someone else" });
+  await c.env.DB.batch([
+    c.env.DB.prepare("DELETE FROM invites WHERE rowid = ? AND workspace_id = ?").bind(rowid, wid),
+    logActivity(c, wid, "invite", String(inv.token).slice(0, 8), "revoked", { role: inv.role }),
+  ]);
+  return c.json({ ok: true });
 });
 
 app.post("/api/invites/:token/accept", async (c: AppCtx) => {
   await rateLimit(c, `invite:${c.get("userId")}`, 20, 3600);
-  const inv = await c.env.DB.prepare("SELECT * FROM invites WHERE token = ? AND expires_at > ?").bind(param(c, "token"), now()).first<any>();
-  if (!inv) throw new HTTPException(400, { message: "This invite link is invalid or has expired" });
+  const token = param(c, "token");
+  const inv = await c.env.DB.prepare("SELECT workspace_id FROM invites WHERE token = ? AND expires_at > ?").bind(token, now()).first<{ workspace_id: string }>();
+  if (inv) {
+    // Someone who is already in simply lands there; the link is not used up by them.
+    const already = await c.env.DB.prepare("SELECT 1 AS x FROM memberships WHERE workspace_id = ? AND user_id = ?").bind(inv.workspace_id, c.get("userId")).first();
+    if (already) return c.json({ workspaceId: inv.workspace_id });
+  }
+  const claimed = await claimInvite(c.env, token);
+  if (!claimed) throw new HTTPException(400, { message: "This invite link is invalid, has expired, was revoked or has already been used" });
   await c.env.DB.prepare("INSERT OR IGNORE INTO memberships (workspace_id, user_id, role) VALUES (?,?,?)")
-    .bind(inv.workspace_id, c.get("userId"), inv.role).run();
-  return c.json({ workspaceId: inv.workspace_id });
+    .bind(claimed.workspace_id, c.get("userId"), claimed.role).run();
+  return c.json({ workspaceId: claimed.workspace_id });
 });
 
 // ---------- spaces & lists ----------

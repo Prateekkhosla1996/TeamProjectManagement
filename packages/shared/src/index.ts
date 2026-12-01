@@ -40,7 +40,13 @@ export const changePasswordSchema = z.object({
 export const MAX_LIST_TASKS = 2000;
 export const loginSchema = z.object({ email, password: z.string().min(1).max(200) });
 
-export const createInviteSchema = z.object({ role: z.enum(["admin", "member", "guest"]).default("member") });
+export const createInviteSchema = z.object({ role: z.enum(["admin", "member", "guest"]).default("member"), singleUse: z.boolean().default(false) });
+export interface InviteInfo {
+  id: number; role: "admin" | "member" | "guest"; createdByName: string; createdAt: string; expiresAt: string;
+  uses: number; maxUses: number | null; mine: boolean;
+  /** Only the person who made a link can see it again, so one admin cannot pick up another admin's admin link. */
+  token?: string;
+}
 export const updateMemberSchema = z.object({ role: z.enum(ROLES) });
 
 export const nameSchema = z.object({

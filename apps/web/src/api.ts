@@ -1,4 +1,4 @@
-import type { ImportResult, ImportRow, ArchivedData, Attachment, EmailMode, MeResponse, OnboardingProgress, OnboardingState, ActivityItem, DashboardData, DocFull, DocSummary, TemplateInfo, TimeEntry, ViewConfig, Comment, ListDetail, Member, NotificationItem, SearchResult, SpaceNode, Tag, Task, TaskDetail, User, Workspace } from "@team-pm/shared";
+import type { InviteInfo, ImportResult, ImportRow, ArchivedData, Attachment, EmailMode, MeResponse, OnboardingProgress, OnboardingState, ActivityItem, DashboardData, DocFull, DocSummary, TemplateInfo, TimeEntry, ViewConfig, Comment, ListDetail, Member, NotificationItem, SearchResult, SpaceNode, Tag, Task, TaskDetail, User, Workspace } from "@team-pm/shared";
 
 const TOKEN_KEY = "teampm.token";
 export const getToken = () => localStorage.getItem(TOKEN_KEY);
@@ -70,7 +70,9 @@ export const api = {
   members: (wid: string) => req<{ members: Member[] }>("GET", `/workspaces/${wid}/members`),
   setMemberRole: (wid: string, uid: string, role: string) => req("PATCH", `/workspaces/${wid}/members/${uid}`, { role }),
   removeMember: (wid: string, uid: string) => req("DELETE", `/workspaces/${wid}/members/${uid}`),
-  createInvite: (wid: string, role: string) => req<{ token: string }>("POST", `/workspaces/${wid}/invites`, { role }),
+  createInvite: (wid: string, role: string, singleUse = false) => req<{ token: string }>("POST", `/workspaces/${wid}/invites`, { role, singleUse }),
+  invites: (wid: string) => req<{ invites: InviteInfo[] }>("GET", `/workspaces/${wid}/invites`),
+  revokeInvite: (wid: string, id: number) => req("DELETE", `/workspaces/${wid}/invites/${id}`),
   acceptInvite: (token: string) => req<{ workspaceId: string }>("POST", `/invites/${token}/accept`),
   createSpace: (wid: string, name: string) => req<{ id: string }>("POST", `/workspaces/${wid}/spaces`, { name }),
   patchSpace: (id: string, b: object) => req("PATCH", `/spaces/${id}`, b),

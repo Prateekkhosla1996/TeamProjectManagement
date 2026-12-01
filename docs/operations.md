@@ -68,6 +68,10 @@ The first time someone signs in they see a six-step welcome tour (guests get a s
 
 Tags live in the `tags` and `task_tags` tables (migration `0010`). They belong to a workspace, so moving a task to another list keeps its tags. Members can create, rename and recolour tags; only admins can delete one, which removes it from every task that carries it (the tasks are untouched). A workspace can hold up to 100 tags. Guests only see tags that are used on tasks in the spaces shared with them.
 
+### 2e. Invite links
+
+The Members page lists every open invite link (migration `0011` adds a use counter and an optional use limit). Revoking deletes the link, so it stops working immediately for sign-up and for joining from an existing account; people who already joined are unaffected. A single-use link is claimed in one atomic step, so two people racing for it cannot both get in, and a person who is already in the workspace opening it does not use it up. Secrets are shown only to the admin who made the link; others see that it exists and can revoke it, except that an admin link made by someone else can only be revoked by the owner. Creating and revoking links is recorded in the activity log. A workspace can have at most 50 open links.
+
 ## 3. Built-in protections
 
 | Area | What is in place |
@@ -215,7 +219,7 @@ Checked and found sound: every route has a permission check for the right worksp
 **Known and accepted** (so nobody assumes otherwise):
 
 - Email addresses are not verified at sign-up. Invite links are what gate sign-up, and only company addresses are accepted.
-- Invite links can be used by several people until they expire and there is no screen to revoke one yet. Treat a member or guest link like a password; admin links last one day.
+- Invite links can be used by several people until they expire unless they were made single-use; admins can now see and revoke them. Treat a link like a password; admin links last one day.
 - Sign-in attempts are limited per address and per account together, not per account alone, so a spread-out guessing attack is slowed but not stopped. A per-account lock would let anyone lock the whole company out, so it is deliberately not used. Passwords need 8 characters; common-password checking is not built.
 - The session token lives in the browser's local storage, as is usual for an app like this. The Content-Security-Policy (scripts from this site only) is what protects it.
 - Ordinary writes by signed-in people (creating tasks, comments) are not rate limited; uploads, imports, sign-in, reset and email are. A malicious insider could use up the free database quota.

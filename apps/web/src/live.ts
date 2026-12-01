@@ -9,7 +9,7 @@ type Group = "content" | "tree" | "members" | "docs";
 const QUERY_KEYS: Record<Group, string[]> = {
   content: ["list", "task", "comments", "time", "activity", "my-tasks", "tags", "dashboard", "notifications", "timer"],
   tree: ["tree"],
-  members: ["members", "guest-access", "me"],
+  members: ["members", "guest-access", "invites", "me"],
   docs: ["docs", "doc"],
 };
 const ALL: Group[] = ["content", "tree", "members", "docs"];
