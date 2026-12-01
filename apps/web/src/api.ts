@@ -1,4 +1,4 @@
-import type { ArchivedData, Attachment, EmailMode, MeResponse, OnboardingProgress, OnboardingState, ActivityItem, DashboardData, DocFull, DocSummary, TemplateInfo, TimeEntry, ViewConfig, Comment, ListDetail, Member, NotificationItem, SearchResult, SpaceNode, Task, TaskDetail, User, Workspace } from "@team-pm/shared";
+import type { ArchivedData, Attachment, EmailMode, MeResponse, OnboardingProgress, OnboardingState, ActivityItem, DashboardData, DocFull, DocSummary, TemplateInfo, TimeEntry, ViewConfig, Comment, ListDetail, Member, NotificationItem, SearchResult, SpaceNode, Tag, Task, TaskDetail, User, Workspace } from "@team-pm/shared";
 
 const TOKEN_KEY = "teampm.token";
 export const getToken = () => localStorage.getItem(TOKEN_KEY);
@@ -106,6 +106,10 @@ export const api = {
   runningTimer: (wid: string) => req<{ running: { id: string; taskId: string; taskTitle: string; listId: string; startedAt: string } | null }>("GET", `/workspaces/${wid}/timer`),
   createView: (listId: string, b: { name: string; config: ViewConfig; shared: boolean }) => req<{ id: string }>("POST", `/lists/${listId}/views`, b),
   deleteView: (id: string) => req("DELETE", `/views/${id}`),
+  tags: (wid: string) => req<{ tags: Tag[] }>("GET", `/workspaces/${wid}/tags`),
+  createTag: (wid: string, b: { name: string; color?: string }) => req<{ tag: Tag }>("POST", `/workspaces/${wid}/tags`, b),
+  patchTag: (id: string, b: { name?: string; color?: string }) => req("PATCH", `/tags/${id}`, b),
+  deleteTag: (id: string) => req("DELETE", `/tags/${id}`),
   activity: (taskId: string) => req<{ events: ActivityItem[] }>("GET", `/tasks/${taskId}/activity`),
   dashboard: (wid: string, scope?: { listId?: string; spaceId?: string }) =>
     req<DashboardData>("GET", `/workspaces/${wid}/dashboard${scope?.listId ? `?listId=${scope.listId}` : scope?.spaceId ? `?spaceId=${scope.spaceId}` : ""}`),

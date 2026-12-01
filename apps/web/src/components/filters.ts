@@ -1,9 +1,9 @@
 import type { Task, ViewConfig } from "@team-pm/shared";
 
-export const EMPTY_FILTER: ViewConfig = { statusIds: [], assigneeIds: [], priorities: [], due: "", text: "" };
+export const EMPTY_FILTER: ViewConfig = { statusIds: [], assigneeIds: [], priorities: [], tagIds: [], due: "", text: "" };
 
 export const isFiltering = (f: ViewConfig) =>
-  f.statusIds.length > 0 || f.assigneeIds.length > 0 || f.priorities.length > 0 || f.due !== "" || f.text.trim() !== "";
+  f.statusIds.length > 0 || f.assigneeIds.length > 0 || f.priorities.length > 0 || (f.tagIds?.length ?? 0) > 0 || f.due !== "" || f.text.trim() !== "";
 
 const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
@@ -11,6 +11,7 @@ export function applyFilters(tasks: Task[], f: ViewConfig, today = iso(new Date(
   if (!isFiltering(f)) return tasks;
   const weekOut = iso(new Date(Date.now() + 7 * 864e5));
   const text = f.text.trim().toLowerCase();
+  const tagIds = f.tagIds ?? [];
   return tasks.filter((t) => {
     if (f.statusIds.length && !f.statusIds.includes(t.statusId)) return false;
     if (f.priorities.length && !f.priorities.includes(t.priority)) return false;
@@ -19,6 +20,8 @@ export function applyFilters(tasks: Task[], f: ViewConfig, today = iso(new Date(
       const ok = f.assigneeIds.some((id) => (id === "none" ? unassigned : t.assigneeIds.includes(id)));
       if (!ok) return false;
     }
+    // A task matches when it carries any of the chosen tags ("none" = no tags at all).
+    if (tagIds.length && !tagIds.some((id) => (id === "none" ? t.tagIds.length === 0 : t.tagIds.includes(id)))) return false;
     if (f.due === "overdue" && !(t.dueDate && t.dueDate < today && !t.completedAt)) return false;
     if (f.due === "week" && !(t.dueDate && t.dueDate >= today && t.dueDate <= weekOut)) return false;
     if (f.due === "none" && t.dueDate) return false;

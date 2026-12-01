@@ -5,13 +5,16 @@ import { PRIORITIES, type ListDetail, type Priority, type Task, type ViewConfig 
 import AutomationsManager from "../components/AutomationsManager";
 import CalendarView from "../components/CalendarView";
 import TimelineView from "../components/TimelineView";
+import TableView from "../components/TableView";
+import { TagsManager } from "../components/Tags";
+import { useTags } from "../hooks";
 import FieldsManager from "../components/FieldsManager";
 import FilterBar from "../components/FilterBar";
 import { EMPTY_FILTER, applyFilters } from "../components/filters";
 import { useAuth } from "../auth";
 import Board from "../components/Board";
 import { api } from "../api";
-import { Avatar, PRIORITY_STYLE, StatusChip, formatDate, isOverdue, useRole } from "../components/shared";
+import { Avatar, PRIORITY_STYLE, StatusChip, TagChips, formatDate, isOverdue, useRole } from "../components/shared";
 import TaskPanel from "../components/TaskPanel";
 import StatusEditor from "../components/StatusEditor";
 
@@ -28,16 +31,18 @@ export default function ListPage() {
   const [showStatuses, setShowStatuses] = useState(false);
   const [showFields, setShowFields] = useState(false);
   const [showAutomations, setShowAutomations] = useState(false);
+  const [showTags, setShowTags] = useState(false);
   const [filter, setFilter] = useState<ViewConfig>(EMPTY_FILTER);
   const { user } = useAuth();
   const [error, setError] = useState("");
   const addRef = useRef<HTMLInputElement>(null);
   const taskId = params.get("task");
   const viewParam = params.get("view");
-  const view: "list" | "board" | "calendar" | "timeline" = viewParam === "board" || viewParam === "calendar" || viewParam === "timeline" ? viewParam : "list";
+  type ViewName = "list" | "board" | "table" | "calendar" | "timeline";
+  const view: ViewName = viewParam === "board" || viewParam === "table" || viewParam === "calendar" || viewParam === "timeline" ? viewParam : "list";
   const openTask = (id: string | null) =>
     setParams((p) => { const n = new URLSearchParams(p); if (id) n.set("task", id); else n.delete("task"); return n; });
-  const setView = (v: "list" | "board" | "calendar" | "timeline") =>
+  const setView = (v: ViewName) =>
     setParams((p) => { const n = new URLSearchParams(p); if (v !== "list") n.set("view", v); else n.delete("view"); return n; });
 
   const list = useQuery({ queryKey: ["list", lid], queryFn: () => api.list(lid) });
@@ -45,6 +50,7 @@ export default function ListPage() {
   const canEdit = role !== "guest" && !archived; // an archived list is read-only until an admin restores it
   const members = useQuery({ queryKey: ["members", wid], queryFn: () => api.members(wid) });
   const memberName = useMemo(() => new Map(members.data?.members.map((m) => [m.userId, m.name])), [members.data]);
+  const { tags, byId: tagsById } = useTags(wid);
   const statusById = useMemo(() => new Map(list.data?.statuses.map((s) => [s.id, s])), [list.data]);
 
   useEffect(() => { setSelected(new Set()); setFilter(EMPTY_FILTER); }, [lid]);
@@ -125,6 +131,17 @@ export default function ListPage() {
       || confirm(`"${task.title}" is still blocked by ${task.blockedCount} unfinished task(s). Mark it done anyway?`);
   };
   const toggle = (id: string) => setSelected((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
+  // Adds one tag to every selected task, keeping the tags each already has.
+  const addTagToSelected = async (tagId: string) => {
+    try {
+      await Promise.all([...selected].map((id) => {
+        const cur = d.tasks.find((x) => x.id === id)?.tagIds ?? [];
+        return cur.includes(tagId) ? null : api.patchTask(id, { tagIds: [...cur, tagId] });
+      }));
+      setSelected(new Set());
+    } catch (e) { setError((e as Error).message); }
+    reload();
+  };
   const bulk = async (b: object | "delete") => {
     try {
       await Promise.all([...selected].map((id) => (b === "delete" ? api.deleteTask(id) : api.patchTask(id, b))));
@@ -139,7 +156,7 @@ export default function ListPage() {
         <header className="sticky top-0 z-10 flex flex-wrap items-center gap-3 border-b border-slate-200 bg-slate-50/95 px-3 py-3 backdrop-blur sm:px-6">
           <h1 className="mr-auto text-xl font-semibold">{d.list.name}</h1>
           <div className="flex rounded-md bg-slate-200 p-0.5 text-sm" role="tablist" aria-label="View">
-            {(["list", "board", "calendar", "timeline"] as const).map((v) => (
+            {(["list", "board", "table", "calendar", "timeline"] as const).map((v) => (
               <button key={v} role="tab" aria-selected={view === v} onClick={() => setView(v)}
                 className={`rounded px-3 py-1 capitalize pointer-coarse:py-2.5 ${view === v ? "bg-white font-medium shadow-sm" : "text-slate-600"}`}>{v}</button>
             ))}
@@ -171,7 +188,7 @@ export default function ListPage() {
             </form>
           )}
         </header>
-        <FilterBar filter={filter} onChange={setFilter} statuses={d.statuses} members={members.data?.members ?? []} views={d.views}
+        <FilterBar filter={filter} onChange={setFilter} statuses={d.statuses} members={members.data?.members ?? []} tags={tags} onManageTags={role === "guest" ? undefined : () => setShowTags(true)} views={d.views}
           currentUserId={user?.id} isAdmin={role === "owner" || role === "admin"} canSave={canEdit}
           onSave={(name, shared) => saveView.mutate({ name, shared })} onDeleteView={(id) => removeView.mutate(id)} />
 
@@ -198,6 +215,11 @@ export default function ListPage() {
               <option value="" disabled>Assign…</option><option className="text-black" value="none">Unassigned</option>
               {members.data?.members.map((m) => <option className="text-black" key={m.userId} value={m.userId}>{m.name}</option>)}
             </select>
+            {tags.length > 0 && (
+              <select className="rounded bg-white/15 px-2 py-1" defaultValue="" aria-label="Add tag" onChange={(e) => { if (e.target.value) { addTagToSelected(e.target.value); e.target.value = ""; } }}>
+                <option value="" disabled>Add tag…</option>{tags.map((g) => <option className="text-black" key={g.id} value={g.id}>{g.name}</option>)}
+              </select>
+            )}
             <input type="date" className="rounded bg-white/15 px-2 py-1" aria-label="Set due date" onChange={(e) => e.target.value && bulk({ dueDate: e.target.value })} />
             <button className="rounded bg-white/15 px-2 py-1 hover:bg-white/25" onClick={() => confirm(`Delete ${selected.size} task(s)?`) && bulk("delete")}>Delete</button>
             <button className="ml-auto underline" onClick={() => setSelected(new Set())}>Clear</button>
@@ -205,9 +227,16 @@ export default function ListPage() {
         )}
 
         {view === "board" ? (
-          <Board statuses={d.statuses} tasks={filtered} names={memberName} canEdit={canEdit} activeId={taskId}
+          <Board statuses={d.statuses} tasks={filtered} names={memberName} tagsById={tagsById} canEdit={canEdit} activeId={taskId}
             onOpen={openTask} onAdd={(statusId, title) => create.mutate({ title, statusId })}
             onMove={(id, statusId, position) => { if (confirmUnblocked(id, statusId)) move.mutate({ id, statusId, position }); }} />
+        ) : view === "table" ? (
+          <TableView tasks={filtered} statuses={d.statuses} names={memberName} tagsById={tagsById} fields={d.fields} values={d.values} canEdit={canEdit}
+            activeId={taskId} selected={selected} onToggle={toggle}
+            onToggleAll={(ids, on) => setSelected((s) => { const n = new Set(s); ids.forEach((id) => (on ? n.add(id) : n.delete(id))); return n; })}
+            onOpen={openTask} onAdd={(title) => create.mutate({ title })}
+            onStatus={(id, statusId) => { if (confirmUnblocked(id, statusId)) patch.mutate({ id, b: { statusId } }); }}
+            onPriority={(id, priority) => patch.mutate({ id, b: { priority } })} />
         ) : view === "timeline" ? (
           <TimelineView tasks={filtered} deps={d.deps} statuses={d.statuses} canEdit={canEdit} activeId={taskId} onOpen={openTask}
             onReschedule={(id, startDate, dueDate) => timelineMove.mutate({ id, startDate, dueDate })} />
@@ -226,7 +255,7 @@ export default function ListPage() {
                 {g.tasks.map((t) => (
                   <TaskRow key={t.id} task={t} selected={selected.has(t.id)} canEdit={canEdit}
                     onSelect={() => toggle(t.id)} onOpen={() => openTask(t.id)} active={t.id === taskId}
-                    status={statusById.get(t.statusId)} statuses={d.statuses} names={memberName}
+                    status={statusById.get(t.statusId)} statuses={d.statuses} names={memberName} tagsById={tagsById}
                     onStatus={(statusId) => { if (confirmUnblocked(t.id, statusId)) patch.mutate({ id: t.id, b: { statusId } }); }} />
                 ))}
                 {canEdit && groupBy === "status" && (
@@ -242,6 +271,7 @@ export default function ListPage() {
       {taskId && <TaskPanel key={taskId} taskId={taskId} wid={wid} statuses={d.statuses} canEdit={canEdit} onClose={() => openTask(null)} onChange={reload} />}
       {showAutomations && <AutomationsManager list={d} members={members.data?.members ?? []} onClose={() => setShowAutomations(false)} onChange={reload} />}
       {showFields && <FieldsManager list={d} onClose={() => setShowFields(false)} onChange={reload} />}
+      {showTags && <TagsManager wid={wid} isAdmin={isAdmin} onClose={() => setShowTags(false)} onChange={reload} />}
       {showStatuses && <StatusEditor list={d} onClose={() => setShowStatuses(false)} onChange={reload} />}
     </div>
   );
@@ -259,7 +289,7 @@ function QuickAdd({ onAdd }: { onAdd: (title: string) => void }) {
 
 function TaskRow(p: {
   task: Task; selected: boolean; canEdit: boolean; active: boolean; status?: import("@team-pm/shared").Status;
-  statuses: import("@team-pm/shared").Status[]; names: Map<string, string>;
+  statuses: import("@team-pm/shared").Status[]; names: Map<string, string>; tagsById: Map<string, import("@team-pm/shared").Tag>;
   onSelect: () => void; onOpen: () => void; onStatus: (id: string) => void;
 }) {
   const t = p.task;
@@ -273,6 +303,7 @@ function TaskRow(p: {
         {t.attachmentCount > 0 && <span className="ml-2 text-xs text-slate-500" title={`${t.attachmentCount} attachment(s)`} aria-label={`${t.attachmentCount} attachments`}>{"\u{1F4CE}"} {t.attachmentCount}</span>}
         {t.recurrence && <span className="ml-2 text-xs text-slate-500" title={`Repeats ${t.recurrence}`}>↻</span>}
       </button>
+      {t.tagIds.length > 0 && <TagChips ids={t.tagIds} byId={p.tagsById} max={2} />}
       {p.canEdit ? (
         <select className="rounded border border-transparent bg-transparent text-xs hover:border-slate-300 pointer-coarse:min-h-10 pointer-coarse:border-slate-300 pointer-coarse:text-sm" value={t.statusId} onChange={(e) => p.onStatus(e.target.value)} aria-label="Status">
           {p.statuses.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}

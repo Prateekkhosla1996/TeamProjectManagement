@@ -968,8 +968,8 @@ check("signing in again afterwards works", r.status === 200 && (await call("GET"
 
 // first-time-user onboarding
 const onbIp = `onb-${run}`; // registration is limited per address, so these sign-ups come from their own
-const joinFresh = async (name) => {
-  const inv = (await call("POST", `/workspaces/${wid}/invites`, owner, { role: "member" })).data.token;
+const joinFresh = async (name, role = "member") => {
+  const inv = (await call("POST", `/workspaces/${wid}/invites`, owner, { role })).data.token;
   const reg = await call("POST", "/auth/register", null, { email: `${name.toLowerCase().replace(/\W/g, "")}${run}@test.dev`, name, password: "password123", inviteToken: inv }, onbIp);
   return { token: reg.data.token, id: reg.data.user?.id };
 };
@@ -996,6 +996,75 @@ check("both can be brought back", r.data.checklistHidden === false && r.data.tou
 check("junk values are refused", (await call("PUT", "/me/onboarding", nb.token, { tourSeen: "yes" })).status === 400);
 check("guests cannot read workspace progress (403)", (await call("GET", `/workspaces/${wid}/onboarding`, guest)).status === 403);
 check("outsiders cannot either", [401, 403, 404].includes((await call("GET", `/workspaces/${wid}/onboarding`, null)).status));
+
+// tags (fresh accounts: earlier checks removed the original member and guest from the workspace)
+const tagMember = (await joinFresh("Tag Member")).token;
+const tagGuest = (await joinFresh("Tag Guest", "guest")).token;
+r = await call("POST", `/workspaces/${wid}/tags`, tagMember, { name: "  Urgent-ish  " });
+check("a member can create a tag (name is trimmed)", r.status === 201 && r.data.tag.name === "Urgent-ish" && /^#[0-9a-f]{6}$/i.test(r.data.tag.color), JSON.stringify(r.data));
+const tagA = r.data.tag;
+r = await call("POST", `/workspaces/${wid}/tags`, tagMember, { name: "urgent-ISH" });
+check("tag names are unique ignoring case (409)", r.status === 409);
+check("empty tag name is refused (400)", (await call("POST", `/workspaces/${wid}/tags`, tagMember, { name: "   " })).status === 400);
+check("bad colour is refused (400)", (await call("POST", `/workspaces/${wid}/tags`, tagMember, { name: "Colourful", color: "red" })).status === 400);
+check("guests cannot create tags (403)", (await call("POST", `/workspaces/${wid}/tags`, tagGuest, { name: "Nope" })).status === 403);
+r = await call("POST", `/workspaces/${wid}/tags`, tagMember, { name: "Design", color: "#10b981" });
+const tagB = r.data.tag;
+check("a chosen colour is kept", r.status === 201 && tagB.color === "#10b981");
+
+r = await call("POST", `/lists/${listId}/tasks`, tagMember, { title: "Tagged at creation", tagIds: [tagA.id, tagA.id] });
+check("a task can be created with tags (duplicates collapse)", r.status === 201 && r.data.task.tagIds.length === 1 && r.data.task.tagIds[0] === tagA.id, JSON.stringify(r.data));
+const tagged = r.data.task;
+check("an unknown tag is refused on create (400)", (await call("POST", `/lists/${listId}/tasks`, tagMember, { title: "x", tagIds: ["nope"] })).status === 400);
+r = await call("PATCH", `/tasks/${tagged.id}`, tagMember, { tagIds: [tagA.id, tagB.id] });
+check("tags can be replaced on a task", r.status === 200 && r.data.task.tagIds.length === 2);
+r = await call("GET", `/tasks/${tagged.id}`, tagMember);
+check("task detail carries its tags", r.data.task.tagIds.includes(tagA.id) && r.data.task.tagIds.includes(tagB.id));
+r = await call("GET", `/lists/${listId}`, tagMember);
+check("list tasks carry their tags", (r.data.tasks.find((x) => x.id === tagged.id)?.tagIds ?? []).length === 2);
+r = await call("GET", `/workspaces/${wid}/tags`, tagMember);
+check("tag list shows how many tasks use each", r.status === 200 && r.data.tags.find((x) => x.id === tagA.id)?.taskCount === 1 && r.data.tags.find((x) => x.id === tagB.id)?.taskCount === 1);
+check("tags come back sorted by name", r.data.tags.map((x) => x.name.toLowerCase()).join() === [...r.data.tags].map((x) => x.name.toLowerCase()).sort().join());
+r = await call("PATCH", `/tasks/${tagged.id}`, tagMember, { tagIds: [] });
+check("tags can be cleared", r.status === 200 && r.data.task.tagIds.length === 0);
+r = await call("PATCH", `/tasks/${tagged.id}`, tagMember, { title: "Tagged at creation (renamed)" });
+check("editing other fields does not touch tags", r.status === 200);
+await call("PATCH", `/tasks/${tagged.id}`, tagMember, { tagIds: [tagA.id] });
+r = await call("PATCH", `/tasks/${tagged.id}`, tagMember, { title: "Tagged again" });
+check("editing other fields keeps tags", r.data.task.tagIds.length === 1);
+
+// tags are per workspace
+const stranger = await call("POST", "/auth/register", null, { email: `tagstranger${run}@test.dev`, name: "Tag Stranger", password: "password123" }, onbIp);
+const strangerWid = (await call("GET", "/me", stranger.data.token)).data.workspaces[0].id;
+const foreign = (await call("POST", `/workspaces/${strangerWid}/tags`, stranger.data.token, { name: "Foreign" })).data.tag;
+check("a tag from another workspace cannot be put on a task (400)", (await call("PATCH", `/tasks/${tagged.id}`, tagMember, { tagIds: [foreign.id] })).status === 400);
+check("another workspace's tags are not listed", !(await call("GET", `/workspaces/${wid}/tags`, tagMember)).data.tags.some((x) => x.id === foreign.id));
+check("outsiders cannot list this workspace's tags (404)", (await call("GET", `/workspaces/${wid}/tags`, stranger.data.token)).status === 404);
+check("outsiders cannot rename its tags (404)", (await call("PATCH", `/tags/${tagA.id}`, stranger.data.token, { name: "hacked" })).status === 404);
+
+// guests only learn about tags on the spaces shared with them
+const secretTag = (await call("POST", `/workspaces/${wid}/tags`, owner, { name: "Secret project" })).data.tag;
+r = await call("GET", `/workspaces/${wid}/tags`, tagGuest);
+check("a guest can read tags but not ones nobody has used in their spaces", r.status === 200 && !r.data.tags.some((x) => x.id === secretTag.id));
+
+// rename, recolour, delete
+r = await call("PATCH", `/tags/${tagB.id}`, tagMember, { name: "Urgent-ish" });
+check("renaming onto an existing name is refused (409)", r.status === 409);
+r = await call("PATCH", `/tags/${tagB.id}`, tagMember, { name: "DESIGN", color: "#ef4444" });
+check("a member can change a tag's case and colour", r.status === 200 && r.data.tag.name === "DESIGN" && r.data.tag.color === "#ef4444");
+check("a member cannot delete a tag (403)", (await call("DELETE", `/tags/${tagA.id}`, tagMember)).status === 403);
+check("an admin can delete a tag", (await call("DELETE", `/tags/${tagA.id}`, owner)).status === 200);
+r = await call("GET", `/tasks/${tagged.id}`, tagMember);
+check("deleting a tag removes it from tasks but keeps them", r.status === 200 && r.data.task.tagIds.length === 0);
+
+// recurring tasks pass their tags on
+r = await call("POST", `/lists/${listId}/tasks`, tagMember, { title: "Weekly review", dueDate: "2030-01-07", tagIds: [tagB.id] });
+const weekly = r.data.task;
+await call("PATCH", `/tasks/${weekly.id}`, tagMember, { recurrence: "weekly" });
+r = await call("PATCH", `/tasks/${weekly.id}`, tagMember, { statusId: done.id });
+check("completing a recurring task spawns the next one", r.status === 200 && !!r.data.spawnedId);
+r = await call("GET", `/tasks/${r.data.spawnedId}`, tagMember);
+check("the next occurrence keeps the tags", r.data.task.tagIds.length === 1 && r.data.task.tagIds[0] === tagB.id);
 
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nAll checks passed");
 process.exit(failures ? 1 : 0);

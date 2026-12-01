@@ -7,7 +7,7 @@ type Group = "content" | "tree" | "members" | "docs";
 
 /** Which cached queries each kind of change makes stale. Only the ones currently on screen actually refetch. */
 const QUERY_KEYS: Record<Group, string[]> = {
-  content: ["list", "task", "comments", "time", "activity", "my-tasks", "dashboard", "notifications", "timer"],
+  content: ["list", "task", "comments", "time", "activity", "my-tasks", "tags", "dashboard", "notifications", "timer"],
   tree: ["tree"],
   members: ["members", "guest-access", "me"],
   docs: ["docs", "doc"],

@@ -64,6 +64,10 @@ There are two ways to recover an account, and both end every other session when 
 
 The first time someone signs in they see a six-step welcome tour (guests get a shorter, read-only one), and members and above get a "Getting started" checklist in the left menu. The checklist ticks itself off from what the person has actually done in the workspace: created a task, written a comment, finished a task, and (only if email is set up) chosen their email notifications. Whether the tour was seen and whether the checklist is hidden is stored on the user's row (`onboarding_tour_at`, `onboarding_hidden_at`, migration `0009`). The migration marks everyone who already has an account as done, so only people who sign up after it ships see the tour. To show the tour to an existing person again, they can use **Account, Replay the welcome tour**; there is nothing to configure.
 
+### 2d. Tags
+
+Tags live in the `tags` and `task_tags` tables (migration `0010`). They belong to a workspace, so moving a task to another list keeps its tags. Members can create, rename and recolour tags; only admins can delete one, which removes it from every task that carries it (the tasks are untouched). A workspace can hold up to 100 tags. Guests only see tags that are used on tasks in the spaces shared with them.
+
 ## 3. Built-in protections
 
 | Area | What is in place |

@@ -5,6 +5,7 @@ import { PRIORITIES, type Status } from "@team-pm/shared";
 import { api } from "../api";
 import { useAuth } from "../auth";
 import Comments from "./Comments";
+import { TagField, TagsManager } from "./Tags";
 import { ActivitySection, AttachmentsSection, DependenciesSection, DocsSection, FieldsSection, ScheduleSection, TimeSection } from "./TaskExtras";
 
 interface Props {
@@ -31,6 +32,7 @@ export default function TaskPanel({ taskId, wid, statuses, canEdit, onClose, onC
   const [error, setError] = useState("");
   const [sub, setSub] = useState("");
   const [item, setItem] = useState("");
+  const [manageTags, setManageTags] = useState(false);
   const task = detail.data?.task;
 
   // Adopt changes from teammates, but never overwrite words this person is in the middle of typing.
@@ -110,6 +112,8 @@ export default function TaskPanel({ taskId, wid, statuses, canEdit, onClose, onC
           </div>
         </div>
 
+        <TagField wid={wid} tagIds={task.tagIds} canEdit={canEdit} onSet={(ids) => patch.mutate({ tagIds: ids })} onManage={ro ? undefined : () => setManageTags(true)} />
+
         <div>
           <label className="mb-1 block text-sm font-medium" htmlFor="desc">Description</label>
           <textarea id="desc" className="input min-h-28" readOnly={ro} value={desc} placeholder="Add details…" onChange={(e) => setDesc(e.target.value)}
@@ -162,6 +166,7 @@ export default function TaskPanel({ taskId, wid, statuses, canEdit, onClose, onC
 
         {!ro && <button className="btn-danger" onClick={() => confirm("Delete this task and its subtasks?") && del.mutate()}>Delete task</button>}
       </div>
+      {manageTags && <TagsManager wid={wid} isAdmin={isAdmin} onClose={() => setManageTags(false)} onChange={done} />}
     </aside>
   );
 }

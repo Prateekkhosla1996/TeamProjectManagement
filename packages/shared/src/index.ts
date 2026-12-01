@@ -65,7 +65,15 @@ export const createTaskSchema = z.object({
   priority: z.enum(PRIORITIES).optional(),
   dueDate: dateStr.optional(),
   assigneeIds: z.array(z.string()).max(20).optional(),
+  tagIds: z.array(z.string()).max(20).optional(),
 });
+
+// ---------- tags ----------
+export const TAG_COLORS = ["#6366f1", "#0ea5e9", "#10b981", "#f59e0b", "#ef4444", "#ec4899", "#8b5cf6", "#64748b"] as const;
+const tagColor = z.string().regex(/^#[0-9a-fA-F]{6}$/);
+export const createTagSchema = z.object({ name: z.string().trim().min(1).max(30), color: tagColor.optional() });
+export const patchTagSchema = z.object({ name: z.string().trim().min(1).max(30).optional(), color: tagColor.optional() });
+export interface Tag { id: string; name: string; color: string; taskCount: number }
 export const patchTaskSchema = z.object({
   title: z.string().trim().min(1).max(300).optional(),
   description: z.string().max(20000).optional(),
@@ -74,6 +82,7 @@ export const patchTaskSchema = z.object({
   startDate: dateStr.optional(),
   dueDate: dateStr.optional(),
   assigneeIds: z.array(z.string()).max(20).optional(),
+  tagIds: z.array(z.string()).max(20).optional(),
   listId: z.string().optional(),
   position: z.number().optional(),
   estimateMin: z.number().int().min(0).max(100_000).nullable().optional(),
@@ -108,6 +117,7 @@ export const viewConfigSchema = z.object({
   statusIds: z.array(z.string()).max(50).default([]),
   assigneeIds: z.array(z.string()).max(50).default([]), // "none" means unassigned
   priorities: z.array(z.enum(PRIORITIES)).max(5).default([]),
+  tagIds: z.array(z.string()).max(50).default([]), // "none" means no tags
   due: z.enum(["", "overdue", "week", "none"]).default(""),
   text: z.string().max(100).default(""),
 });
@@ -252,6 +262,7 @@ export interface Task {
   dueDate: string | null;
   position: number;
   assigneeIds: string[];
+  tagIds: string[];
   createdAt: string;
   updatedAt: string;
   completedAt: string | null;

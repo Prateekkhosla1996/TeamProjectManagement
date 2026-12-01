@@ -50,6 +50,9 @@ import {
   MAX_INSTANT_EMAILS_PER_DAY,
   emailPrefsSchema,
   onboardingSchema,
+  createTagSchema,
+  patchTagSchema,
+  TAG_COLORS,
   type EmailMode,
   type Role,
 } from "@team-pm/shared";
@@ -264,12 +267,13 @@ interface TaskRow {
   id: string; list_id: string; parent_id: string | null; title: string; description: string; status_id: string;
   priority: string; start_date: string | null; due_date: string | null; position: number;
   created_at: string; updated_at: string; completed_at: string | null;
-  assignees: string | null; sub_count: number; sub_done: number;
+  assignees: string | null; tags: string | null; sub_count: number; sub_done: number;
   estimate_min: number | null; recurrence: Recurrence | null; blocked_count: number; tracked_sec: number; space_id: string; attachment_count: number;
 }
 const TASK_SELECT = `
   SELECT t.*,
     (SELECT group_concat(user_id) FROM task_assignees WHERE task_id = t.id) AS assignees,
+    (SELECT group_concat(tag_id) FROM task_tags WHERE task_id = t.id) AS tags,
     (SELECT count(*) FROM tasks s WHERE s.parent_id = t.id) AS sub_count,
     (SELECT count(*) FROM tasks s JOIN statuses st ON st.id = s.status_id WHERE s.parent_id = t.id AND st.category = 'done') AS sub_done,
     (SELECT count(*) FROM task_dependencies d JOIN tasks bt ON bt.id = d.blocked_by_id JOIN statuses bs ON bs.id = bt.status_id
@@ -282,6 +286,7 @@ const mapTask = (r: TaskRow) => ({
   id: r.id, listId: r.list_id, parentId: r.parent_id, title: r.title, description: r.description, statusId: r.status_id,
   priority: r.priority, startDate: r.start_date, dueDate: r.due_date, position: r.position,
   assigneeIds: r.assignees ? r.assignees.split(",") : [],
+  tagIds: r.tags ? r.tags.split(",") : [],
   createdAt: r.created_at, updatedAt: r.updated_at, completedAt: r.completed_at,
   subtaskCount: r.sub_count, subtaskDone: r.sub_done,
   estimateMin: r.estimate_min, recurrence: r.recurrence, blockedCount: r.blocked_count, trackedSec: r.tracked_sec, attachmentCount: r.attachment_count,
@@ -308,7 +313,7 @@ const mapAttachment = (r: any) => ({
   uploaderId: r.uploader_id, uploaderName: r.uploader_name, createdAt: r.created_at,
 });
 const mapField = (r: any) => ({ id: r.id, listId: r.list_id, name: r.name, type: r.type, options: JSON.parse(r.options || "[]") as string[], position: r.position });
-const mapView = (r: any) => ({ id: r.id, listId: r.list_id, ownerId: r.owner_id, name: r.name, config: JSON.parse(r.config), shared: !!r.shared });
+const mapView = (r: any) => ({ id: r.id, listId: r.list_id, ownerId: r.owner_id, name: r.name, config: viewConfigSchema.parse(JSON.parse(r.config)), shared: !!r.shared }); // parsing adds defaults for fields older saved views lack
 const mapAutomation = (r: any) => ({
   id: r.id, listId: r.list_id, name: r.name, triggerType: r.trigger_type, triggerValue: r.trigger_value,
   actionType: r.action_type, actionValue: r.action_value, enabled: !!r.enabled,
@@ -821,6 +826,65 @@ async function validateAssignees(c: AppCtx, wid: string, ids: string[]) {
   if (r!.n !== new Set(ids).size) throw new HTTPException(400, { message: "All assignees must be workspace members" });
 }
 
+// ---------- tags ----------
+const MAX_TAGS = 100;
+const tagOut = (r: any) => ({ id: r.id, name: r.name, color: r.color, taskCount: r.task_count ?? 0 });
+
+app.get("/api/workspaces/:wid/tags", async (c: AppCtx) => {
+  const wid = param(c, "wid");
+  const role = await need(c, wid, "guest");
+  // A guest only learns the names of tags used on tasks in the spaces shared with them.
+  const scope = role === "guest"
+    ? "AND EXISTS (SELECT 1 FROM task_tags tt JOIN tasks t ON t.id = tt.task_id JOIN lists l ON l.id = t.list_id JOIN guest_spaces gs ON gs.space_id = l.space_id AND gs.user_id = ?2 WHERE tt.tag_id = g.id)"
+    : "";
+  const { results } = await c.env.DB.prepare(
+    `SELECT g.id, g.name, g.color, (SELECT count(*) FROM task_tags WHERE tag_id = g.id) AS task_count FROM tags g WHERE g.workspace_id = ?1 ${scope} ORDER BY g.name`,
+  ).bind(...(role === "guest" ? [wid, c.get("userId")] : [wid])).all();
+  return c.json({ tags: results.map(tagOut) });
+});
+
+app.post("/api/workspaces/:wid/tags", async (c: AppCtx) => {
+  const wid = param(c, "wid");
+  await need(c, wid, "member");
+  const b = await parse(c, createTagSchema);
+  const n = await one<{ n: number }>(c, "SELECT count(*) AS n FROM tags WHERE workspace_id = ?", wid);
+  if (n.n >= MAX_TAGS) throw new HTTPException(400, { message: `A workspace can have at most ${MAX_TAGS} tags` });
+  const dup = await c.env.DB.prepare("SELECT id FROM tags WHERE workspace_id = ? AND name = ?").bind(wid, b.name).first();
+  if (dup) throw new HTTPException(409, { message: "A tag with that name already exists" });
+  const id = uid();
+  const color = b.color ?? TAG_COLORS[n.n % TAG_COLORS.length];
+  await c.env.DB.prepare("INSERT INTO tags (id, workspace_id, name, color) VALUES (?,?,?,?)").bind(id, wid, b.name, color).run();
+  return c.json({ tag: { id, name: b.name, color, taskCount: 0 } }, 201);
+});
+
+app.patch("/api/tags/:id", async (c: AppCtx) => {
+  const tag = await one<any>(c, "SELECT * FROM tags WHERE id = ?", param(c, "id"));
+  await need(c, tag.workspace_id, "member");
+  const b = await parse(c, patchTagSchema);
+  if (b.name && b.name.toLowerCase() !== String(tag.name).toLowerCase()) {
+    const dup = await c.env.DB.prepare("SELECT id FROM tags WHERE workspace_id = ? AND name = ? AND id != ?").bind(tag.workspace_id, b.name, tag.id).first();
+    if (dup) throw new HTTPException(409, { message: "A tag with that name already exists" });
+  }
+  await c.env.DB.prepare("UPDATE tags SET name = ?, color = ? WHERE id = ?").bind(b.name ?? tag.name, b.color ?? tag.color, tag.id).run();
+  return c.json({ tag: { id: tag.id, name: b.name ?? tag.name, color: b.color ?? tag.color } });
+});
+
+// Deleting a tag removes it from every task that carries it, so only admins may.
+app.delete("/api/tags/:id", async (c: AppCtx) => {
+  const tag = await one<any>(c, "SELECT * FROM tags WHERE id = ?", param(c, "id"));
+  await need(c, tag.workspace_id, "admin");
+  await c.env.DB.batch([c.env.DB.prepare("DELETE FROM task_tags WHERE tag_id = ?").bind(tag.id), c.env.DB.prepare("DELETE FROM tags WHERE id = ?").bind(tag.id)]);
+  return c.json({ ok: true });
+});
+
+/** Every tag must belong to the task's workspace. */
+async function validateTags(c: AppCtx, wid: string, ids: string[]) {
+  if (!ids.length) return;
+  const marks = ids.map(() => "?").join(",");
+  const r = await c.env.DB.prepare(`SELECT count(*) AS n FROM tags WHERE workspace_id = ? AND id IN (${marks})`).bind(wid, ...ids).first<{ n: number }>();
+  if (r!.n !== new Set(ids).size) throw new HTTPException(400, { message: "Unknown tag" });
+}
+
 app.post("/api/lists/:id/tasks", async (c: AppCtx) => {
   const l = await one<any>(c, "SELECT * FROM lists WHERE id = ?", param(c, "id"));
   await need(c, l.workspace_id, "member");
@@ -841,6 +905,8 @@ app.post("/api/lists/:id/tasks", async (c: AppCtx) => {
   }
   const assignees = [...new Set(b.assigneeIds ?? [])];
   await validateAssignees(c, l.workspace_id, assignees);
+  const tagIds = [...new Set(b.tagIds ?? [])];
+  await validateTags(c, l.workspace_id, tagIds);
 
   const id = uid();
   const pos = await c.env.DB.prepare("SELECT COALESCE(MAX(position),0)+1000 AS p FROM tasks WHERE list_id = ?").bind(l.id).first<{ p: number }>();
@@ -849,6 +915,7 @@ app.post("/api/lists/:id/tasks", async (c: AppCtx) => {
       "INSERT INTO tasks (id, workspace_id, list_id, parent_id, title, status_id, priority, due_date, position, created_by) VALUES (?,?,?,?,?,?,?,?,?,?)",
     ).bind(id, l.workspace_id, l.id, b.parentId ?? null, b.title, statusId, b.priority ?? "none", b.dueDate ?? null, pos!.p, c.get("userId")),
     ...assignees.map((u) => c.env.DB.prepare("INSERT INTO task_assignees (task_id, user_id) VALUES (?,?)").bind(id, u)),
+    ...tagIds.map((g) => c.env.DB.prepare("INSERT INTO task_tags (task_id, tag_id) VALUES (?,?)").bind(id, g)),
     ...watchStmts(c, id, [c.get("userId"), ...assignees]),
     ...notifyStmts(c, l.workspace_id, assignees, "assigned", id),
     logActivity(c, l.workspace_id, "task", id, "created", { title: b.title }),
@@ -937,6 +1004,13 @@ app.patch("/api/tasks/:id", async (c: AppCtx) => {
     stmts.push(...watchStmts(c, t.id, added), ...notifyStmts(c, t.workspace_id, added, "assigned", t.id));
   }
 
+  if (b.tagIds) {
+    const ids = [...new Set(b.tagIds)];
+    await validateTags(c, t.workspace_id, ids);
+    stmts.push(c.env.DB.prepare("DELETE FROM task_tags WHERE task_id = ?").bind(t.id));
+    for (const g of ids) stmts.push(c.env.DB.prepare("INSERT INTO task_tags (task_id, tag_id) VALUES (?,?)").bind(t.id, g));
+  }
+
   const cat = await c.env.DB.prepare("SELECT category FROM statuses WHERE id = ?").bind(statusId).first<{ category: string }>();
   const completedAt = cat?.category === "done" ? (t.completed_at ?? now()) : null;
 
@@ -974,6 +1048,7 @@ app.patch("/api/tasks/:id", async (c: AppCtx) => {
       ),
       c.env.DB.prepare("INSERT INTO task_assignees (task_id, user_id) SELECT ?, user_id FROM task_assignees WHERE task_id = ?").bind(spawnedId, t.id),
       c.env.DB.prepare("INSERT INTO task_watchers (task_id, user_id) SELECT ?, user_id FROM task_watchers WHERE task_id = ?").bind(spawnedId, t.id),
+      c.env.DB.prepare("INSERT INTO task_tags (task_id, tag_id) SELECT ?, tag_id FROM task_tags WHERE task_id = ?").bind(spawnedId, t.id),
       logActivity(c, t.workspace_id, "task", spawnedId, "created", { recurredFrom: t.id }),
     );
     if (b.listId === undefined || b.listId === t.list_id) {

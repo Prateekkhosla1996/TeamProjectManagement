@@ -1,11 +1,12 @@
 import { useState } from "react";
-import type { Priority, Status, Task } from "@team-pm/shared";
-import { Avatar, PRIORITY_STYLE, formatDate, isOverdue } from "./shared";
+import type { Priority, Status, Tag, Task } from "@team-pm/shared";
+import { Avatar, PRIORITY_STYLE, TagChips, formatDate, isOverdue } from "./shared";
 
 interface Props {
   statuses: Status[];
   tasks: Task[];
   names: Map<string, string>;
+  tagsById: Map<string, Tag>;
   canEdit: boolean;
   activeId: string | null;
   onOpen: (id: string) => void;
@@ -24,7 +25,7 @@ export function positionFor(column: Task[], beforeId: string | null, movingId: s
   return (items[idx - 1].position + items[idx].position) / 2;
 }
 
-export default function Board({ statuses, tasks, names, canEdit, activeId, onOpen, onAdd, onMove }: Props) {
+export default function Board({ statuses, tasks, names, tagsById, canEdit, activeId, onOpen, onAdd, onMove }: Props) {
   const [dragId, setDragId] = useState<string | null>(null);
   const [overCol, setOverCol] = useState<string | null>(null);
   const [overCard, setOverCard] = useState<string | null>(null);
@@ -70,6 +71,7 @@ export default function Board({ statuses, tasks, names, canEdit, activeId, onOpe
                       {t.dueDate && <span className={isOverdue(t) ? "font-semibold text-red-600" : "text-slate-500"}>{formatDate(t.dueDate)}</span>}
                       <span className="ml-auto flex -space-x-1">{t.assigneeIds.slice(0, 3).map((id) => <Avatar key={id} name={names.get(id) ?? "?"} />)}</span>
                     </div>
+                    {t.tagIds.length > 0 && <div className="mt-2"><TagChips ids={t.tagIds} byId={tagsById} max={3} /></div>}
                     {/* Fingers cannot drag cards, so touch screens get a plain "move to" control instead. */}
                     {canEdit && (
                       <select aria-label={`Move ${t.title} to another column`} value={t.statusId}
