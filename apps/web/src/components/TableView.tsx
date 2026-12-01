@@ -18,6 +18,8 @@ interface Props {
   onStatus: (taskId: string, statusId: string) => void;
   onPriority: (taskId: string, priority: Priority) => void;
   onAdd: (title: string) => void;
+  /** Identifies the list, so each list remembers its own column choice. */
+  storageKey: string;
 }
 
 type SortKey = "title" | "status" | "priority" | "assignee" | "due" | "created" | `f:${string}`;
@@ -25,8 +27,38 @@ interface Sort { key: SortKey; dir: 1 | -1 }
 
 const cmp = (a: string | number, b: string | number) => (typeof a === "number" && typeof b === "number" ? a - b : String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: "base" }));
 
+/** Columns people can switch off. The task title is always shown. */
+const BUILT_IN_COLUMNS: { id: string; label: string }[] = [
+  { id: "status", label: "Status" }, { id: "priority", label: "Priority" }, { id: "assignee", label: "Assignee" },
+  { id: "due", label: "Due" }, { id: "tags", label: "Tags" }, { id: "created", label: "Created" },
+];
+const storeKey = (k: string) => `teampm.table.hidden.${k}`;
+function loadHidden(k: string): Set<string> {
+  try {
+    const raw = JSON.parse(localStorage.getItem(storeKey(k)) ?? "[]");
+    return new Set(Array.isArray(raw) ? raw.filter((x): x is string => typeof x === "string") : []);
+  } catch { return new Set(); }
+}
+
 export default function TableView(p: Props) {
   const [sort, setSort] = useState<Sort | null>(null);
+  // Which columns are hidden is remembered per list, on this device.
+  const [hidden, setHidden] = useState<Set<string>>(() => loadHidden(p.storageKey));
+  const show = (id: string) => !hidden.has(id);
+  const columns = useMemo(() => [...BUILT_IN_COLUMNS, ...p.fields.map((f) => ({ id: `f:${f.id}`, label: f.name }))], [p.fields]);
+  const visibleCount = columns.filter((c) => !hidden.has(c.id)).length;
+  const hiddenCount = columns.length - visibleCount;
+  const setColumn = (id: string, on: boolean) => {
+    const next = new Set(hidden);
+    if (on) next.delete(id); else next.add(id);
+    setHidden(next);
+    try { localStorage.setItem(storeKey(p.storageKey), JSON.stringify([...next])); } catch { /* storage may be unavailable; the choice then lasts until the page closes */ }
+    if (!on && sort?.key === id) setSort(null); // a hidden column cannot stay the sort order
+  };
+  const resetColumns = () => {
+    setHidden(new Set());
+    try { localStorage.removeItem(storeKey(p.storageKey)); } catch { /* see above */ }
+  };
   const [draft, setDraft] = useState("");
   const statusIdx = useMemo(() => new Map(p.statuses.map((s, i) => [s.id, i])), [p.statuses]);
   const statusById = useMemo(() => new Map(p.statuses.map((s) => [s.id, s])), [p.statuses]);
@@ -85,23 +117,39 @@ export default function TableView(p: Props) {
 
   return (
     <div className="p-3 sm:p-6">
+      <div className="mb-2 flex items-center justify-end">
+        <details className="relative">
+          <summary className={`btn-ghost cursor-pointer list-none ${hiddenCount ? "bg-indigo-50 text-indigo-700" : ""}`}>
+            Columns{hiddenCount > 0 && <span className="ml-1 rounded-full bg-indigo-600 px-1.5 text-xs text-white" aria-label={`${hiddenCount} hidden`}>{hiddenCount} hidden</span>}
+          </summary>
+          <div className="absolute bottom-full right-0 z-30 mb-1 max-h-72 w-60 sm:bottom-auto sm:mb-0 sm:mt-1 space-y-1 overflow-y-auto rounded-lg bg-white p-2 text-sm shadow-lg ring-1 ring-slate-200" role="group" aria-label="Choose columns">
+            <label className="flex items-center gap-2 rounded px-1 py-0.5 text-slate-400"><input type="checkbox" checked disabled />Task (always shown)</label>
+            {columns.map((c) => (
+              <label key={c.id} className="flex cursor-pointer items-center gap-2 rounded px-1 py-0.5 hover:bg-slate-50 pointer-coarse:py-2">
+                <input type="checkbox" checked={show(c.id)} onChange={(e) => setColumn(c.id, e.target.checked)} /><span className="truncate">{c.label}</span>
+              </label>
+            ))}
+            {hiddenCount > 0 && <button type="button" className="mt-1 w-full rounded px-1 py-1 text-left text-xs text-indigo-600 hover:bg-slate-50 pointer-coarse:py-2" onClick={resetColumns}>Show all columns</button>}
+          </div>
+        </details>
+      </div>
       <div className="overflow-x-auto rounded-lg bg-white ring-1 ring-slate-200">
-        <table className="w-full min-w-[56rem] border-collapse text-sm" aria-label="Tasks table">
+        <table className="w-full border-collapse text-sm" style={{ minWidth: `${14 + visibleCount * 7}rem` }} aria-label="Tasks table">
           <thead>
             <tr>
               {p.canEdit && <th scope="col" className="w-10 border-b border-slate-200 bg-slate-50 px-3 py-2"><input type="checkbox" aria-label="Select all tasks" checked={allSelected} onChange={(e) => p.onToggleAll(rows.map((t) => t.id), e.target.checked)} /></th>}
               {th("title", "Task", "title", "sticky left-0 z-[1] min-w-[14rem]")}
-              {th("status", "Status", "status")}
-              {th("priority", "Priority", "priority")}
-              {th("assignee", "Assignee", "assignee")}
-              {th("due", "Due", "due")}
-              {th("tags", "Tags")}
-              {p.fields.map((f) => th(f.id, f.name, `f:${f.id}`))}
-              {th("created", "Created", "created")}
+              {show("status") && th("status", "Status", "status")}
+              {show("priority") && th("priority", "Priority", "priority")}
+              {show("assignee") && th("assignee", "Assignee", "assignee")}
+              {show("due") && th("due", "Due", "due")}
+              {show("tags") && th("tags", "Tags")}
+              {p.fields.filter((f) => show("f:" + f.id)).map((f) => th(f.id, f.name, `f:${f.id}`))}
+              {show("created") && th("created", "Created", "created")}
             </tr>
           </thead>
           <tbody>
-            {rows.length === 0 && <tr><td colSpan={9 + p.fields.length} className="px-4 py-6 text-center text-slate-400">No tasks match.</td></tr>}
+            {rows.length === 0 && <tr><td colSpan={visibleCount + 1 + (p.canEdit ? 1 : 0)} className="px-4 py-6 text-center text-slate-400">No tasks match.</td></tr>}
             {rows.map((t) => {
               const st = statusById.get(t.statusId);
               return (
@@ -114,27 +162,30 @@ export default function TableView(p: Props) {
                       {t.blockedCount > 0 && <span className="chip ml-2 bg-red-50 text-red-700">Blocked</span>}
                     </button>
                   </td>
+                  {show("status") && (
                   <td className="px-3 py-1.5">
                     {p.canEdit
                       ? <select className="rounded border border-transparent bg-transparent text-xs hover:border-slate-300 pointer-coarse:min-h-10 pointer-coarse:border-slate-300 pointer-coarse:text-sm" aria-label={`Status of ${t.title}`} value={t.statusId} onChange={(e) => p.onStatus(t.id, e.target.value)}>{p.statuses.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
                       : <span className="chip" style={{ background: (st?.color ?? "#64748b") + "26", color: st?.color }}>{st?.name}</span>}
-                  </td>
+                  </td>)}
+                  {show("priority") && (
                   <td className="px-3 py-1.5">
                     {p.canEdit
                       ? <select className="rounded border border-transparent bg-transparent text-xs capitalize hover:border-slate-300 pointer-coarse:min-h-10 pointer-coarse:border-slate-300 pointer-coarse:text-sm" aria-label={`Priority of ${t.title}`} value={t.priority} onChange={(e) => p.onPriority(t.id, e.target.value as Priority)}>{PRIORITIES.map((x) => <option key={x} value={x}>{x}</option>)}</select>
                       : t.priority !== "none" && <span className={`chip ${PRIORITY_STYLE[t.priority]}`}>{t.priority}</span>}
-                  </td>
+                  </td>)}
+                  {show("assignee") && (
                   <td className="px-3 py-1.5">
                     <div className="flex items-center gap-1">
                       <span className="flex -space-x-1">{t.assigneeIds.slice(0, 3).map((id) => <Avatar key={id} name={p.names.get(id) ?? "?"} />)}</span>
                       {t.assigneeIds.length === 1 && <span className="truncate text-xs text-slate-600">{p.names.get(t.assigneeIds[0])}</span>}
                       {t.assigneeIds.length > 3 && <span className="text-xs text-slate-500">+{t.assigneeIds.length - 3}</span>}
                     </div>
-                  </td>
-                  <td className={`whitespace-nowrap px-3 py-1.5 text-xs ${isOverdue(t) ? "font-semibold text-red-600" : "text-slate-600"}`}>{formatDate(t.dueDate)}</td>
-                  <td className="px-3 py-1.5"><TagChips ids={t.tagIds} byId={p.tagsById} max={2} /></td>
-                  {p.fields.map((f) => <td key={f.id} className="max-w-[12rem] truncate px-3 py-1.5 text-xs text-slate-600" title={fieldText(f, p.values[t.id]?.[f.id])}>{fieldText(f, p.values[t.id]?.[f.id])}</td>)}
-                  <td className="whitespace-nowrap px-3 py-1.5 text-xs text-slate-500">{formatDate(t.createdAt.slice(0, 10))}</td>
+                  </td>)}
+                  {show("due") && <td className={`whitespace-nowrap px-3 py-1.5 text-xs ${isOverdue(t) ? "font-semibold text-red-600" : "text-slate-600"}`}>{formatDate(t.dueDate)}</td>}
+                  {show("tags") && <td className="px-3 py-1.5"><TagChips ids={t.tagIds} byId={p.tagsById} max={2} /></td>}
+                  {p.fields.filter((f) => show("f:" + f.id)).map((f) => <td key={f.id} className="max-w-[12rem] truncate px-3 py-1.5 text-xs text-slate-600" title={fieldText(f, p.values[t.id]?.[f.id])}>{fieldText(f, p.values[t.id]?.[f.id])}</td>)}
+                  {show("created") && <td className="whitespace-nowrap px-3 py-1.5 text-xs text-slate-500">{formatDate(t.createdAt.slice(0, 10))}</td>}
                 </tr>
               );
             })}

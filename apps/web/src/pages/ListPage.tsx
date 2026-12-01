@@ -231,7 +231,7 @@ export default function ListPage() {
             onOpen={openTask} onAdd={(statusId, title) => create.mutate({ title, statusId })}
             onMove={(id, statusId, position) => { if (confirmUnblocked(id, statusId)) move.mutate({ id, statusId, position }); }} />
         ) : view === "table" ? (
-          <TableView tasks={filtered} statuses={d.statuses} names={memberName} tagsById={tagsById} fields={d.fields} values={d.values} canEdit={canEdit}
+          <TableView key={lid} storageKey={lid} tasks={filtered} statuses={d.statuses} names={memberName} tagsById={tagsById} fields={d.fields} values={d.values} canEdit={canEdit}
             activeId={taskId} selected={selected} onToggle={toggle}
             onToggleAll={(ids, on) => setSelected((s) => { const n = new Set(s); ids.forEach((id) => (on ? n.add(id) : n.delete(id))); return n; })}
             onOpen={openTask} onAdd={(title) => create.mutate({ title })}
