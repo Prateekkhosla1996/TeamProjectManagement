@@ -160,7 +160,7 @@ export function TimeSection({ task, wid, canEdit, onChange, fail, isAdmin }: { t
             <span className="min-w-0 flex-1 truncate">{e.userName}{e.note && <span className="text-slate-500"> · {e.note}</span>}</span>
             <span className="font-mono text-xs">{e.durationSec === null ? <Elapsed since={e.startedAt} /> : formatDuration(e.durationSec)}</span>
             {e.durationSec !== null && canEdit && (e.userId === user?.id || isAdmin) &&
-              <button className="invisible text-slate-400 hover:text-red-600 group-hover:visible" aria-label="Delete time entry" onClick={() => run(() => api.deleteTime(e.id), refresh, fail)}>✕</button>}
+              <button className="invisible text-slate-400 hover:text-red-600 group-hover:visible pointer-coarse:visible pointer-coarse:px-2" aria-label="Delete time entry" onClick={() => run(() => api.deleteTime(e.id), refresh, fail)}>✕</button>}
           </li>
         ))}
         {entries.data?.entries.length === 0 && <li className="text-sm text-slate-400">No time logged yet.</li>}
@@ -280,7 +280,7 @@ export function AttachmentsSection({ taskId, files, canEdit, isAdmin, onChange, 
               <div className="text-xs text-slate-500">{formatBytes(f.size)} · {f.uploaderName} · {new Date(f.createdAt.replace(" ", "T") + "Z").toLocaleDateString(undefined, { month: "short", day: "numeric" })}</div>
             </div>
             {canEdit && (f.uploaderId === user?.id || isAdmin) && (
-              <button className="invisible text-slate-400 hover:text-red-600 group-hover:visible focus:visible" aria-label={`Delete ${f.name}`}
+              <button className="invisible text-slate-400 hover:text-red-600 group-hover:visible focus:visible pointer-coarse:visible pointer-coarse:px-2" aria-label={`Delete ${f.name}`}
                 onClick={() => confirm(`Delete "${f.name}"?`) && run(() => api.deleteAttachment(f.id), onChange, fail)}>{"✕"}</button>
             )}
           </li>

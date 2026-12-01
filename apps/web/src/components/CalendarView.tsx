@@ -16,6 +16,7 @@ export default function CalendarView({ tasks, canEdit, activeId, onOpen, onResch
   const [cursor, setCursor] = useState(() => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1); });
   const [dragId, setDragId] = useState<string | null>(null);
   const [overDay, setOverDay] = useState<string | null>(null);
+  const [selected, setSelected] = useState(() => toIsoDate(new Date())); // the day shown in the phone agenda
   const today = toIsoDate(new Date());
 
   const days = useMemo(() => {
@@ -35,48 +36,69 @@ export default function CalendarView({ tasks, canEdit, activeId, onOpen, onResch
   const chip = (t: Task) => (
     <button key={t.id} draggable={canEdit} onDragStart={(e) => { setDragId(t.id); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", t.id); }}
       onDragEnd={() => { setDragId(null); setOverDay(null); }} onClick={() => onOpen(t.id)} title={t.title}
-      className={`block w-full truncate rounded px-1.5 py-0.5 text-left text-xs ${t.completedAt ? "bg-slate-100 text-slate-400 line-through" : "bg-indigo-50 text-indigo-900 hover:bg-indigo-100"} ${activeId === t.id ? "ring-2 ring-indigo-500" : ""} ${dragId === t.id ? "opacity-40" : ""}`}>
+      className={`block w-full truncate rounded px-1.5 py-0.5 text-left text-xs pointer-coarse:py-2 ${t.completedAt ? "bg-slate-100 text-slate-400 line-through" : "bg-indigo-50 text-indigo-900 hover:bg-indigo-100"} ${activeId === t.id ? "ring-2 ring-indigo-500" : ""} ${dragId === t.id ? "opacity-40" : ""}`}>
       {t.priority === "urgent" || t.priority === "high" ? <span className={`mr-1 inline-block h-1.5 w-1.5 rounded-full ${t.priority === "urgent" ? "bg-red-500" : "bg-orange-500"}`} /> : null}
       {t.title}
     </button>
   );
 
+  // Touch screens cannot drag, so each task there gets a date box instead.
+  const withDate = (t: Task) => (
+    <div key={t.id} className="flex items-center gap-2">
+      <div className="min-w-0 flex-1">{chip(t)}</div>
+      {canEdit && <input type="date" aria-label={`Due date for ${t.title}`} value={t.dueDate ?? ""} onChange={(e) => onReschedule(t.id, e.target.value || null)}
+        className="hidden w-36 shrink-0 rounded-md border border-slate-300 bg-white px-2 py-1.5 text-base pointer-coarse:block" />}
+    </div>
+  );
+  const agenda = byDay.get(selected) ?? [];
+
   return (
-    <div className="flex h-[calc(100%-110px)] min-h-96 gap-4 p-6">
+    <div className="flex flex-col gap-4 p-3 sm:p-6 lg:h-[calc(100%-110px)] lg:min-h-96 lg:flex-row">
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="mb-3 flex items-center gap-2">
           <h2 className="mr-auto text-lg font-semibold" aria-live="polite">{cursor.toLocaleString(undefined, { month: "long", year: "numeric" })}</h2>
-          <button className="btn-ghost" onClick={() => shift(-1)} aria-label="Previous month">←</button>
-          <button className="btn-ghost" onClick={() => { const d = new Date(); setCursor(new Date(d.getFullYear(), d.getMonth(), 1)); }}>Today</button>
-          <button className="btn-ghost" onClick={() => shift(1)} aria-label="Next month">→</button>
+          <button className="btn-ghost" onClick={() => shift(-1)} aria-label="Previous month">{"\u2190"}</button>
+          <button className="btn-ghost" onClick={() => { const d = new Date(); setCursor(new Date(d.getFullYear(), d.getMonth(), 1)); setSelected(toIsoDate(d)); }}>Today</button>
+          <button className="btn-ghost" onClick={() => shift(1)} aria-label="Next month">{"\u2192"}</button>
         </div>
         <div className="grid grid-cols-7 gap-px overflow-hidden rounded-lg bg-slate-200 text-sm ring-1 ring-slate-200" role="grid">
-          {DOW.map((d) => <div key={d} className="bg-slate-100 py-1 text-center text-xs font-medium text-slate-500" role="columnheader">{d}</div>)}
+          {DOW.map((d) => <div key={d} className="bg-slate-100 py-1 text-center text-xs font-medium text-slate-500" role="columnheader"><span className="sm:hidden">{d[0]}</span><span className="hidden sm:inline">{d}</span></div>)}
           {days.map((d) => {
             const key = toIsoDate(d), inMonth = d.getMonth() === cursor.getMonth(), list = byDay.get(key) ?? [];
             return (
-              <div key={key} role="gridcell" aria-label={d.toDateString()}
+              <div key={key} role="gridcell" aria-label={d.toDateString()} aria-selected={selected === key} tabIndex={0}
+                onClick={() => setSelected(key)} onKeyDown={(e) => e.key === "Enter" && setSelected(key)}
                 onDragOver={(e) => { if (dragId) { e.preventDefault(); setOverDay(key); } }}
                 onDragLeave={() => setOverDay((o) => (o === key ? null : o))}
                 onDrop={(e) => { e.preventDefault(); drop(key); }}
-                className={`min-h-24 space-y-0.5 p-1 ${inMonth ? "bg-white" : "bg-slate-50 text-slate-400"} ${overDay === key ? "ring-2 ring-inset ring-indigo-400" : ""}`}>
+                className={`min-h-14 cursor-pointer space-y-0.5 p-1 sm:min-h-24 sm:cursor-default ${inMonth ? "bg-white" : "bg-slate-50 text-slate-400"} ${selected === key ? "ring-2 ring-inset ring-indigo-400 sm:ring-0" : ""} ${overDay === key ? "ring-2 ring-inset ring-indigo-400" : ""}`}>
                 <div className={`mb-0.5 text-xs ${key === today ? "inline-grid h-5 w-5 place-items-center rounded-full bg-indigo-600 font-semibold text-white" : ""}`}>{d.getDate()}</div>
-                {list.slice(0, 4).map(chip)}
-                {list.length > 4 && <div className="px-1 text-xs text-slate-500">+{list.length - 4} more</div>}
+                <div className="hidden sm:block">
+                  {list.slice(0, 4).map(chip)}
+                  {list.length > 4 && <div className="px-1 text-xs text-slate-500">+{list.length - 4} more</div>}
+                </div>
+                {list.length > 0 && <div className="flex flex-wrap gap-0.5 sm:hidden" aria-hidden="true">{list.slice(0, 3).map((t) => <span key={t.id} className={`h-1.5 w-1.5 rounded-full ${t.completedAt ? "bg-slate-300" : "bg-indigo-500"}`} />)}</div>}
               </div>
             );
           })}
         </div>
+        <section className="mt-4 sm:hidden" aria-label="Tasks on the selected day">
+          <h3 className="mb-2 text-sm font-semibold">{new Date(selected + "T00:00:00").toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</h3>
+          <div className="space-y-1 rounded-lg bg-white p-2 ring-1 ring-slate-200">
+            {agenda.length === 0 && <p className="px-1 py-2 text-sm text-slate-400">Nothing due this day.</p>}
+            {agenda.map(withDate)}
+          </div>
+        </section>
       </div>
-      <aside className="w-56 shrink-0 overflow-y-auto" aria-label="Unscheduled tasks">
+      <aside className="w-full shrink-0 lg:w-56 lg:overflow-y-auto" aria-label="Unscheduled tasks">
         <div className="mb-2 text-sm font-semibold">Unscheduled <span className="font-normal text-slate-500">{unscheduled.length}</span></div>
         <div className={`space-y-1 rounded-lg bg-white p-2 ring-1 ring-slate-200 ${overDay === "none" ? "ring-2 ring-indigo-400" : ""}`}
           onDragOver={(e) => { if (dragId) { e.preventDefault(); setOverDay("none"); } }} onDragLeave={() => setOverDay(null)}
           onDrop={(e) => { e.preventDefault(); drop(null); }}>
           {unscheduled.length === 0 && <p className="px-1 py-2 text-xs text-slate-400">Everything has a date. Drop a task here to clear its date.</p>}
-          {unscheduled.map(chip)}
+          {unscheduled.map(withDate)}
         </div>
-        {canEdit && <p className="mt-2 text-xs text-slate-500">Drag tasks onto a day to set the due date.</p>}
+        {canEdit && <p className="mt-2 hidden text-xs text-slate-500 pointer-fine:block">Drag tasks onto a day to set the due date.</p>}
       </aside>
     </div>
   );

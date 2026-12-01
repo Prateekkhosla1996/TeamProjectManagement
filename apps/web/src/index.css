@@ -4,7 +4,7 @@
 body { @apply bg-slate-50 text-slate-800 antialiased; font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
 
 @utility btn {
-  @apply inline-flex items-center justify-center gap-1 rounded-md px-3 py-1.5 text-sm font-medium transition-colors disabled:opacity-50;
+  @apply inline-flex items-center justify-center gap-1 rounded-md px-3 py-1.5 text-sm font-medium transition-colors pointer-coarse:min-h-11 disabled:opacity-50;
 }
 @utility btn-primary {
   @apply btn bg-indigo-600 text-white hover:bg-indigo-700;
@@ -16,7 +16,7 @@ body { @apply bg-slate-50 text-slate-800 antialiased; font-family: ui-sans-serif
   @apply btn text-red-600 hover:bg-red-50;
 }
 @utility input {
-  @apply w-full rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 disabled:bg-slate-50 disabled:text-slate-500;
+  @apply w-full rounded-md border border-slate-300 bg-white px-3 py-1.5 text-base outline-none md:text-sm pointer-coarse:min-h-11 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 disabled:bg-slate-50 disabled:text-slate-500;
 }
 @utility chip {
   @apply inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium;

@@ -23,7 +23,7 @@ export default function ArchivedPage() {
   const empty = q.data && q.data.spaces.length === 0 && q.data.lists.length === 0;
 
   return (
-    <div className="h-full overflow-y-auto p-6">
+    <div className="h-full overflow-y-auto p-3 sm:p-6">
       <h1 className="mb-1 text-xl font-semibold">Archived</h1>
       <p className="mb-4 max-w-2xl text-sm text-slate-600">Archived spaces and lists are hidden from everyone, including search, My Tasks, the dashboard and reminders. Nothing is deleted, and restoring brings everything back as it was.</p>
       {error && <p role="alert" className="mb-3 text-sm text-red-600">{error}</p>}

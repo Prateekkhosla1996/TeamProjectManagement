@@ -36,7 +36,7 @@ export default function MyTasksPage() {
 
   return (
     <div className="flex h-full">
-      <section className="min-w-0 flex-1 overflow-y-auto p-6">
+      <section className="min-w-0 flex-1 overflow-y-auto p-3 sm:p-6">
         <h1 className="mb-4 text-xl font-semibold">My Tasks</h1>
         {q.isLoading && <p className="text-slate-500">Loading…</p>}
         {q.data && grouped.length === 0 && <p className="rounded-lg bg-white p-6 text-center text-slate-500 ring-1 ring-slate-200">Nothing assigned to you. Nice.</p>}

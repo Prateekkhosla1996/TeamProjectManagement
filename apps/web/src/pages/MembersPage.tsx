@@ -38,7 +38,7 @@ export default function MembersPage() {
   const remove = useMutation({ mutationFn: (id: string) => api.removeMember(wid, id), onSuccess: reload, onError: (e: Error) => setError(e.message) });
 
   return (
-    <div className="h-full overflow-y-auto p-6">
+    <div className="h-full overflow-y-auto p-3 sm:p-6">
       <h1 className="mb-4 text-xl font-semibold">Members</h1>
       {error && <p role="alert" className="mb-3 text-sm text-red-600">{error}</p>}
       {resetFor && (
@@ -55,7 +55,7 @@ export default function MembersPage() {
       <div className="max-w-2xl overflow-hidden rounded-lg bg-white ring-1 ring-slate-200">
         {members.data?.members.map((m) => (
           <Fragment key={m.userId}>
-          <div className="flex items-center gap-3 border-b border-slate-100 px-4 py-3 last:border-0">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-slate-100 px-3 py-3 last:border-0 sm:px-4">
             <div className="min-w-0 flex-1"><div className="truncate font-medium">{m.name}{m.userId === user?.id && " (you)"}</div><div className="truncate text-sm text-slate-500">{m.email}</div></div>
             {isAdmin && m.role !== "owner" ? (
               <>

@@ -1,8 +1,9 @@
-﻿import { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import SearchModal from "../components/SearchModal";
 import TemplatePicker from "../components/TemplatePicker";
 import { Elapsed } from "../components/TaskExtras";
 import { useLiveUpdates } from "../live";
+import { useIsPhone } from "../hooks";
 import ItemMenu from "../components/ItemMenu";
 import { NavLink, Outlet, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -20,6 +21,9 @@ export default function Layout() {
   const canEdit = ws && ws.role !== "guest";
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [searching, setSearching] = useState(false);
+  // On a phone the sidebar is a slide-out menu instead of a permanent column.
+  const phone = useIsPhone();
+  const [drawer, setDrawer] = useState(false);
   const [templateFor, setTemplateFor] = useState<{ id: string; name: string } | null>(null);
   const live = useLiveUpdates(wid, !!ws);
   const notes = useQuery({ queryKey: ["notifications", wid], queryFn: () => api.notifications(wid), enabled: !!ws, refetchInterval: live === "live" ? false : 30_000 });
@@ -35,6 +39,15 @@ export default function Layout() {
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
   }, []);
+
+  const pathname = useLocation().pathname;
+  useEffect(() => setDrawer(false), [pathname]); // choosing anything closes the menu
+  useEffect(() => {
+    if (!drawer) return;
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setDrawer(false); };
+    window.addEventListener("keydown", esc);
+    return () => window.removeEventListener("keydown", esc);
+  }, [drawer]);
 
   const refresh = () => qc.invalidateQueries({ queryKey: ["tree", wid] });
   const isAdmin = ws?.role === "owner" || ws?.role === "admin";
@@ -88,11 +101,22 @@ export default function Layout() {
 
   const ask = (label: string) => window.prompt(label)?.trim();
   const link = ({ isActive }: { isActive: boolean }) =>
-    `flex items-center gap-2 rounded-md px-2 py-1.5 text-sm ${isActive ? "bg-indigo-100 text-indigo-800 font-medium" : "text-slate-700 hover:bg-slate-200/70"}`;
+    `flex items-center gap-2 rounded-md px-2 py-1.5 text-sm pointer-coarse:py-2.5 ${isActive ? "bg-indigo-100 text-indigo-800 font-medium" : "text-slate-700 hover:bg-slate-200/70"}`;
 
   return (
-    <div className="flex h-screen">
-      <aside className="flex w-64 shrink-0 flex-col border-r border-slate-200 bg-slate-100">
+    <div className="flex h-dvh flex-col md:flex-row">
+      <header className="flex items-center gap-1 border-b border-slate-200 bg-slate-100 px-2 py-1.5 md:hidden">
+        <button className="btn-ghost !px-3" aria-label="Open menu" aria-expanded={drawer} onClick={() => setDrawer(true)}>{"\u2630"}</button>
+        <div className="min-w-0 flex-1 truncate font-semibold">{ws.name}</div>
+        <button className="btn-ghost !px-3" aria-label="Search" onClick={() => setSearching(true)}>Search</button>
+        <NavLink to={`/w/${wid}/inbox`} className="btn-ghost relative !px-3" aria-label={unread ? `Inbox, ${unread} unread` : "Inbox"}>
+          Inbox{!!unread && <span className="ml-1 rounded-full bg-indigo-600 px-1.5 text-xs font-semibold text-white">{unread}</span>}
+        </NavLink>
+      </header>
+      {drawer && <div className="fixed inset-0 z-40 bg-black/40 md:hidden" onClick={() => setDrawer(false)} aria-hidden="true" />}
+      <aside aria-label="Menu" inert={phone && !drawer ? true : undefined}
+        className={`fixed inset-y-0 left-0 z-50 flex w-72 max-w-[85vw] flex-col border-r border-slate-200 bg-slate-100 transition-transform duration-200 md:static md:z-auto md:w-64 md:max-w-none md:shrink-0 md:translate-x-0 ${drawer ? "translate-x-0" : "-translate-x-full"}`}>
+        <div className="flex justify-end px-2 pt-2 md:hidden"><button className="btn-ghost" aria-label="Close menu" onClick={() => setDrawer(false)}>{"\u2715"}</button></div>
         <div className="border-b border-slate-200 px-3 py-3">
           {workspaces.length > 1 ? (
             <select className="input" value={wid} onChange={(e) => nav(`/w/${e.target.value}`)} aria-label="Workspace">
@@ -107,7 +131,7 @@ export default function Layout() {
         </div>
         <nav className="flex-1 space-y-1 overflow-y-auto p-2" aria-label="Sidebar">
           <button className="flex w-full items-center justify-between rounded-md bg-white px-2 py-1.5 text-sm text-slate-500 ring-1 ring-slate-200 hover:ring-slate-300"
-            onClick={() => setSearching(true)}>Search <kbd className="rounded bg-slate-100 px-1.5 text-xs">Ctrl K</kbd></button>
+            onClick={() => setSearching(true)}>Search <kbd className="hidden rounded bg-slate-100 px-1.5 text-xs md:inline">Ctrl K</kbd></button>
           <NavLink to={`/w/${wid}/inbox`} className={link}>
             Inbox
             {!!unread && <span className="ml-auto rounded-full bg-indigo-600 px-1.5 text-xs font-semibold text-white" aria-label={`${unread} unread`}>{unread}</span>}
@@ -119,7 +143,7 @@ export default function Layout() {
           {isAdmin && <NavLink to={`/w/${wid}/archived`} className={link}>Archived</NavLink>}
           <div className="flex items-center justify-between px-2 pt-4 text-xs font-semibold uppercase tracking-wide text-slate-500">
             Spaces
-            {canEdit && <button className="rounded px-1 text-base leading-none hover:bg-slate-200" title="New space"
+            {canEdit && <button className="rounded px-1 text-base leading-none hover:bg-slate-200 pointer-coarse:px-3 pointer-coarse:py-1" title="New space"
               onClick={() => { const n = ask("Space name"); if (n) addSpace.mutate(n); }}>+</button>}
           </div>
           {sideError && <p role="alert" className="rounded-md bg-red-50 px-2 py-1 text-xs text-red-700">{sideError}</p>}
@@ -136,9 +160,9 @@ export default function Layout() {
                 </button>
                 )}
                 {canEdit && renaming?.id !== s.id && <ItemMenu label={s.name} onRename={() => setRenaming({ id: s.id, draft: s.name })} onArchive={isAdmin ? () => archiveSpace(s) : undefined} />}
-                {canEdit && <button className="invisible rounded px-1 text-xs hover:bg-slate-200 group-hover:visible" title="New list from template" aria-label={`New list from template in ${s.name}`}
+                {canEdit && <button className="invisible rounded px-1 text-xs hover:bg-slate-200 group-hover:visible pointer-coarse:visible pointer-coarse:px-2 pointer-coarse:py-1.5" title="New list from template" aria-label={`New list from template in ${s.name}`}
                   onClick={() => setTemplateFor({ id: s.id, name: s.name })}>⎘</button>}
-                {canEdit && <button className="invisible rounded px-1 hover:bg-slate-200 group-hover:visible" title="New list"
+                {canEdit && <button className="invisible rounded px-1 hover:bg-slate-200 group-hover:visible pointer-coarse:visible pointer-coarse:px-2 pointer-coarse:py-1.5" title="New list"
                   onClick={() => { const n = ask("List name"); if (n) addList.mutate({ spaceId: s.id, name: n }); }}>+</button>}
               </div>
               {!collapsed[s.id] && s.lists.map((l) => (
@@ -167,7 +191,7 @@ export default function Layout() {
           <NavLink to={`/w/${wid}/account`} className="btn-ghost" aria-label="Account settings">Account</NavLink>
         </div>
       </aside>
-      <main className="min-w-0 flex-1 overflow-hidden"><Outlet context={{ role: ws.role }} /></main>
+      <main className="min-h-0 min-w-0 flex-1 overflow-hidden"><Outlet context={{ role: ws.role }} /></main>
       {templateFor && <TemplatePicker wid={wid} spaceId={templateFor.id} spaceName={templateFor.name} isAdmin={ws.role === "owner" || ws.role === "admin"}
         onClose={() => setTemplateFor(null)} onCreated={(id) => { setTemplateFor(null); nav(`/w/${wid}/l/${id}`); }} />}
       {searching && <SearchModal wid={wid} onClose={() => setSearching(false)} />}

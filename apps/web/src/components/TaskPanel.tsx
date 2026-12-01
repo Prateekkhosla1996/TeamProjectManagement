@@ -58,7 +58,7 @@ export default function TaskPanel({ taskId, wid, statuses, canEdit, onClose, onC
   const delItem = useMutation({ mutationFn: (id: string) => api.deleteChecklist(id), onSuccess: done, onError: fail });
   const del = useMutation({ mutationFn: () => api.deleteTask(taskId), onSuccess: () => { onChange(); onClose(); }, onError: fail });
 
-  if (detail.isLoading || !task) return <aside className="w-[28rem] shrink-0 border-l border-slate-200 bg-white p-6 text-slate-500">Loading…</aside>;
+  if (detail.isLoading || !task) return <aside className="fixed inset-0 z-30 w-full bg-white p-6 text-slate-500 lg:static lg:z-auto lg:w-[28rem] lg:shrink-0 lg:border-l lg:border-slate-200">Loading…</aside>;
   const d = detail.data!;
   const ro = !canEdit;
   const toggleAssignee = (id: string) =>
@@ -66,7 +66,7 @@ export default function TaskPanel({ taskId, wid, statuses, canEdit, onClose, onC
   const checkDone = d.checklist.filter((c) => c.done).length;
 
   return (
-    <aside className="flex w-[28rem] shrink-0 flex-col overflow-y-auto border-l border-slate-200 bg-white" aria-label="Task details">
+    <aside className="fixed inset-0 z-30 flex w-full flex-col overflow-y-auto bg-white lg:static lg:z-auto lg:w-[28rem] lg:shrink-0 lg:border-l lg:border-slate-200" aria-label="Task details">
       <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3">
         {task.parentId
           ? <button className="text-sm text-indigo-600 hover:underline" onClick={() => setParams({ task: task.parentId! })}>← Parent task</button>
@@ -142,7 +142,7 @@ export default function TaskPanel({ taskId, wid, statuses, canEdit, onClose, onC
               <li key={c.id} className="group flex items-center gap-2 text-sm">
                 <input type="checkbox" disabled={ro} checked={c.done} onChange={(e) => patchItem.mutate({ id: c.id, b: { done: e.target.checked } })} aria-label={c.text} />
                 <span className={`flex-1 ${c.done ? "text-slate-400 line-through" : ""}`}>{c.text}</span>
-                {!ro && <button className="invisible text-slate-400 hover:text-red-600 group-hover:visible" onClick={() => delItem.mutate(c.id)} aria-label={`Delete ${c.text}`}>✕</button>}
+                {!ro && <button className="invisible text-slate-400 hover:text-red-600 group-hover:visible pointer-coarse:visible pointer-coarse:px-2" onClick={() => delItem.mutate(c.id)} aria-label={`Delete ${c.text}`}>✕</button>}
               </li>
             ))}
           </ul>

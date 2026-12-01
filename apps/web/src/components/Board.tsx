@@ -1,4 +1,4 @@
-﻿import { useState } from "react";
+import { useState } from "react";
 import type { Priority, Status, Task } from "@team-pm/shared";
 import { Avatar, PRIORITY_STYLE, formatDate, isOverdue } from "./shared";
 
@@ -37,12 +37,12 @@ export default function Board({ statuses, tasks, names, canEdit, activeId, onOpe
   };
 
   return (
-    <div className="flex h-[calc(100%-57px)] gap-4 overflow-x-auto p-6">
+    <div className="flex min-h-[26rem] snap-x snap-mandatory gap-3 overflow-x-auto p-3 sm:h-[calc(100%-57px)] sm:snap-none sm:gap-4 sm:p-6">
       {statuses.map((s) => {
         const col = tasks.filter((t) => t.statusId === s.id).sort((a, b) => a.position - b.position);
         return (
           <div key={s.id} role="group" aria-label={`${s.name} column`}
-            className={`flex w-72 shrink-0 flex-col rounded-xl bg-slate-200/60 ${overCol === s.id && dragId ? "ring-2 ring-indigo-400" : ""}`}
+            className={`flex w-[82vw] max-w-xs shrink-0 snap-start flex-col rounded-xl bg-slate-200/60 sm:w-72 sm:max-w-none ${overCol === s.id && dragId ? "ring-2 ring-indigo-400" : ""}`}
             onDragOver={(e) => { if (dragId) { e.preventDefault(); setOverCol(s.id); } }}
             onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) { setOverCol(null); setOverCard(null); } }}
             onDrop={(e) => { e.preventDefault(); drop(s.id, overCard); }}>
@@ -70,6 +70,15 @@ export default function Board({ statuses, tasks, names, canEdit, activeId, onOpe
                       {t.dueDate && <span className={isOverdue(t) ? "font-semibold text-red-600" : "text-slate-500"}>{formatDate(t.dueDate)}</span>}
                       <span className="ml-auto flex -space-x-1">{t.assigneeIds.slice(0, 3).map((id) => <Avatar key={id} name={names.get(id) ?? "?"} />)}</span>
                     </div>
+                    {/* Fingers cannot drag cards, so touch screens get a plain "move to" control instead. */}
+                    {canEdit && (
+                      <select aria-label={`Move ${t.title} to another column`} value={t.statusId}
+                        className="mt-2 hidden w-full rounded-md border border-slate-300 bg-white px-2 py-2 text-base pointer-coarse:block"
+                        onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}
+                        onChange={(e) => { const to = e.target.value; if (to !== t.statusId) onMove(t.id, to, positionFor(tasks.filter((x) => x.statusId === to), null, t.id)); }}>
+                        {statuses.map((st) => <option key={st.id} value={st.id}>{st.name}</option>)}
+                      </select>
+                    )}
                   </div>
                 </div>
               ))}

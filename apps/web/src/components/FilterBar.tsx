@@ -38,8 +38,8 @@ export default function FilterBar({ filter, onChange, statuses, members, views, 
   const selected = views.find((v) => v.id === activeView);
 
   return (
-    <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 bg-white px-6 py-2" role="search" aria-label="Filter tasks">
-      <input className="input w-44" placeholder="Filter by title…" aria-label="Filter by title" value={filter.text} onChange={(e) => set({ text: e.target.value })} />
+    <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 bg-white px-3 py-2 sm:px-6" role="search" aria-label="Filter tasks">
+      <input className="input w-full sm:w-44" placeholder="Filter by title…" aria-label="Filter by title" value={filter.text} onChange={(e) => set({ text: e.target.value })} />
       <Menu label="Status" count={filter.statusIds.length}>
         {statuses.map((s) => <Check key={s.id} checked={filter.statusIds.includes(s.id)} onChange={() => set({ statusIds: toggle(filter.statusIds, s.id) })}>{s.name}</Check>)}
       </Menu>

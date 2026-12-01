@@ -49,7 +49,7 @@ export default function DashboardPage() {
   const maxWeek = Math.max(1, ...(d?.completedByWeek.map((w) => w.count) ?? [1]));
 
   return (
-    <div className="h-full overflow-y-auto p-6">
+    <div className="h-full overflow-y-auto p-3 sm:p-6">
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <h1 className="mr-auto text-xl font-semibold">Dashboard</h1>
         <select className="input w-56" value={scope} onChange={(e) => setScope(e.target.value)} aria-label="Dashboard scope">

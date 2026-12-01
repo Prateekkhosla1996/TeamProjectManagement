@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Status, Task } from "@team-pm/shared";
+import { useIsPhone } from "../hooks";
 
 interface Props {
   tasks: Task[];
@@ -13,12 +14,13 @@ interface Props {
 
 const DAY_MS = 864e5;
 const ROW = 36;
-const LABEL_W = 230;
+const LABEL_W_WIDE = 230;
 const dayIndex = (iso: string) => Math.floor(Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10)) / DAY_MS);
 const isoOf = (idx: number) => new Date(idx * DAY_MS).toISOString().slice(0, 10);
 const todayIdx = () => { const d = new Date(); return Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / DAY_MS); };
 
 export default function TimelineView({ tasks, deps, statuses, canEdit, activeId, onOpen, onReschedule }: Props) {
+  const labelW = useIsPhone() ? 110 : LABEL_W_WIDE;
   const [zoom, setZoom] = useState<"day" | "week">("day");
   const dayW = zoom === "day" ? 30 : 12;
   const scroller = useRef<HTMLDivElement>(null);
@@ -77,21 +79,21 @@ export default function TimelineView({ tasks, deps, statuses, canEdit, activeId,
   const t0 = todayIdx();
 
   if (scheduled.length === 0) {
-    return <p className="m-6 rounded-lg bg-white p-6 text-center text-slate-500 ring-1 ring-slate-200">No tasks have a start or due date yet. Set dates on a task, or drag tasks onto the calendar, and they will appear here.</p>;
+    return <p className="m-3 rounded-lg sm:m-6 bg-white p-6 text-center text-slate-500 ring-1 ring-slate-200">No tasks have a start or due date yet. Set dates on a task, or drag tasks onto the calendar, and they will appear here.</p>;
   }
 
   return (
-    <div className="p-6">
+    <div className="p-3 sm:p-6">
       <div className="mb-3 flex items-center gap-3 text-sm">
         <div className="flex rounded-md bg-slate-200 p-0.5" role="group" aria-label="Zoom">
-          {(["day", "week"] as const).map((z) => <button key={z} onClick={() => setZoom(z)} aria-pressed={zoom === z} className={`rounded px-3 py-1 capitalize ${zoom === z ? "bg-white font-medium shadow-sm" : "text-slate-600"}`}>{z}</button>)}
+          {(["day", "week"] as const).map((z) => <button key={z} onClick={() => setZoom(z)} aria-pressed={zoom === z} className={`rounded px-3 py-1 capitalize pointer-coarse:py-2.5 ${zoom === z ? "bg-white font-medium shadow-sm" : "text-slate-600"}`}>{z}</button>)}
         </div>
         <button className="btn-ghost" onClick={() => scroller.current?.scrollTo({ left: Math.max(0, (t0 - first - 5) * dayW), behavior: "smooth" })}>Today</button>
         {unscheduled > 0 && <span className="text-slate-500">{unscheduled} task{unscheduled === 1 ? "" : "s"} without dates not shown</span>}
         {canEdit && <span className="ml-auto text-xs text-slate-500">Drag a bar to move a task. Arrows show what blocks what.</span>}
       </div>
       <div className="flex overflow-hidden rounded-lg bg-white ring-1 ring-slate-200">
-        <div className="shrink-0 border-r border-slate-200" style={{ width: LABEL_W }}>
+        <div className="shrink-0 border-r border-slate-200" style={{ width: labelW }}>
           <div className="h-12 border-b border-slate-200 bg-slate-50 px-3 text-xs font-medium leading-[3rem] text-slate-500">Task</div>
           {scheduled.map((t) => (
             <button key={t.id} onClick={() => onOpen(t.id)} style={{ height: ROW }} title={t.title}

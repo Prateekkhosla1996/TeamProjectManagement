@@ -34,7 +34,7 @@ export default function InboxPage() {
   };
 
   return (
-    <div className="h-full overflow-y-auto p-6">
+    <div className="h-full overflow-y-auto p-3 sm:p-6">
       <div className="mb-4 flex items-center justify-between">
         <h1 className="text-xl font-semibold">Inbox</h1>
         <button className="btn-ghost" disabled={!q.data?.unread} onClick={() => readAll.mutate()}>Mark all read</button>

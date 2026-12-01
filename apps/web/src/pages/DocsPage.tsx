@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { NavLink, useNavigate, useParams } from "react-router-dom";
+import { Link, NavLink, useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
 import { useAuth } from "../auth";
@@ -41,7 +41,7 @@ export default function DocsPage() {
 
   return (
     <div className="flex h-full">
-      <aside className="w-72 shrink-0 overflow-y-auto border-r border-slate-200 bg-white p-3" aria-label="Docs">
+      <aside className={`${docId ? "hidden md:block" : "block"} w-full shrink-0 overflow-y-auto border-r border-slate-200 bg-white p-3 md:w-72`} aria-label="Docs">
         <div className="mb-3 flex items-center justify-between"><h1 className="text-lg font-semibold">Docs</h1>
           {canEdit && <button className="btn-primary" onClick={newDoc} disabled={create.isPending}>+ New</button>}</div>
         {docs.isLoading && <p className="text-sm text-slate-500">Loading…</p>}
@@ -50,12 +50,12 @@ export default function DocsPage() {
           <div key={g.space.id} className="mb-3">
             <div className="px-2 pb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">{g.space.name}</div>
             {g.docs.map((d) => (
-              <NavLink key={d.id} to={`/w/${wid}/docs/${d.id}`} className={({ isActive }) => `block truncate rounded-md px-2 py-1.5 text-sm ${isActive ? "bg-indigo-100 font-medium text-indigo-800" : "hover:bg-slate-100"}`}>{d.title}</NavLink>
+              <NavLink key={d.id} to={`/w/${wid}/docs/${d.id}`} className={({ isActive }) => `block truncate rounded-md px-2 py-1.5 text-sm pointer-coarse:py-2.5 ${isActive ? "bg-indigo-100 font-medium text-indigo-800" : "hover:bg-slate-100"}`}>{d.title}</NavLink>
             ))}
           </div>
         ))}
       </aside>
-      <section className="min-w-0 flex-1 overflow-y-auto">
+      <section className={`min-w-0 flex-1 overflow-y-auto ${docId ? "" : "hidden md:block"}`}>
         {docId ? <DocEditor key={docId} docId={docId} wid={wid} canEdit={canEdit} isAdmin={role === "owner" || role === "admin"} spaceName={spaceName} />
           : <div className="grid h-full place-items-center p-6 text-slate-400">Select a doc, or create a new one.</div>}
       </section>
@@ -106,7 +106,8 @@ function DocEditor({ docId, wid, canEdit, isAdmin, spaceName }: { docId: string;
   const mine = doc.createdByName && user?.name === doc.createdByName;
 
   return (
-    <article className="mx-auto max-w-3xl p-6">
+    <article className="mx-auto max-w-3xl p-3 sm:p-6">
+      <Link className="mb-3 inline-block py-2 text-sm text-indigo-600 md:hidden" to={`/w/${wid}/docs`}>{"\u2190"} All docs</Link>
       <div className="mb-4 flex flex-wrap items-center gap-2 text-sm text-slate-500">
         <span>{spaceName(doc.spaceId)}</span><span>·</span><span>Updated {fmt(doc.updatedAt)} by {doc.updatedByName}</span>
         <span className="ml-auto flex gap-2">
