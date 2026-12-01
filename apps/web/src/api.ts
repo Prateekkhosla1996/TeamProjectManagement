@@ -1,4 +1,4 @@
-import type { InviteInfo, ImportResult, ImportRow, ArchivedData, Attachment, EmailMode, MeResponse, OnboardingProgress, OnboardingState, ActivityItem, DashboardData, DocFull, DocSummary, TemplateInfo, TimeEntry, ViewConfig, Comment, ListDetail, Member, NotificationItem, SearchResult, SpaceNode, Tag, Task, TaskDetail, User, Workspace } from "@team-pm/shared";
+import type { OtpChallenge, InviteInfo, ImportResult, ImportRow, ArchivedData, Attachment, EmailMode, MeResponse, OnboardingProgress, OnboardingState, ActivityItem, DashboardData, DocFull, DocSummary, TemplateInfo, TimeEntry, ViewConfig, Comment, ListDetail, Member, NotificationItem, SearchResult, SpaceNode, Tag, Task, TaskDetail, User, Workspace } from "@team-pm/shared";
 
 const TOKEN_KEY = "teampm.token";
 export const getToken = () => localStorage.getItem(TOKEN_KEY);
@@ -24,6 +24,21 @@ async function req<T>(method: string, path: string, body?: unknown): Promise<T> 
 }
 
 type AuthResult = { token: string; user: User };
+/** Sign-in and sign-up answer with either a finished sign-in or a request for the emailed code. */
+export type AuthStep = AuthResult | OtpChallenge;
+export const needsCode = (r: AuthStep): r is OtpChallenge => (r as OtpChallenge).otpRequired === true;
+
+/** Downloads the whole workspace as CSV (admins only). Returns the file and the name the server suggested. */
+async function exportWorkspace(wid: string): Promise<{ blob: Blob; filename: string }> {
+  const token = getToken();
+  const res = await fetch(`/api/workspaces/${wid}/export.csv`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+  if (!res.ok) {
+    if (res.status === 401 && token) { setToken(null); window.dispatchEvent(new Event("teampm:signout")); }
+    throw new ApiError(res.status, (await res.json().catch(() => ({})))?.error?.message ?? `Export failed (${res.status})`);
+  }
+  const m = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") ?? "");
+  return { blob: await res.blob(), filename: m?.[1] ?? "team-pm-export.csv" };
+}
 
 /** Raw-body upload (not JSON). The browser sets Content-Length from the File, which the server requires. */
 async function uploadFile(taskId: string, file: File): Promise<Attachment> {
@@ -53,13 +68,16 @@ export const api = {
   uploadFile,
   fileBlob,
   deleteAttachment: (id: string) => req("DELETE", `/attachments/${id}`),
-  authConfig: () => req<{ allowedDomains: string[]; signup: "open" | "invite-only"; passwordResetByEmail: boolean }>("GET", "/auth/config"),
+  authConfig: () => req<{ allowedDomains: string[]; signup: "open" | "invite-only"; passwordResetByEmail: boolean; otp: boolean }>("GET", "/auth/config"),
   forgot: (email: string) => req<{ ok: boolean; message: string }>("POST", "/auth/forgot", { email }),
   reset: (token: string, password: string) => req<AuthResult>("POST", "/auth/reset", { token, password }),
   createResetLink: (wid: string, userId: string) => req<{ url: string; expiresInMinutes: number }>("POST", `/workspaces/${wid}/members/${userId}/reset-link`, {}),
   signOutEverywhere: () => req("POST", "/me/sign-out-everywhere", {}),
-  register: (b: { email: string; name: string; password: string; inviteToken?: string }) => req<AuthResult>("POST", "/auth/register", b),
-  login: (b: { email: string; password: string }) => req<AuthResult>("POST", "/auth/login", b),
+  exportWorkspace,
+  register: (b: { email: string; name: string; password: string; inviteToken?: string }) => req<AuthStep>("POST", "/auth/register", b),
+  login: (b: { email: string; password: string }) => req<AuthStep>("POST", "/auth/login", b),
+  verifyCode: (challenge: string, code: string) => req<AuthResult>("POST", "/auth/verify", { challenge, code }),
+  resendCode: (challenge: string) => req<{ ok: boolean; expiresInMinutes: number }>("POST", "/auth/resend", { challenge }),
   changePassword: (b: { currentPassword: string; newPassword: string }) => req<{ ok: boolean; token: string }>("POST", "/me/password", b),
   me: () => req<MeResponse>("GET", "/me"),
   setOnboarding: (b: { tourSeen?: boolean; checklistHidden?: boolean }) => req<OnboardingState>("PUT", "/me/onboarding", b),

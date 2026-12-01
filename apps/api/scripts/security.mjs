@@ -353,5 +353,36 @@ check("login with an object password (NoSQL-style) is a 400", (await call("POST"
 let locked = 0; for (let i = 0; i < 12; i++) { const x = await call("POST", "/auth/login", null, { email: A.email, password: `wrong${i}` }, { "X-Test-Ip": `sec-${RUN}-brute` }); if (x.status === 429) locked++; }
 check("password guessing is rate limited (429)", locked > 0);
 
+// ---------- emailed codes and CSV export ----------
+console.log("\n-- one-time codes and export --");
+const OT = (n) => ({ "X-Test-Ip": `sec-${RUN}-otp${n}`, "X-Test-Otp": "1" });
+const hexId = "a".repeat(48);
+check("verify with a made-up challenge is refused (400) and reveals nothing", (await call("POST", "/auth/verify", null, { challenge: hexId, code: "123456" }, OT(1))).status === 400);
+check("verify with an injection string as the challenge is a clean 400", (await call("POST", "/auth/verify", null, { challenge: "x' OR '1'='1' --xxxxxxxxxxxxxxxxxxxxxx", code: "123456" }, OT(2))).status === 400);
+check("verify with an object as the code (NoSQL-style) is a 400", (await call("POST", "/auth/verify", null, { challenge: hexId, code: { $ne: "" } }, OT(3))).status === 400);
+check("verify with a 7-digit or lettered code is a 400", (await call("POST", "/auth/verify", null, { challenge: hexId, code: "1234567" }, OT(4))).status === 400 && (await call("POST", "/auth/verify", null, { challenge: hexId, code: "abcdef" }, OT(5))).status === 400);
+const victimOtp = await call("POST", "/auth/login", null, { email: A.email, password: "password123" }, OT(6));
+check("with the right password and codes on, no token comes back", victimOtp.status === 200 && victimOtp.data.otpRequired === true && !victimOtp.data.token && !/token/.test(JSON.stringify(Object.keys(victimOtp.data))));
+check("the challenge reply does not contain the code unless it is a local test", !!victimOtp.data.devCode === true); // local server only; production never sets the dev header switch
+const noHeader = await call("POST", "/auth/login", null, { email: A.email, password: "password123" }, { "X-Test-Ip": `sec-${RUN}-otp7` });
+check("without the test header the reply never holds a devCode", !JSON.stringify(noHeader.data).includes("devCode"));
+const stolen = await call("POST", "/auth/verify", null, { challenge: victimOtp.data.challenge, code: String((Number(victimOtp.data.devCode) + 1) % 1_000_000).padStart(6, "0") }, OT(8));
+check("a wrong guess gives no token and no hint of the real code", stolen.status === 400 && !stolen.data.token && !JSON.stringify(stolen.data).includes(victimOtp.data.devCode));
+const regA = await call("POST", "/auth/register", null, { email: `pend${RUN}@sec.test`, name: "Pending", password: "password123" }, OT(9));
+const pendLogin = await call("POST", "/auth/login", null, { email: `pend${RUN}@sec.test`, password: "password123" }, OT(10));
+check("a pending sign-up is not an account: signing in with its password fails", regA.status === 202 && pendLogin.status === 401);
+const swap = await call("POST", "/auth/verify", null, { challenge: regA.data.challenge, code: victimOtp.data.devCode }, OT(11));
+check("a code from someone else's challenge cannot finish a sign-up", victimOtp.data.devCode === regA.data.devCode || (swap.status === 400 && !swap.data.token));
+check("a sign-up challenge cannot be used to sign in as an existing user", !(await call("POST", "/auth/verify", null, { challenge: regA.data.challenge, code: regA.data.devCode }, OT(12))).data.user?.email?.startsWith("owner"));
+const hostile = await call("POST", "/auth/register", null, { email: `<b>x</b>${RUN}@sec.test`, name: "<script>alert(1)</script>", password: "password123" }, OT(13));
+check("a hostile name or address never reaches an email (400)", hostile.status === 400);
+let burst = 0; for (let i = 0; i < 80; i++) { const x = await call("POST", "/auth/verify", null, { challenge: hexId, code: "000000" }, OT("flood")); if (x.status === 429) burst++; }
+check("blind code guessing from one address is rate limited (429)", burst > 0, `${burst}`);
+check("the workspace export is closed to members, guests, outsiders and the signed-out", (await Promise.all([memberA, guestA, B].map((u) => fetch(`${BASE}/workspaces/${A.wid}/export.csv`, { headers: { Authorization: `Bearer ${u.token}` } }).then((x) => x.status)))).every((s) => s === 403 || s === 404) && (await fetch(`${BASE}/workspaces/${A.wid}/export.csv`)).status === 401);
+const ownExp = await fetch(`${BASE}/workspaces/${A.wid}/export.csv`, { headers: { Authorization: `Bearer ${A.token}` } });
+const ownText = await ownExp.text();
+check("the owner's export contains only their own workspace", ownExp.status === 200 && !ownText.includes(`ownerB`) && !ownText.includes(B.wid));
+check("the owner of workspace A cannot export workspace B", (await fetch(`${BASE}/workspaces/${B.wid}/export.csv`, { headers: { Authorization: `Bearer ${A.token}` } })).status === 404);
+
 console.log(`\n${failures ? failures + " check(s) FAILED" : "All security checks passed"}${warnings ? `, ${warnings} warning(s)` : ""}`);
 process.exit(failures ? 1 : 0);

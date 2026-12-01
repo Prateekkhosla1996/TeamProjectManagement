@@ -9,6 +9,7 @@ import TableView from "../components/TableView";
 import { TagsManager } from "../components/Tags";
 import ImportDialog from "../components/ImportDialog";
 import { useTags } from "../hooks";
+import { downloadBlob, listFileName, listToCsv } from "../exportCsv";
 import FieldsManager from "../components/FieldsManager";
 import FilterBar from "../components/FilterBar";
 import { EMPTY_FILTER, applyFilters } from "../components/filters";
@@ -180,6 +181,13 @@ export default function ListPage() {
             catch (e) { setError((e as Error).message); }
           }}>Save as template</button>}
           {canEdit && <button className="btn-ghost" onClick={() => setShowImport(true)}>Import</button>}
+          {role !== "guest" && (
+            <button className="btn-ghost" disabled={!filtered.length} title={`Download the ${filtered.length} task${filtered.length === 1 ? "" : "s"} shown here as a CSV file`}
+              onClick={() => {
+                downloadBlob(new Blob([listToCsv(d, filtered, memberName, new Map(tags.map((t) => [t.id, t.name])))], { type: "text/csv;charset=utf-8" }), listFileName(d.list.name));
+                if (d.truncated) setError(`Only the first ${d.tasks.length} of ${d.total} tasks are in this list view, so the file has those.`);
+              }}>Export</button>
+          )}
           {canEdit && (
             <form className="flex gap-2" onSubmit={(e) => {
               e.preventDefault();

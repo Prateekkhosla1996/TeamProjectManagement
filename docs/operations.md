@@ -72,6 +72,14 @@ Tags live in the `tags` and `task_tags` tables (migration `0010`). They belong t
 
 The Members page lists every open invite link (migration `0011` adds a use counter and an optional use limit). Revoking deletes the link, so it stops working immediately for sign-up and for joining from an existing account; people who already joined are unaffected. A single-use link is claimed in one atomic step, so two people racing for it cannot both get in, and a person who is already in the workspace opening it does not use it up. Secrets are shown only to the admin who made the link; others see that it exists and can revoke it, except that an admin link made by someone else can only be revoked by the owner. Creating and revoking links is recorded in the activity log. A workspace can have at most 50 open links.
 
+### 2f. Emailed sign-in code (OTP) and CSV export
+
+**Sign-in and sign-up ask for a 6-digit code sent by email** (migration `0012`, table `login_codes`). Sign-in: the password is checked first (a wrong password never sends an email), then the code is emailed and sign-in finishes only when it is entered. Sign-up: the account is **not created until the code is entered**, so nobody can register an address they cannot read; an invite link is not used up until then either. A code lasts 10 minutes, works once, and is stored only as a hash bound to its challenge. Five wrong tries kill the challenge (every try is counted before it is checked, in one atomic step, so parallel guessing cannot beat the limit); "Send a new code" is allowed 3 times, 30 seconds apart; one address gets at most 6 code emails an hour and one IP at most 30. The emailed code is the only second step: forgetting a password still uses the reset link.
+
+It is **on whenever email is set up** (`EMAIL_FROM`, `SMTP_USER`, `SMTP_PASS`). If email is not set up there is nothing to send a code with, so sign-in stays password-only. **If Gmail stops working while codes are on, nobody can sign in** (they see "We could not email your code just now"). The escape hatch is a plain variable: set `"OTP_REQUIRED": "0"` under `vars` in `apps/api/wrangler.jsonc`, run `npx.cmd wrangler deploy`, fix email, then remove it. Before turning codes on for the first time, check that email works (for example with "Forgot your password?" on your own account).
+
+**CSV export.** Every list has an **Export** button (members and admins; guests do not see it). It downloads the tasks currently shown, so any filters you have set apply, plus the list's custom fields. Admins also get **Export all tasks (CSV)** on the Members page: every task in the workspace with its space and list, up to 50,000 rows; archived spaces and lists are left out. That one is rate limited (10 an hour) and each run is logged in `activity_events` (who, when, how many tasks). The column names match the importer, so an export can be imported again. Text that starts with `=`, `+`, `-` or `@` is written with a leading apostrophe so a spreadsheet can never run it as a formula (the apostrophe shows in Excel; it is the standard defence). The file opens in Excel with accents intact (UTF-8 with byte-order mark).
+
 ## 3. Built-in protections
 
 | Area | What is in place |
@@ -150,7 +158,7 @@ Things to know about using Gmail: the From address must be that same Gmail accou
 
 **Good to know**
 
-- Email addresses are not verified at sign-up (people join by invite link), so only invite people you trust. Each person can switch email off themselves.
+- Sign-up verifies the address with an emailed code when email is set up (section 2f). Each person can switch notification email off themselves.
 - Emails travel through whichever mail server you configure, so it sees task titles and names.
 - Never set `EMAIL_PROVIDER` to `log` in production. It is for local testing only and stores email bodies in the database.
 ## 3b. File attachments
@@ -218,7 +226,7 @@ Checked and found sound: every route has a permission check for the right worksp
 
 **Known and accepted** (so nobody assumes otherwise):
 
-- Email addresses are not verified at sign-up. Invite links are what gate sign-up, and only company addresses are accepted.
+- Email addresses are verified by the emailed code when email is set up (section 2f). Without email set up, they are not, and invite links are what gate sign-up. Only company addresses are accepted either way. Anyone who can read a person's inbox can sign in as them with the password; the code does not protect against a stolen password plus a stolen inbox.
 - Invite links can be used by several people until they expire unless they were made single-use; admins can now see and revoke them. Treat a link like a password; admin links last one day.
 - Sign-in attempts are limited per address and per account together, not per account alone, so a spread-out guessing attack is slowed but not stopped. A per-account lock would let anyone lock the whole company out, so it is deliberately not used. Passwords need 8 characters; common-password checking is not built.
 - The session token lives in the browser's local storage, as is usual for an app like this. The Content-Security-Policy (scripts from this site only) is what protects it.

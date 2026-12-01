@@ -56,6 +56,13 @@ import {
   importSchema,
   mapPriority,
   mapStatus as matchImportStatus,
+  verifyCodeSchema,
+  resendCodeSchema,
+  OTP_TTL_MINUTES,
+  toCsv,
+  EXPORT_HEADERS,
+  exportFileName,
+  type OtpChallenge,
   type ImportResult,
   type InviteInfo,
   type EmailMode,
@@ -66,6 +73,7 @@ import { buildEmail, buildResetEmail, emailConfigured, sendEmail, type EmailItem
 import { RESET_TTL_MINUTES, newResetToken, plausibleToken, resetExpiry, sha256Hex } from "./reset";
 import { contentDisposition, fromChunks, isBlockedName, safeName, sniffKind, toChunks } from "./attachments";
 import { groupsFor, type LiveEvent } from "./live";
+import { OTP_MAX_ATTEMPTS, OTP_MAX_RESENDS, OTP_RESEND_GAP_SEC, buildCodeEmail, hashCode, maskEmail, newChallengeId, newCode, safeEqual } from "./otp";
 
 export interface Env {
   DB: D1Database;
@@ -92,6 +100,8 @@ export interface Env {
   SIGNUP?: string;
   /** Local testing only: trust the X-Test-Ip header as the client IP. Never set in production. */
   DEV_ALLOW_IP_HEADER?: string;
+  /** "0" turns the emailed sign-in / sign-up code off (an escape hatch if email breaks). Otherwise it is on whenever email is set up. */
+  OTP_REQUIRED?: string;
 }
 type Vars = { userId: string; wsId?: string; spaceId?: string };
 type AppCtx = Context<{ Bindings: Env; Variables: Vars }>;
@@ -358,7 +368,20 @@ app.get("/api/auth/config", (c) => c.json({
   signup: c.env.SIGNUP === "invite-only" ? "invite-only" : "open",
   /** Whether "Forgot password" can send an email; if not, an admin has to hand out a reset link. */
   passwordResetByEmail: emailConfigured(c.env),
+  /** Whether sign-in and sign-up ask for an emailed code. */
+  otp: otpRequired(c),
 }));
+
+/** Emailed codes are on whenever email is set up, unless OTP_REQUIRED="0". (If email is not set up there is no way to send a
+ *  code, so sign-in stays password-only rather than locking everyone out.) Local tests can force it per request. */
+function otpRequired(c: AppCtx): boolean {
+  if (c.env.DEV_ALLOW_IP_HEADER === "1") {
+    const h = c.req.header("X-Test-Otp");
+    if (h === "1") return true;
+    if (h === "0") return false;
+  }
+  return c.env.OTP_REQUIRED !== "0" && emailConfigured(c.env);
+}
 
 /** Uses up one use of an invite in a single step, so two people cannot both take the last use of a single-use link.
  *  Returns null when the link is unknown, expired, revoked or used up. */
@@ -380,13 +403,32 @@ app.post("/api/auth/register", async (c: AppCtx) => {
   const existing = await c.env.DB.prepare("SELECT id FROM users WHERE email = ?").bind(body.email).first();
   if (existing) throw new HTTPException(409, { message: "An account with this email already exists" });
 
-  const userId = uid();
   const passwordHash = await hashPassword(body.password);
-  const stmts = [c.env.DB.prepare("INSERT INTO users (id, email, name, password_hash) VALUES (?,?,?,?)").bind(userId, body.email, body.name, passwordHash)];
+  if (otpRequired(c)) {
+    // Fail early (without using the link up) if the invite is already dead, then wait for the emailed code.
+    if (body.inviteToken) {
+      const live = await c.env.DB.prepare("SELECT 1 AS x FROM invites WHERE token = ? AND expires_at > ? AND (max_uses IS NULL OR uses < max_uses)").bind(body.inviteToken, now()).first();
+      if (!live) throw new HTTPException(400, { message: INVITE_DEAD });
+    }
+    const out = await startChallenge(c, { purpose: "register", email: body.email, name: body.name, payload: { passwordHash, inviteToken: body.inviteToken ?? null } });
+    return c.json(out, 202);
+  }
+  return createAccount(c, { email: body.email, name: body.name, passwordHash, inviteToken: body.inviteToken });
+});
+
+const INVITE_DEAD = "This invite link is invalid, has expired, was revoked or has already been used";
+
+/** Creates the user (and either joins the invited workspace or makes a new one) and signs them in. */
+async function createAccount(c: AppCtx, a: { email: string; name: string; passwordHash: string; inviteToken?: string | null }) {
+  const body = { email: a.email, name: a.name, inviteToken: a.inviteToken ?? undefined };
+  const exists = await c.env.DB.prepare("SELECT id FROM users WHERE email = ?").bind(a.email).first();
+  if (exists) throw new HTTPException(409, { message: "An account with this email already exists" });
+  const userId = uid();
+  const stmts = [c.env.DB.prepare("INSERT INTO users (id, email, name, password_hash) VALUES (?,?,?,?)").bind(userId, body.email, body.name, a.passwordHash)];
 
   if (body.inviteToken) {
     const inv = await claimInvite(c.env, body.inviteToken);
-    if (!inv) throw new HTTPException(400, { message: "This invite link is invalid, has expired, was revoked or has already been used" });
+    if (!inv) throw new HTTPException(400, { message: INVITE_DEAD });
     stmts.push(c.env.DB.prepare("INSERT INTO memberships (workspace_id, user_id, role) VALUES (?,?,?)").bind(inv.workspace_id, userId, inv.role));
   } else {
     const wsId = uid(), spaceId = uid(), listId = uid();
@@ -402,6 +444,92 @@ app.post("/api/auth/register", async (c: AppCtx) => {
   // "dom" records which domain this session was issued for, so tightening the policy later ends old sessions.
   const token = await signJwt({ sub: userId, dom: domainOf(body.email), se: 0 }, c.env.JWT_SECRET);
   return c.json({ token, user: { id: userId, email: body.email, name: body.name } }, 201);
+}
+
+// ---------- emailed one-time codes ----------
+/** Makes a challenge, emails the code, and returns what the browser needs to ask for it. The code is never stored, only its hash. */
+async function startChallenge(
+  c: AppCtx,
+  o: { purpose: "login" | "register"; email: string; name: string; userId?: string; payload?: unknown },
+): Promise<OtpChallenge> {
+  // Per address and per IP, so nobody can use this to flood someone's inbox.
+  await rateLimit(c, `otp-mail:${o.email}`, 6, 3600);
+  await rateLimit(c, `otp-mail-ip:${clientIp(c)}`, 30, 3600);
+  const challenge = newChallengeId();
+  const code = newCode();
+  const expires = new Date(Date.now() + OTP_TTL_MINUTES * 60_000).toISOString();
+  await c.env.DB.batch([
+    // A newer attempt replaces any older one for the same address and purpose.
+    c.env.DB.prepare("DELETE FROM login_codes WHERE email = ? AND purpose = ?").bind(o.email, o.purpose),
+    c.env.DB.prepare(
+      "INSERT INTO login_codes (id, purpose, email, name, user_id, payload, code_hash, expires_at, sent_at) VALUES (?,?,?,?,?,?,?,?,?)",
+    ).bind(challenge, o.purpose, o.email, o.name, o.userId ?? null, o.payload ? JSON.stringify(o.payload) : null, await hashCode(challenge, code), expires, now()),
+  ]);
+  await mailCode(c, challenge, o.email, o.name, o.purpose, code);
+  const out: OtpChallenge = { otpRequired: true, challenge, email: maskEmail(o.email), expiresInMinutes: OTP_TTL_MINUTES };
+  if (c.env.DEV_ALLOW_IP_HEADER === "1" && c.req.header("X-Test-Otp") === "1") out.devCode = code; // local tests only
+  return out;
+}
+
+async function mailCode(c: AppCtx, challenge: string, email: string, name: string, purpose: "login" | "register", code: string) {
+  try {
+    await sendEmail(c.env, { to: email, toName: name, ...buildCodeEmail({ recipientName: name, code, minutes: OTP_TTL_MINUTES, purpose }) });
+  } catch (e) {
+    console.error("sign-in code email failed:", (e as Error).message);
+    await c.env.DB.prepare("DELETE FROM login_codes WHERE id = ?").bind(challenge).run();
+    throw new HTTPException(503, { message: "We could not email your code just now. Please try again in a minute." });
+  }
+}
+
+// Step two of sign-in and sign-up: check the code. Every try is counted before it is checked, in one atomic step, so
+// parallel guesses cannot beat the limit; after five wrong tries the challenge is dead.
+app.post("/api/auth/verify", async (c: AppCtx) => {
+  await rateLimit(c, `otp-verify-ip:${clientIp(c)}`, 60, 900);
+  const body = await parse(c, verifyCodeSchema);
+  const dead = new HTTPException(400, { message: "This code has expired or was entered wrongly too many times. Start again." });
+  const row = await c.env.DB.prepare(
+    "UPDATE login_codes SET attempts = attempts + 1 WHERE id = ?1 AND expires_at > ?2 AND attempts < ?3 RETURNING *",
+  ).bind(body.challenge, now(), OTP_MAX_ATTEMPTS).first<any>();
+  if (!row) throw dead;
+  if (!safeEqual(await hashCode(body.challenge, body.code), row.code_hash)) {
+    const left = OTP_MAX_ATTEMPTS - row.attempts;
+    throw new HTTPException(400, { message: left > 0 ? `That code is not right. ${left} ${left === 1 ? "try" : "tries"} left.` : "That code is not right, and there are no tries left. Start again." });
+  }
+  // Use it up in one step: only one request can ever win this, so a code cannot be used twice.
+  const used = await c.env.DB.prepare("DELETE FROM login_codes WHERE id = ? RETURNING id").bind(body.challenge).first();
+  if (!used) throw dead;
+
+  if (row.purpose === "register") {
+    requireAllowedDomain(c.env, row.email);
+    const p = JSON.parse(row.payload ?? "{}") as { passwordHash?: string; inviteToken?: string | null };
+    if (!p.passwordHash) throw dead;
+    return createAccount(c, { email: row.email, name: row.name, passwordHash: p.passwordHash, inviteToken: p.inviteToken });
+  }
+  const u = await c.env.DB.prepare("SELECT id, email, name, session_epoch FROM users WHERE id = ?").bind(row.user_id).first<any>();
+  if (!u) throw dead;
+  requireAllowedDomain(c.env, u.email);
+  const token = await signJwt({ sub: u.id, dom: domainOf(u.email), se: u.session_epoch }, c.env.JWT_SECRET);
+  return c.json({ token, user: { id: u.id, email: u.email, name: u.name } });
+});
+
+// "Send a new code": at most 3 times per challenge and 30 seconds apart; a new code resets the try counter.
+app.post("/api/auth/resend", async (c: AppCtx) => {
+  await rateLimit(c, `otp-resend-ip:${clientIp(c)}`, 20, 3600);
+  const body = await parse(c, resendCodeSchema);
+  const row = await c.env.DB.prepare("SELECT * FROM login_codes WHERE id = ? AND expires_at > ?").bind(body.challenge, now()).first<any>();
+  if (!row) throw new HTTPException(400, { message: "This sign-in has expired. Start again." });
+  if (row.resends >= OTP_MAX_RESENDS) throw new HTTPException(400, { message: "A new code was already sent several times. Start again." });
+  const wait = OTP_RESEND_GAP_SEC - Math.floor((Date.now() - Date.parse(row.sent_at)) / 1000);
+  if (wait > 0) throw new HTTPException(429, { message: `Please wait ${wait} seconds before asking for another code.` });
+  await rateLimit(c, `otp-mail:${row.email}`, 6, 3600);
+  const code = newCode();
+  const expires = new Date(Date.now() + OTP_TTL_MINUTES * 60_000).toISOString();
+  await c.env.DB.prepare("UPDATE login_codes SET code_hash = ?, expires_at = ?, sent_at = ?, attempts = 0, resends = resends + 1 WHERE id = ?")
+    .bind(await hashCode(body.challenge, code), expires, now(), body.challenge).run();
+  await mailCode(c, body.challenge, row.email, row.name, row.purpose, code);
+  const out: { ok: true; expiresInMinutes: number; devCode?: string } = { ok: true, expiresInMinutes: OTP_TTL_MINUTES };
+  if (c.env.DEV_ALLOW_IP_HEADER === "1" && c.req.header("X-Test-Otp") === "1") out.devCode = code;
+  return c.json(out);
 });
 
 app.post("/api/auth/login", async (c: AppCtx) => {
@@ -414,6 +542,8 @@ app.post("/api/auth/login", async (c: AppCtx) => {
   // Always run a hash to keep timing similar whether or not the user exists.
   const ok = u ? await verifyPassword(body.password, u.password_hash) : (await hashPassword(body.password), false);
   if (!u || !ok) throw new HTTPException(401, { message: "Incorrect email or password" });
+  // Right password: now prove the inbox too. (Wrong passwords never send an email, so this cannot be used to spam anyone.)
+  if (otpRequired(c)) return c.json(await startChallenge(c, { purpose: "login", email: u.email, name: u.name, userId: u.id }));
   const token = await signJwt({ sub: u.id, dom: domainOf(u.email), se: u.session_epoch }, c.env.JWT_SECRET);
   return c.json({ token, user: { id: u.id, email: u.email, name: u.name } });
 });
@@ -552,6 +682,46 @@ app.put("/api/me/email", async (c: AppCtx) => {
 });
 
 // Local development only: read back what the "log" provider recorded for the signed-in user.
+// Everything in the workspace as one CSV file. Admins only, rate limited, and recorded in the activity log. Archived spaces
+// and lists are left out. (Exporting one list is done in the browser from the tasks it is already allowed to see.)
+const MAX_EXPORT_ROWS = 50_000;
+app.get("/api/workspaces/:wid/export.csv", async (c: AppCtx) => {
+  const wid = param(c, "wid");
+  await need(c, wid, "admin");
+  await rateLimit(c, `export:${c.get("userId")}`, 10, 3600);
+  const { results } = await c.env.DB.prepare(
+    `SELECT t.id, t.title, t.description, t.priority, t.start_date, t.due_date, t.parent_id, t.estimate_min, t.created_at, t.completed_at,
+       sp.name AS space_name, l.name AS list_name, st.name AS status_name,
+       (SELECT group_concat(u.name, '; ') FROM task_assignees ta JOIN users u ON u.id = ta.user_id WHERE ta.task_id = t.id) AS assignees,
+       (SELECT group_concat(tg.name, '; ') FROM task_tags tt JOIN tags tg ON tg.id = tt.tag_id WHERE tt.task_id = t.id) AS tag_names,
+       (SELECT COALESCE(SUM(duration_sec), 0) FROM time_entries WHERE task_id = t.id) AS tracked_sec
+     FROM tasks t
+     JOIN lists l ON l.id = t.list_id JOIN spaces sp ON sp.id = l.space_id JOIN statuses st ON st.id = t.status_id
+     WHERE l.workspace_id = ?1 AND l.archived_at IS NULL AND sp.archived_at IS NULL
+     ORDER BY sp.position, l.position, t.parent_id IS NOT NULL, t.position
+     LIMIT ?2`,
+  ).bind(wid, MAX_EXPORT_ROWS + 1).all<any>();
+  if (results.length > MAX_EXPORT_ROWS) throw new HTTPException(413, { message: `This workspace has more than ${MAX_EXPORT_ROWS.toLocaleString("en-US")} tasks. Export one list at a time instead.` });
+  const rows = [["Space", "List", ...EXPORT_HEADERS] as (string | number | null)[]];
+  for (const r of results) {
+    rows.push([
+      r.space_name, r.list_name, r.id, r.title, r.description, r.status_name, r.priority, r.assignees, r.tag_names,
+      r.start_date, r.due_date, r.parent_id, r.estimate_min, Math.round(r.tracked_sec / 60), r.created_at, r.completed_at,
+    ]);
+  }
+  await logActivity(c, wid, "workspace", wid, "exported", { tasks: results.length }).run();
+  const ws = await c.env.DB.prepare("SELECT name FROM workspaces WHERE id = ?").bind(wid).first<{ name: string }>();
+  return new Response(toCsv(rows), {
+    headers: {
+      "Content-Type": "text/csv; charset=utf-8",
+      "Content-Disposition": contentDisposition(exportFileName(ws?.name ?? "workspace")),
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": "default-src 'none'; sandbox",
+    },
+  });
+});
+
 app.get("/api/dev/emails", async (c: AppCtx) => {
   if (c.env.DEV_ALLOW_IP_HEADER !== "1") throw new HTTPException(404, { message: "Not found" });
   const me = await one<any>(c, "SELECT email FROM users WHERE id = ?", c.get("userId"));
@@ -2041,6 +2211,7 @@ export default {
   scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext) {
     ctx.waitUntil(
       (async () => {
+        await env.DB.prepare("DELETE FROM login_codes WHERE expires_at < ?").bind(new Date(Date.now() - 3600_000).toISOString()).run();
         await runReminders(env);
         // Reminders are new notifications: send them to instant-mode people now, and everyone's digest.
         await sendPendingEmails(env, "instant");

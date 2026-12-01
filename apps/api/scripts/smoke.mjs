@@ -1171,5 +1171,133 @@ check("...so a newcomer can still use it", (await regVia("singlenewcomer", singl
 check("creating an admin link is still owner-only", (await call("POST", `/workspaces/${wid}/invites`, invAdmin.token, { role: "admin" })).status === 403);
 check("the invite list never exposes other people's secrets in any field", !JSON.stringify((await call("GET", `/workspaces/${wid}/invites`, invAdmin.token)).data.invites.filter((x) => !x.mine)).includes('"token"'));
 
+// ---------- emailed one-time codes (forced on per request; the local server runs with them off by default) ----------
+console.log("\n-- one-time codes --");
+const otpIp = `otp-${RUN_ID}`;
+const callO = async (method, path, body, ip = otpIp, extra = {}) => {
+  const res = await fetch(BASE + path, { method, headers: { "Content-Type": "application/json", "X-Test-Ip": ip, "X-Test-Otp": "1", ...extra }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(15000) });
+  return { status: res.status, data: await res.json().catch(() => ({})) };
+};
+const wrongCode = (c) => String((Number(c) + 1) % 1_000_000).padStart(6, "0");
+r = await call("GET", "/auth/config", null);
+check("auth config tells the screen whether codes are on", typeof r.data.otp === "boolean");
+
+const otpEmail = `otp${run}@test.dev`;
+r = await callO("POST", "/auth/register", { email: otpEmail, name: "Otto Otp", password: "password123" });
+check("sign-up asks for a code instead of signing in (202, no token)", r.status === 202 && r.data.otpRequired === true && !r.data.token && /^[0-9a-f]{48}$/.test(r.data.challenge), JSON.stringify(r.data));
+check("the address in the reply is masked", r.data.email === `ot***@test.dev`, r.data.email);
+const regCh = r.data;
+check("no account exists until the code is entered", (await call("POST", "/auth/login", null, { email: otpEmail, password: "password123" }, `${otpIp}-x`)).status === 401);
+check("the code was emailed", /^\d{6}$/.test(regCh.devCode ?? ""));
+r = await callO("POST", "/auth/verify", { challenge: regCh.challenge, code: wrongCode(regCh.devCode) });
+check("a wrong code is refused and says how many tries are left", r.status === 400 && /4 tries left/.test(r.data.error?.message), JSON.stringify(r.data));
+r = await callO("POST", "/auth/verify", { challenge: regCh.challenge, code: "12" });
+check("a code that is not 6 digits is a 400", r.status === 400);
+r = await callO("POST", "/auth/verify", { challenge: "0".repeat(48), code: "123456" });
+check("an unknown challenge is refused", r.status === 400);
+r = await callO("POST", "/auth/verify", { challenge: regCh.challenge, code: regCh.devCode });
+check("the right code creates the account and signs in (201)", r.status === 201 && !!r.data.token && r.data.user.email === otpEmail, JSON.stringify(r.data));
+const otpUser = r.data.token;
+check("the new token works", (await call("GET", "/me", otpUser)).status === 200);
+r = await callO("POST", "/auth/verify", { challenge: regCh.challenge, code: regCh.devCode });
+check("a code cannot be used twice", r.status === 400);
+
+// sign-in
+r = await callO("POST", "/auth/login", { email: otpEmail, password: "wrong-password" });
+check("a wrong password never sends a code", r.status === 401 && !r.data.challenge);
+r = await callO("POST", "/auth/login", { email: otpEmail, password: "password123" });
+check("the right password asks for a code, no token yet", r.status === 200 && r.data.otpRequired === true && !r.data.token, JSON.stringify(r.data));
+const loginCh = r.data;
+r = await callO("POST", "/auth/verify", { challenge: loginCh.challenge, code: loginCh.devCode });
+check("the code signs in", r.status === 200 && !!r.data.token && r.data.user.email === otpEmail);
+check("the code is also in the email log", (await call("GET", "/dev/emails", otpUser)).data.emails.some((e) => e.body_text.includes(loginCh.devCode) && e.subject.includes(loginCh.devCode)));
+
+// five wrong tries kill the challenge, even for the right code
+r = await callO("POST", "/auth/login", { email: otpEmail, password: "password123" });
+const lockCh = r.data;
+let lastTry;
+for (let i = 0; i < 5; i++) lastTry = await callO("POST", "/auth/verify", { challenge: lockCh.challenge, code: wrongCode(lockCh.devCode) });
+check("the fifth wrong try says there are none left", lastTry.status === 400 && /no tries left/.test(lastTry.data.error?.message), JSON.stringify(lastTry.data));
+r = await callO("POST", "/auth/verify", { challenge: lockCh.challenge, code: lockCh.devCode });
+check("after five wrong tries even the right code is refused", r.status === 400 && !r.data.token);
+
+// parallel guessing cannot beat the limit
+r = await callO("POST", "/auth/login", { email: otpEmail, password: "password123" });
+const parCh = r.data;
+const guesses = await Promise.all(Array.from({ length: 30 }, (_, i) => callO("POST", "/auth/verify", { challenge: parCh.challenge, code: String(100000 + i * 7919 % 800000 === Number(parCh.devCode) ? 999999 : 100000 + i * 7919 % 800000) })));
+check("30 parallel guesses: none succeeds", guesses.every((g) => !g.data.token));
+r = await callO("POST", "/auth/verify", { challenge: parCh.challenge, code: parCh.devCode });
+check("and the challenge is dead afterwards", r.status === 400 && !r.data.token);
+
+// resend
+r = await callO("POST", "/auth/login", { email: otpEmail, password: "password123" });
+const rsCh = r.data;
+r = await callO("POST", "/auth/resend", { challenge: rsCh.challenge });
+check("a new code cannot be asked for within 30 seconds (429)", r.status === 429, JSON.stringify(r.data));
+r = await callO("POST", "/auth/resend", { challenge: "f".repeat(48) });
+check("resending for an unknown challenge is a 400", r.status === 400);
+
+// a newer sign-in replaces the older challenge
+r = await callO("POST", "/auth/login", { email: otpEmail, password: "password123" });
+check("a newer sign-in kills the older challenge", (await callO("POST", "/auth/verify", { challenge: rsCh.challenge, code: rsCh.devCode })).status === 400 && !!(await callO("POST", "/auth/verify", { challenge: r.data.challenge, code: r.data.devCode })).data.token);
+
+// a code is bound to its own challenge
+const c1 = (await callO("POST", "/auth/login", { email: otpEmail, password: "password123" }, `${otpIp}-b1`)).data;
+const regOther = (await callO("POST", "/auth/register", { email: `otp2${run}@test.dev`, name: "Other", password: "password123" }, `${otpIp}-b2`)).data;
+check("a code from another challenge does not work", c1.devCode === regOther.devCode || (await callO("POST", "/auth/verify", { challenge: regOther.challenge, code: c1.devCode })).status === 400);
+
+// invites are not used up until the code is entered
+const otpInvTok = (await call("POST", `/workspaces/${wid}/invites`, owner, { role: "member", singleUse: true })).data.token;
+const invEmail = `otpinv${run}@test.dev`;
+const invCh = (await callO("POST", "/auth/register", { email: invEmail, name: "Inv Otp", password: "password123", inviteToken: otpInvTok }, `${otpIp}-i1`)).data;
+check("starting sign-up with an invite does not use the link up", (await call("GET", `/workspaces/${wid}/invites`, owner)).data.invites.some((i) => i.token === otpInvTok && i.uses === 0));
+r = await callO("POST", "/auth/verify", { challenge: invCh.challenge, code: invCh.devCode });
+check("entering the code joins the workspace and uses the link", r.status === 201 && (await call("GET", "/me", r.data.token)).data.workspaces.some((w) => w.id === wid) && !(await call("GET", `/workspaces/${wid}/invites`, owner)).data.invites.some((i) => i.token === otpInvTok));
+r = await callO("POST", "/auth/register", { email: `otpdead${run}@test.dev`, name: "Dead", password: "password123", inviteToken: otpInvTok }, `${otpIp}-i2`);
+check("a used-up link is refused before any email is sent", r.status === 400 && !r.data.challenge);
+r = await callO("POST", "/auth/register", { email: otpEmail, name: "Dup", password: "password123" }, `${otpIp}-i3`);
+check("an existing address is still a 409", r.status === 409);
+
+// mail flooding: one address cannot be mailed more than 6 times an hour
+const flood = `flood${run}@test.dev`;
+await call("POST", "/auth/register", null, { email: flood, name: "Flood", password: "password123" }, `${otpIp}-f0`);
+let sent = 0, limited = 0;
+for (let i = 0; i < 9; i++) { const x = await callO("POST", "/auth/login", { email: flood, password: "password123" }, `${otpIp}-f${i}`); if (x.data.challenge) sent++; if (x.status === 429) limited++; }
+check("one address gets at most 6 code emails an hour", sent === 6 && limited === 3, `sent ${sent}, limited ${limited}`);
+
+// default stays password-only locally
+r = await call("POST", "/auth/login", null, { email: otpEmail, password: "password123" }, `${otpIp}-d`);
+check("with codes off, sign-in still returns a token directly", r.status === 200 && !!r.data.token);
+const noDev = await fetch(BASE + "/auth/login", { method: "POST", headers: { "Content-Type": "application/json", "X-Test-Ip": `${otpIp}-g` }, body: JSON.stringify({ email: otpEmail, password: "password123" }) });
+check("a normal sign-in never carries a devCode", !JSON.stringify(await noDev.json()).includes("devCode"));
+
+// ---------- CSV export of the whole workspace ----------
+console.log("\n-- CSV export --");
+const csvRes = async (token, id = wid) => {
+  const res = await fetch(`${BASE}/workspaces/${id}/export.csv`, { headers: { Authorization: `Bearer ${token}`, "X-Test-Ip": `exp-${RUN_ID}` } });
+  const buf = new Uint8Array(await res.arrayBuffer()); return { status: res.status, headers: res.headers, bom: buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf, text: new TextDecoder().decode(buf) };
+};
+let ex = await csvRes(owner);
+check("the owner can download the workspace CSV", ex.status === 200 && /^text\/csv/.test(ex.headers.get("content-type")), `${ex.status}`);
+check("it is a download, never rendered", /^attachment; filename="team-pm-.*\.csv"/.test(ex.headers.get("content-disposition") ?? "") && ex.headers.get("x-content-type-options") === "nosniff" && /sandbox/.test(ex.headers.get("content-security-policy") ?? ""));
+check("it starts with a byte-order mark and the header row", ex.bom && ex.text.startsWith("Space,List,Task ID,Task name,Description,Status,Priority,Assignees,Tags"));
+check("it has a row per task", ex.text.split("\r\n").filter(Boolean).length > 5, `${ex.text.split("\r\n").length} lines`);
+// a hostile title is defused
+const exList = (await call("GET", `/workspaces/${wid}/tree`, owner)).data.spaces[0].lists[0].id;
+await call("POST", `/lists/${exList}/tasks`, owner, { title: `=HYPERLINK("http://evil.example","click")` });
+await call("POST", `/lists/${exList}/tasks`, owner, { title: `Comma, "quote"\nnewline` });
+ex = await csvRes(owner);
+check("a title that starts with = is exported as text, not a formula", ex.text.includes(`"'=HYPERLINK(""http://evil.example"",""click"")"`) && !/(^|,)=HYPERLINK/m.test(ex.text));
+check("commas, quotes and line breaks survive", ex.text.includes(`"Comma, ""quote""\nnewline"`));
+const freshInv = (await call("POST", `/workspaces/${wid}/invites`, owner, { role: "member" })).data.token;
+const freshMember = (await callO("POST", "/auth/register", { email: `expm${run}@test.dev`, name: "Exp Member", password: "password123", inviteToken: freshInv }, `${otpIp}-m1`, { "X-Test-Otp": "0" })).data.token;
+check("a member cannot export the whole workspace (403)", (await csvRes(freshMember)).status === 403);
+check("a guest cannot (403)", (await csvRes(guest)).status === 403);
+check("someone outside the workspace gets a 404", (await csvRes(outsider)).status === 404);
+check("signed out is a 401", (await fetch(`${BASE}/workspaces/${wid}/export.csv`)).status === 401);
+let throttled = 0;
+for (let i = 0; i < 12; i++) if ((await csvRes(owner)).status === 429) throttled++;
+check("exports are rate limited (10 an hour)", throttled >= 1, `throttled ${throttled}`);
+
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nAll checks passed");
 process.exit(failures ? 1 : 0);

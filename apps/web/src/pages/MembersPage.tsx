@@ -3,6 +3,7 @@ import { useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
 import { useAuth } from "../auth";
+import { downloadBlob } from "../exportCsv";
 
 /** "expires in 6 days" / "expires in 5 hours" / "expires soon". */
 function expiresIn(iso: string) {
@@ -25,6 +26,7 @@ export default function MembersPage() {
   const [singleUse, setSingleUse] = useState(false);
   const [link, setLink] = useState("");
   const [error, setError] = useState("");
+  const [exporting, setExporting] = useState(false);
   const [resetFor, setResetFor] = useState<{ userId: string; name: string; url: string } | null>(null);
   const makeLink = useMutation({
     mutationFn: (m: { userId: string; name: string }) => api.createResetLink(wid, m.userId).then((r) => ({ ...m, url: r.url })),
@@ -157,6 +159,24 @@ export default function MembersPage() {
               );
             })}
           </ul>
+        </div>
+      )}
+
+      {isAdmin && (
+        <div className="mt-6 max-w-xl rounded-lg bg-white p-4 ring-1 ring-slate-200">
+          <h2 className="mb-1 font-medium">Export your data</h2>
+          <p className="mb-3 text-sm text-slate-600">
+            Download every task in this workspace as one CSV file that opens in Excel or Google Sheets: space, list, status, assignees, tags, dates and time tracked. Archived spaces and lists are left out.
+            To export a single list, use the Export button on that list.
+          </p>
+          <button className="btn-ghost pointer-coarse:min-h-11" disabled={exporting}
+            onClick={async () => {
+              setError(""); setExporting(true);
+              try { const f = await api.exportWorkspace(wid); downloadBlob(f.blob, f.filename); }
+              catch (e) { setError((e as Error).message); }
+              finally { setExporting(false); }
+            }}>{exporting ? "Preparing…" : "Export all tasks (CSV)"}</button>
+          <p className="mt-2 text-xs text-slate-500">Every export is logged with who ran it, when, and how many tasks it held.</p>
         </div>
       )}
     </div>
