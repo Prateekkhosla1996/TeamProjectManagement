@@ -9,6 +9,7 @@
     "db:migrate:remote": "wrangler d1 migrations apply team-pm --remote",
     "deploy": "wrangler deploy",
     "typecheck": "tsc -p tsconfig.json",
+    "security": "node scripts/security.mjs",
     "test": "vitest run"
   },
   "dependencies": {

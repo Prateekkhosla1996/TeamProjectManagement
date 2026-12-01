@@ -124,6 +124,9 @@ app.use("/api/*", async (c, next) => {
   const isUpload = c.req.method === "POST" && /^\/api\/tasks\/[^/]+\/attachments$/.test(c.req.path);
   const len = Number(c.req.header("Content-Length") ?? 0);
   if (isUpload && !c.req.header("Content-Length")) return c.json({ error: { message: "Content-Length is required for uploads" } }, 411);
+  // The size limit reads the declared length, so a body that does not declare one (chunked transfer) is refused outright.
+  if (["POST", "PUT", "PATCH"].includes(c.req.method) && !c.req.header("Content-Length") && c.req.raw.body) return c.json({ error: { message: "Content-Length is required" } }, 411);
+  if (Number.isNaN(len) || len < 0) return c.json({ error: { message: "Bad Content-Length" } }, 400);
   const isImport = c.req.method === "POST" && /^\/api\/lists\/[^/]+\/import$/.test(c.req.path);
   if (len > (isUpload ? MAX_ATTACHMENT_BYTES : isImport ? MAX_IMPORT_BODY_BYTES : MAX_BODY_BYTES)) {
     return c.json({ error: { message: isUpload ? `Files can be at most ${MAX_ATTACHMENT_BYTES / 1024 / 1024} MB` : "Request too large" } }, 413);
@@ -150,6 +153,10 @@ app.use("/api/*", async (c, next) => {
     c.header("X-Content-Type-Options", "nosniff");
     c.header("Referrer-Policy", "no-referrer");
     c.header("X-Frame-Options", "DENY");
+    c.header("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+    c.header("Cross-Origin-Resource-Policy", "same-origin");
+    // JSON never needs to load anything. File downloads set their own, stricter policy, which is kept.
+    if (!c.res.headers.get("Content-Security-Policy")) c.header("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'");
   }
 });
 
@@ -608,6 +615,8 @@ app.patch("/api/workspaces/:wid/members/:userId", async (c: AppCtx) => {
   const current = await one<{ role: Role }>(c, "SELECT role FROM memberships WHERE workspace_id = ? AND user_id = ?", wid, target);
   if (current.role === "owner" || newRole === "owner") throw new HTTPException(400, { message: "Ownership cannot be changed here" });
   if (role !== "owner" && RANK[newRole] >= RANK.admin) throw new HTTPException(403, { message: "Only the owner can grant admin" });
+  // Peers cannot demote or lock out each other: changing an admin is the owner's call.
+  if (role !== "owner" && RANK[current.role] >= RANK.admin) throw new HTTPException(403, { message: "Only the owner can change an admin's role" });
   await c.env.DB.batch([
     c.env.DB.prepare("UPDATE memberships SET role = ? WHERE workspace_id = ? AND user_id = ?").bind(newRole, wid, target),
     logActivity(c, wid, "member", target, "role_changed", { role: newRole }),
@@ -617,9 +626,10 @@ app.patch("/api/workspaces/:wid/members/:userId", async (c: AppCtx) => {
 
 app.delete("/api/workspaces/:wid/members/:userId", async (c: AppCtx) => {
   const wid = param(c, "wid"), target = param(c, "userId");
-  await need(c, wid, "admin");
+  const role = await need(c, wid, "admin");
   const current = await one<{ role: Role }>(c, "SELECT role FROM memberships WHERE workspace_id = ? AND user_id = ?", wid, target);
   if (current.role === "owner") throw new HTTPException(400, { message: "The owner cannot be removed" });
+  if (role !== "owner" && RANK[current.role] >= RANK.admin) throw new HTTPException(403, { message: "Only the owner can remove an admin" });
   await c.env.DB.batch([
     c.env.DB.prepare("DELETE FROM task_assignees WHERE user_id = ? AND task_id IN (SELECT id FROM tasks WHERE workspace_id = ?)").bind(target, wid),
     c.env.DB.prepare("DELETE FROM memberships WHERE workspace_id = ? AND user_id = ?").bind(wid, target),
@@ -630,10 +640,13 @@ app.delete("/api/workspaces/:wid/members/:userId", async (c: AppCtx) => {
 
 app.post("/api/workspaces/:wid/invites", async (c: AppCtx) => {
   const wid = param(c, "wid");
-  await need(c, wid, "admin");
+  const viewerRole = await need(c, wid, "admin");
   const { role } = await parse(c, createInviteSchema);
+  // An admin invite is a way to create a new admin, so it follows the same rule as promoting someone: owner only.
+  if (role === "admin" && viewerRole !== "owner") throw new HTTPException(403, { message: "Only the owner can invite an admin" });
   const token = uid().replace(/-/g, "") + uid().replace(/-/g, "").slice(0, 8);
-  const expires = new Date(Date.now() + 7 * 864e5).toISOString();
+  // A link that creates an admin is the most dangerous one to leave lying around, so it lives for a day, not a week.
+  const expires = new Date(Date.now() + (role === "admin" ? 1 : 7) * 864e5).toISOString();
   await c.env.DB.prepare("INSERT INTO invites (token, workspace_id, role, created_by, expires_at) VALUES (?,?,?,?,?)")
     .bind(token, wid, role, c.get("userId"), expires).run();
   return c.json({ token, role, expiresAt: expires }, 201);
@@ -1297,7 +1310,16 @@ app.get("/api/workspaces/:wid/search", async (c: AppCtx) => {
   const role = await need(c, wid);
   const q = (c.req.query("q") ?? "").trim().slice(0, 100);
   if (q.length < 2) return c.json({ results: [] });
-  const like = `%${q.replace(/[\\%_]/g, (m) => "\\" + m)}%`;
+  // D1 refuses LIKE patterns longer than 50 bytes (an error, not just no results), so long searches are cut to fit.
+  // The pattern is %escaped term%, and escaping and multi-byte characters both make it longer than the term itself.
+  const enc = new TextEncoder();
+  let escaped = "";
+  for (const ch of q) {
+    const piece = /[\\%_]/.test(ch) ? "\\" + ch : ch;
+    if (enc.encode(`%${escaped}${piece}%`).length > 48) break;
+    escaped += piece;
+  }
+  const like = `%${escaped}%`;
   const gScope = (col: string) => (role === "guest" ? ` AND ${col} IN (SELECT space_id FROM guest_spaces WHERE user_id = ?)` : "");
   const gArgs = role === "guest" ? [c.get("userId")] : [];
   const [tasks, comments] = await c.env.DB.batch([

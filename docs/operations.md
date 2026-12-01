@@ -189,6 +189,37 @@ Screens update by themselves when a teammate changes something: new tasks, edits
 
 **Deploying.** The first deployment that includes this creates the Durable Object automatically (the `migrations` entry in `apps/api/wrangler.jsonc`). Do not remove or rename that entry later.
 
+## 3d. Security testing
+
+`apps/api/scripts/security.mjs` plays an attacker against a **local** copy of the API (start it with `npm run dev:api`, then `npm run security -w @team-pm/api`). Never point it at the live site: it creates accounts and data. It builds two separate workspaces with every role and every kind of record, then tries to break in:
+
+- an outsider calls every route with the other workspace's ids (the list of routes is read from the code, so a new route is covered automatically);
+- members, guests and admins try to go beyond their role (promote themselves, invite admins, demote or remove each other, take over accounts);
+- someone legitimate in one workspace tries to reach another through ids hidden in request bodies (templates, dependencies, linked docs, tags, parents, assignees, automations, guest access);
+- forged, expired and stripped tokens, token placement tricks, WebSocket access, signed-out-everywhere and removed members;
+- oversized, chunked and malformed bodies, SQL-style strings, odd ids, search edge cases, CORS, response headers, file-upload tricks (HTML, SVG, executables, header injection, path traversal), and login, reset and rate-limit abuse.
+
+Run it after any change to permissions. What the first run found and what was fixed:
+
+| Finding | Fix |
+|---|---|
+| An admin could create an **admin invite** and so make new admins (only the owner is meant to) | Admin invites are owner-only, and they expire after one day instead of seven |
+| An admin could **demote or remove another admin** | Only the owner can change or remove an admin |
+| A request body sent **without a declared length** (chunked) skipped the size limit | Bodies must declare their length; otherwise 411 |
+| A **long search** (about 50 characters or more) made D1 return a 500 error | The search term is cut to what D1 accepts, counted in bytes |
+| A custom **URL field** would render any stored link, including `javascript:` | The link is shown only for `http://` and `https://` addresses (the server already enforced this when saving) |
+| API responses had no **CSP** or **HSTS** | Added to every API response, plus `object-src 'none'`, `Cross-Origin-Opener-Policy` and `Cross-Origin-Resource-Policy` on the app |
+
+Checked and found sound: every route has a permission check for the right workspace; tokens cannot be forged (algorithm confusion, tampering, guessed secrets, expiry); sessions end on password change and removal; guests are scoped; uploads are never rendered; there are no HTML sinks in the web app; there is no CORS access for other websites; no secrets or personal addresses are in the repository or its history; and the development-only IP header is not set on the live site.
+
+**Known and accepted** (so nobody assumes otherwise):
+
+- Email addresses are not verified at sign-up. Invite links are what gate sign-up, and only company addresses are accepted.
+- Invite links can be used by several people until they expire and there is no screen to revoke one yet. Treat a member or guest link like a password; admin links last one day.
+- Sign-in attempts are limited per address and per account together, not per account alone, so a spread-out guessing attack is slowed but not stopped. A per-account lock would let anyone lock the whole company out, so it is deliberately not used. Passwords need 8 characters; common-password checking is not built.
+- The session token lives in the browser's local storage, as is usual for an app like this. The Content-Security-Policy (scripts from this site only) is what protects it.
+- Ordinary writes by signed-in people (creating tasks, comments) are not rate limited; uploads, imports, sign-in, reset and email are. A malicious insider could use up the free database quota.
+
 ## 4. Backups and recovery
 
 - **Export (do this weekly during beta):**

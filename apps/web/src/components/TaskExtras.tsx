@@ -80,7 +80,7 @@ function TextishInput({ field, value, disabled, onSave }: { field: CustomField; 
     <div className="flex items-center gap-1">
       <input className="input" type={type} disabled={disabled} value={v} aria-label={field.name} onChange={(e) => setV(e.target.value)}
         onBlur={() => v !== value && onSave(v.trim() || null)} />
-      {field.type === "url" && value && <a className="text-indigo-600 hover:underline" href={value} target="_blank" rel="noreferrer noopener" aria-label={`Open ${field.name}`}>↗</a>}
+      {field.type === "url" && /^https?:\/\//i.test(value) && <a className="text-indigo-600 hover:underline" href={value} target="_blank" rel="noreferrer noopener" aria-label={`Open ${field.name}`}>↗</a>}
     </div>
   );
 }
