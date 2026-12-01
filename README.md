@@ -14,6 +14,8 @@ Phone and tablet layout: below 768px the sidebar becomes a slide-out menu with a
 
 Tags and Table view: tasks can carry tags (shared by the whole workspace, so one tag works on every list). Add or create them from a task's panel, filter by them in any view, add one to many selected tasks at once, and rename or recolour them from **Manage tags** (only admins can delete a tag). Every list also has a **Table** view with sortable columns (title, status, priority, assignee, due date, created, and any custom fields), inline status and priority editing, and the same selection and bulk actions as the List view. The **Columns** menu hides or shows any column (custom fields included); the choice is remembered per list on that device, and "Show all columns" resets it. Tags are not copied when a list is made from a template.
 
+CSV and ClickUp import: the **Import** button on a list takes a CSV file, including a ClickUp export (in ClickUp, open the List and use Export to CSV). Columns are matched automatically (task name, description, status, priority, assignees, due and start dates, tags, and Task ID / Parent ID for subtasks) and can be changed before importing, with a preview and a summary of anything that will be skipped. The file is read in the browser and sent in small chunks; assignees are matched to workspace members by email or exact name, missing tags are created, statuses are matched by name or meaning (for example "complete" goes to a done status), and up to 5,000 tasks and 5 MB are accepted per file. Comments, attachments and time tracking are not imported, and imported tasks do not send assignment notifications or run automations.
+
 First-time onboarding: a new person gets a short welcome tour (spaces, lists and tasks, the four views, finding their own work, teamwork; guests get a read-only version) the first time they open the portal, then a "Getting started" checklist in the left menu that ticks itself off as they create a task, comment, finish a task and choose their email notifications. Both are remembered per person on the server, can be skipped or hidden, and come back from the Account page. People who already had an account before this shipped are not shown the tour.
 
 Password reset: people can request a reset link by email (once email is set up), or an admin can hand out a one-time link from the Members page. Resetting or changing a password signs the account out everywhere else, and there is a "Sign out of all devices" button; see [docs/operations.md](docs/operations.md#2b-forgotten-passwords-and-ending-sessions).
@@ -63,7 +65,7 @@ Checks:
 ```powershell
 npm run typecheck
 npm test                          # unit tests (crypto)
-node apps/api/scripts/smoke.mjs   # 335 API checks; needs `npm run dev:api` running
+node apps/api/scripts/smoke.mjs   # 362 API checks; needs `npm run dev:api` running
 node apps/api/scripts/smtp-test.mjs          # 20 checks of the SMTP sender against a fake mail server (see the file header for how to start the API)
 node apps/api/scripts/restrict.mjs prepare   # then restart the API with the domain rule and run `verify` (14 checks; see the file header)
 ```

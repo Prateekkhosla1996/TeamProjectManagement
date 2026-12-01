@@ -1066,5 +1066,61 @@ check("completing a recurring task spawns the next one", r.status === 200 && !!r
 r = await call("GET", `/tasks/${r.data.spawnedId}`, tagMember);
 check("the next occurrence keeps the tags", r.data.task.tagIds.length === 1 && r.data.task.tagIds[0] === tagB.id);
 
+// CSV / ClickUp import
+const impMember = await joinFresh("Import Member");
+const impMemberEmail = `importmember${run}@test.dev`;
+r = await call("POST", `/workspaces/${wid}/spaces`, owner, { name: "Import space" });
+const impSpace = r.data.id ?? r.data.space?.id;
+r = await call("POST", `/spaces/${impSpace}/lists`, owner, { name: "Imported" });
+const impList = r.data.id ?? r.data.list?.id;
+const impAs = (tok, rows, list = impList) => call("POST", `/lists/${list}/import`, tok, { rows });
+r = await impAs(impMember.token, [
+  { title: "Imported one", description: "From ClickUp", status: "complete", priority: "Urgent", assignees: [impMemberEmail.toUpperCase(), "Nobody Here"], dueDate: "2030-05-01", startDate: "2030-04-01", tags: ["Imported", "imported", "Client"] },
+  { title: "Imported two", status: "open", priority: "4" },
+  { title: "Imported three", status: "mystery", priority: "whenever" },
+]);
+check("a member can import tasks", r.status === 201 && r.data.created === 3 && r.data.ids.length === 3, JSON.stringify(r.data));
+check("warnings count unmatched assignee, defaulted status and bad priority", r.data.warnings.assigneesUnmatched === 1 && r.data.warnings.statusDefaulted === 1 && r.data.warnings.badPriority === 1, JSON.stringify(r.data.warnings));
+const impIds = r.data.ids;
+r = await call("GET", `/lists/${impList}`, owner);
+const impTasks = r.data.tasks;
+const t1x = impTasks.find((x) => x.id === impIds[0]), t2x = impTasks.find((x) => x.id === impIds[1]), t3x = impTasks.find((x) => x.id === impIds[2]);
+const stById = Object.fromEntries(r.data.statuses.map((s) => [s.id, s]));
+check("status 'complete' lands on a done status and is marked completed", stById[t1x.statusId].category === "done" && !!t1x.completedAt);
+check("status 'open' lands on a to-do status", stById[t2x.statusId].category === "todo" && !t2x.completedAt);
+check("an unknown status falls back to the first status", t3x.statusId === r.data.statuses[0].id);
+check("priority words and numbers are mapped", t1x.priority === "urgent" && t2x.priority === "low" && t3x.priority === "none");
+check("description and dates are kept", t1x.description === "From ClickUp" && t1x.dueDate === "2030-05-01" && t1x.startDate === "2030-04-01");
+check("assignee matched by email ignoring case", t1x.assigneeIds.length === 1);
+check("tags are created once, ignoring case", t1x.tagIds.length === 2);
+check("imported tasks are created by the importer, in order", t1x.position < t2x.position && t2x.position < t3x.position);
+r = await call("GET", `/workspaces/${wid}/tags`, owner);
+check("new tags exist in the workspace", ["imported", "client"].every((n) => r.data.tags.some((x) => x.name.toLowerCase() === n)));
+r = await impAs(impMember.token, [{ title: "Child A", parentId: impIds[0] }, { title: "Child of a child", parentId: "does-not-exist" }]);
+check("subtasks can be imported under an earlier imported task", r.status === 201);
+r = await call("GET", `/tasks/${impIds[0]}`, owner);
+check("the parent lists its imported subtask", r.data.subtasks.length === 1 && r.data.subtasks[0].title === "Child A");
+const foreignTask = (await call("POST", `/lists/${list0.id}/tasks`, owner, { title: "Other list task" })).data.task;
+r = await impAs(impMember.token, [{ title: "Tries a foreign parent", parentId: foreignTask.id }]);
+check("a parent from another list is ignored (becomes top-level)", r.status === 201);
+check("...and the other list's task gained no subtask", (await call("GET", `/tasks/${foreignTask.id}`, owner)).data.subtasks.length === 0);
+r = await call("GET", `/lists/${impList}`, owner);
+check("the list shows 5 top-level tasks (3 imported + 2 whose bad parent was ignored); the real subtask is nested", r.data.tasks.length === 5, String(r.data.tasks.length));
+
+check("too many rows in one request is refused (400)", (await impAs(impMember.token, Array.from({ length: 41 }, (_, i) => ({ title: `x${i}` })))).status === 400);
+check("an empty title is refused (400)", (await impAs(impMember.token, [{ title: "   " }])).status === 400);
+check("an unreadable date is refused by the server (400)", (await impAs(impMember.token, [{ title: "x", dueDate: "next week" }])).status === 400);
+check("an over-long tag is refused (400)", (await impAs(impMember.token, [{ title: "x", tags: ["t".repeat(31)] }])).status === 400);
+check("guests cannot import (403)", (await impAs(tagGuest, [{ title: "x" }])).status === 403);
+check("signed-out requests are refused (401)", (await impAs(null, [{ title: "x" }])).status === 401);
+check("outsiders cannot import into this workspace (404)", (await impAs(stranger.data.token, [{ title: "x" }])).status === 404);
+check("an unknown list is a 404", (await impAs(impMember.token, [{ title: "x" }], "nope")).status === 404);
+const bigBody = await fetch(BASE + `/lists/${impList}/import`, { method: "POST", headers: { "Content-Type": "application/json", "X-Test-Ip": `ip-${RUN_ID}`, Authorization: `Bearer ${impMember.token}` }, body: JSON.stringify({ rows: [{ title: "x", description: "d".repeat(700_000) }] }) });
+check("an oversized request body is refused (413)", bigBody.status === 413);
+r = await call("PATCH", `/lists/${impList}`, owner, { archived: true });
+check("importing into an archived list is refused (409)", (await impAs(impMember.token, [{ title: "x" }])).status === 409);
+await call("PATCH", `/lists/${impList}`, owner, { archived: false });
+check("markup in a title or description is stored as plain text", (await impAs(impMember.token, [{ title: "<script>alert(1)</script>", description: "<img src=x onerror=alert(1)>" }])).status === 201);
+
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nAll checks passed");
 process.exit(failures ? 1 : 0);

@@ -7,6 +7,7 @@ import CalendarView from "../components/CalendarView";
 import TimelineView from "../components/TimelineView";
 import TableView from "../components/TableView";
 import { TagsManager } from "../components/Tags";
+import ImportDialog from "../components/ImportDialog";
 import { useTags } from "../hooks";
 import FieldsManager from "../components/FieldsManager";
 import FilterBar from "../components/FilterBar";
@@ -32,6 +33,7 @@ export default function ListPage() {
   const [showFields, setShowFields] = useState(false);
   const [showAutomations, setShowAutomations] = useState(false);
   const [showTags, setShowTags] = useState(false);
+  const [showImport, setShowImport] = useState(false);
   const [filter, setFilter] = useState<ViewConfig>(EMPTY_FILTER);
   const { user } = useAuth();
   const [error, setError] = useState("");
@@ -177,6 +179,7 @@ export default function ListPage() {
             try { const r = await api.saveTemplate(lid, tname); qc.invalidateQueries({ queryKey: ["templates", wid] }); window.alert(`Saved template "${tname}" with ${r.taskCount} task(s). Use it from the space menu (the copy icon next to a space).`); }
             catch (e) { setError((e as Error).message); }
           }}>Save as template</button>}
+          {canEdit && <button className="btn-ghost" onClick={() => setShowImport(true)}>Import</button>}
           {canEdit && (
             <form className="flex gap-2" onSubmit={(e) => {
               e.preventDefault();
@@ -271,6 +274,7 @@ export default function ListPage() {
       {taskId && <TaskPanel key={taskId} taskId={taskId} wid={wid} statuses={d.statuses} canEdit={canEdit} onClose={() => openTask(null)} onChange={reload} />}
       {showAutomations && <AutomationsManager list={d} members={members.data?.members ?? []} onClose={() => setShowAutomations(false)} onChange={reload} />}
       {showFields && <FieldsManager list={d} onClose={() => setShowFields(false)} onChange={reload} />}
+      {showImport && <ImportDialog list={d} wid={wid} onClose={() => setShowImport(false)} onDone={reload} />}
       {showTags && <TagsManager wid={wid} isAdmin={isAdmin} onClose={() => setShowTags(false)} onChange={reload} />}
       {showStatuses && <StatusEditor list={d} onClose={() => setShowStatuses(false)} onChange={reload} />}
     </div>

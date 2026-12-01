@@ -53,6 +53,10 @@ import {
   createTagSchema,
   patchTagSchema,
   TAG_COLORS,
+  importSchema,
+  mapPriority,
+  mapStatus as matchImportStatus,
+  type ImportResult,
   type EmailMode,
   type Role,
 } from "@team-pm/shared";
@@ -108,6 +112,7 @@ app.onError((err, c) => {
 
 // ---------- hardening middleware ----------
 const MAX_BODY_BYTES = 100_000;
+const MAX_IMPORT_BODY_BYTES = 600_000; // one chunk of a CSV import (a few dozen tasks)
 
 app.use("/api/*", async (c, next) => {
   // Refuse to run with a missing or weak signing secret rather than issue forgeable tokens.
@@ -119,7 +124,8 @@ app.use("/api/*", async (c, next) => {
   const isUpload = c.req.method === "POST" && /^\/api\/tasks\/[^/]+\/attachments$/.test(c.req.path);
   const len = Number(c.req.header("Content-Length") ?? 0);
   if (isUpload && !c.req.header("Content-Length")) return c.json({ error: { message: "Content-Length is required for uploads" } }, 411);
-  if (len > (isUpload ? MAX_ATTACHMENT_BYTES : MAX_BODY_BYTES)) {
+  const isImport = c.req.method === "POST" && /^\/api\/lists\/[^/]+\/import$/.test(c.req.path);
+  if (len > (isUpload ? MAX_ATTACHMENT_BYTES : isImport ? MAX_IMPORT_BODY_BYTES : MAX_BODY_BYTES)) {
     return c.json({ error: { message: isUpload ? `Files can be at most ${MAX_ATTACHMENT_BYTES / 1024 / 1024} MB` : "Request too large" } }, 413);
   }
   await next();
@@ -922,6 +928,88 @@ app.post("/api/lists/:id/tasks", async (c: AppCtx) => {
     ...(await automationStmts(c, l.workspace_id, l.id, id, "task_created")),
   ]);
   return c.json({ task: mapTask(await loadTask(c, id)) }, 201);
+});
+
+// ---------- CSV / ClickUp import ----------
+// The browser reads and previews the file, then sends the tasks in small chunks. Everything is validated again here.
+app.post("/api/lists/:id/import", async (c: AppCtx) => {
+  const l = await one<any>(c, "SELECT * FROM lists WHERE id = ?", param(c, "id"));
+  await need(c, l.workspace_id, "member");
+  if (l.archived_at) throw new HTTPException(409, { message: "This list is archived. Restore it to import tasks." });
+  await rateLimit(c, `import:${c.get("userId")}`, 200, 3600);
+  const b = await parse(c, importSchema);
+  const wid: string = l.workspace_id;
+  const me = c.get("userId");
+
+  const [stRes, memRes, tagRes, posRow] = await Promise.all([
+    c.env.DB.prepare("SELECT id, name, category, position FROM statuses WHERE list_id = ? ORDER BY position").bind(l.id).all<any>(),
+    c.env.DB.prepare("SELECT u.id, u.email, u.name FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = ? AND m.role != 'guest'").bind(wid).all<any>(),
+    c.env.DB.prepare("SELECT id, name FROM tags WHERE workspace_id = ?").bind(wid).all<any>(),
+    c.env.DB.prepare("SELECT COALESCE(MAX(position),0) AS p FROM tasks WHERE list_id = ?").bind(l.id).first<{ p: number }>(),
+  ]);
+  const statuses = stRes.results as { id: string; name: string; category: "todo" | "active" | "done"; position: number }[];
+  const byEmail = new Map<string, string>(), byName = new Map<string, string[]>();
+  for (const m of memRes.results) {
+    byEmail.set(String(m.email).toLowerCase(), m.id);
+    const k = String(m.name).trim().toLowerCase();
+    byName.set(k, [...(byName.get(k) ?? []), m.id]);
+  }
+  const tagIdByName = new Map<string, string>((tagRes.results as any[]).map((t) => [String(t.name).toLowerCase(), t.id]));
+  let tagCount = tagRes.results.length;
+
+  // A parent must be a top-level task of this same list (the id came back from an earlier chunk of this import).
+  const wantedParents = [...new Set(b.rows.map((r) => r.parentId).filter((x): x is string => !!x))];
+  const validParents = new Set<string>();
+  if (wantedParents.length) {
+    const marks = wantedParents.map(() => "?").join(",");
+    const { results } = await c.env.DB.prepare(`SELECT id FROM tasks WHERE list_id = ? AND parent_id IS NULL AND id IN (${marks})`).bind(l.id, ...wantedParents).all<{ id: string }>();
+    results.forEach((r) => validParents.add(r.id));
+  }
+
+  const warnings = { statusDefaulted: 0, assigneesUnmatched: 0, tagsSkipped: 0, badPriority: 0 };
+  const stmts: D1PreparedStatement[] = [];
+  const ids: string[] = [];
+  const stamp = now();
+  b.rows.forEach((r, i) => {
+    const id = uid();
+    ids.push(id);
+    const st = r.status?.trim() ? matchImportStatus(r.status, statuses) : { status: statuses[0], how: "default" as const };
+    if (r.status?.trim() && st.how === "default") warnings.statusDefaulted++;
+    let priority = "none";
+    if (r.priority?.trim()) { const p = mapPriority(r.priority); if (p) priority = p; else warnings.badPriority++; }
+    stmts.push(c.env.DB.prepare(
+      `INSERT INTO tasks (id, workspace_id, list_id, parent_id, title, description, status_id, priority, start_date, due_date, position, created_by, completed_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    ).bind(
+      id, wid, l.id, r.parentId && validParents.has(r.parentId) ? r.parentId : null, r.title, r.description ?? "", st.status.id, priority,
+      r.startDate ?? null, r.dueDate ?? null, posRow!.p + 1000 * (i + 1), me, st.status.category === "done" ? stamp : null,
+    ));
+    const assigned = new Set<string>();
+    for (const a of r.assignees ?? []) {
+      const key = a.trim().toLowerCase();
+      const hit = byEmail.get(key) ?? (byName.get(key)?.length === 1 ? byName.get(key)![0] : undefined); // an ambiguous name matches nobody
+      if (hit) assigned.add(hit); else warnings.assigneesUnmatched++;
+    }
+    for (const u of assigned) stmts.push(c.env.DB.prepare("INSERT INTO task_assignees (task_id, user_id) VALUES (?,?)").bind(id, u));
+    const tagged = new Set<string>();
+    for (const name of r.tags ?? []) {
+      const key = name.trim().toLowerCase();
+      let tid = tagIdByName.get(key);
+      if (!tid) {
+        if (tagCount >= MAX_TAGS) { warnings.tagsSkipped++; continue; }
+        tid = uid();
+        tagIdByName.set(key, tid);
+        stmts.push(c.env.DB.prepare("INSERT INTO tags (id, workspace_id, name, color) VALUES (?,?,?,?)").bind(tid, wid, name.trim(), TAG_COLORS[tagCount % TAG_COLORS.length]));
+        tagCount++;
+      }
+      tagged.add(tid);
+    }
+    for (const tid of tagged) stmts.push(c.env.DB.prepare("INSERT INTO task_tags (task_id, tag_id) VALUES (?,?)").bind(id, tid));
+  });
+  stmts.push(logActivity(c, wid, "list", l.id, "imported", { count: b.rows.length }));
+  for (let i = 0; i < stmts.length; i += 90) await c.env.DB.batch(stmts.slice(i, i + 90)); // D1 limits how much one batch may carry
+  const result: ImportResult = { ids, created: ids.length, warnings };
+  return c.json(result, 201);
 });
 
 app.get("/api/tasks/:id", async (c: AppCtx) => {
