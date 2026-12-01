@@ -88,6 +88,26 @@ ${one ? "" : `<p>${escapeHtml(intro)}</p>`}
   return { subject, text, html };
 }
 
+/** The password-reset message. It is transactional, so it is sent whether or not the person opted in to notifications. */
+export function buildResetEmail(o: { recipientName: string; link: string; minutes: number; appUrl: string }): { subject: string; text: string; html: string } {
+  const name = clean(o.recipientName, 60);
+  const text = [
+    `Hi ${name},`, "",
+    "Someone asked to reset the password for your Team PM account. To choose a new password, open this link:", "",
+    o.link, "",
+    `The link works once and expires in ${o.minutes} minutes.`, "",
+    "If you did not ask for this, ignore this email: your password stays the same and nothing has been changed.",
+  ].join("\n");
+  const html = `<!doctype html><html><body style="font-family:system-ui,-apple-system,Segoe UI,sans-serif;color:#1e293b;max-width:560px;margin:0 auto;padding:16px">
+<p>Hi ${escapeHtml(name)},</p>
+<p>Someone asked to reset the password for your Team PM account.</p>
+<p><a href="${escapeHtml(o.link)}" style="display:inline-block;background:#4f46e5;color:#fff;padding:10px 16px;border-radius:6px;text-decoration:none">Choose a new password</a></p>
+<p style="color:#64748b;font-size:13px">The link works once and expires in ${o.minutes} minutes. If the button does not work, copy this address into your browser:<br>${escapeHtml(o.link)}</p>
+<p style="color:#64748b;font-size:13px">If you did not ask for this, ignore this email: your password stays the same and nothing has been changed.</p>
+</body></html>`;
+  return { subject: "Reset your Team PM password", text, html };
+}
+
 /** Send one email. Throws on failure so the caller can retry later. */
 export async function sendEmail(env: EmailEnv, msg: OutgoingEmail): Promise<void> {
   const provider = env.EMAIL_PROVIDER;

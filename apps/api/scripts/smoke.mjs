@@ -160,7 +160,7 @@ check("subtasks cascade-deleted", r.status === 404);
 // ---------- Phase 2: comments, notifications, search, reminders ----------
 r = await call("POST", `/workspaces/${wid}/invites`, owner, { role: "member" });
 r = await call("POST", "/auth/register", null, { email: `m2${run}@test.dev`, name: "Max Member", password: "password123", inviteToken: r.data.token });
-const m2 = r.data.token, m2Id = r.data.user.id;
+let m2 = r.data.token; const m2Id = r.data.user.id;
 const ownerId = (await call("GET", "/me", owner)).data.user.id;
 
 r = await call("POST", `/lists/${list0.id}/tasks`, owner, { title: "Plan launch zebra", assigneeIds: [m2Id], dueDate: "2020-01-01" });
@@ -227,7 +227,13 @@ check("password change rejects wrong current password", r.status === 400);
 r = await call("POST", "/me/password", m2, { currentPassword: "password123", newPassword: "short" });
 check("password change rejects weak new password", r.status === 400);
 r = await call("POST", "/me/password", m2, { currentPassword: "password123", newPassword: "newpassword1" });
-check("password change succeeds", r.status === 200);
+check("password change succeeds and hands back a fresh session", r.status === 200 && !!r.data.token);
+const m2Before = m2;
+if (r.data.token) m2 = r.data.token;
+r = await call("GET", "/me", m2Before);
+check("changing the password ends the old session (401)", r.status === 401);
+r = await call("GET", "/me", m2);
+check("the fresh session works", r.status === 200);
 r = await call("POST", "/auth/login", null, { email: `m2${run}@test.dev`, password: "password123" });
 check("old password no longer works", r.status === 401);
 r = await call("POST", "/auth/login", null, { email: `m2${run}@test.dev`, password: "newpassword1" });
@@ -856,6 +862,109 @@ check("tasks reappear in My Tasks after the restore", r.data.tasks.some((t) => t
 r = await call("GET", `/tasks/${archOldTask.id}/activity`, owner);
 r = await call("GET", `/lists/${listKeep}`, guest);
 check("guests still cannot reach a list in an unshared space (404)", r.status === 404);
+
+// ---------- Password reset and sessions ----------
+const { execSync } = await import("node:child_process");
+const { createHash, randomBytes } = await import("node:crypto");
+const registerUser = async (name) => {
+  const email = `${name.toLowerCase().replace(/\W/g, "")}${run}@test.dev`;
+  const rr = await call("POST", "/auth/register", null, { email, name, password: "password123" });
+  return { email, token: rr.data.token, id: rr.data.user.id };
+};
+const linkToken = (text) => /reset-password\?token=([A-Za-z0-9_-]+)/.exec(text)?.[1];
+const waitForReset = async (token, count) => { const e = await waitForEmails(token, count); return e.filter((m) => /reset your/i.test(m.subject)); };
+
+r = await call("GET", "/auth/config");
+check("config says password reset by email is available", r.data.passwordResetByEmail === true, JSON.stringify(r.data));
+
+const rita = await registerUser("Rita Reset");
+const generic = (await call("POST", "/auth/forgot", null, { email: `nobody${run}@test.dev` })).data;
+r = await call("POST", "/auth/forgot", null, { email: rita.email });
+check("forgot-password answers identically for known and unknown addresses", r.status === 200 && JSON.stringify(r.data) === JSON.stringify(generic) && generic.ok === true, JSON.stringify([r.data, generic]));
+let resetMails = await waitForReset(rita.token, 1);
+check("the reset email arrives with a link to the app", resetMails.length === 1 && /http:\/\/localhost:8787\/reset-password\?token=/.test(resetMails[0].body_text) && /60 minutes/.test(resetMails[0].body_text), JSON.stringify(resetMails.map((m) => m.subject)));
+const tokenA = linkToken(resetMails[0].body_text);
+check("the token is long and unguessable", !!tokenA && tokenA.length >= 40);
+
+await call("POST", "/auth/forgot", null, { email: rita.email });
+await call("POST", "/auth/forgot", null, { email: rita.email });
+r = await call("POST", "/auth/forgot", null, { email: rita.email });
+check("asking too often is limited (429)", r.status === 429);
+resetMails = await waitForReset(rita.token, 3);
+const tokenC = linkToken(resetMails[0].body_text); // newest first
+check("a newer link replaces the older ones", !!tokenC && tokenC !== tokenA);
+r = await call("POST", "/auth/reset", null, { token: tokenA, password: "brandnewpass1" });
+check("an older link no longer works (400)", r.status === 400);
+r = await call("POST", "/auth/reset", null, { token: "x".repeat(43), password: "brandnewpass1" });
+check("a made-up token is refused (400)", r.status === 400);
+r = await call("POST", "/auth/reset", null, { token: "short", password: "brandnewpass1" });
+check("a malformed token is refused (400)", r.status === 400);
+r = await call("POST", "/auth/reset", null, { token: tokenC, password: "short" });
+check("a weak new password is refused (400) and the link is not used up", r.status === 400);
+
+r = await call("POST", "/auth/reset", null, { token: tokenC, password: "brandnewpass1" });
+check("a valid link sets the new password and signs the person in", r.status === 200 && !!r.data.token && r.data.user.email === rita.email, JSON.stringify(r.data));
+const ritaNew = r.data.token;
+r = await call("POST", "/auth/login", null, { email: rita.email, password: "password123" });
+check("the old password stops working (401)", r.status === 401);
+r = await call("POST", "/auth/login", null, { email: rita.email, password: "brandnewpass1" });
+check("the new password works", r.status === 200);
+r = await call("GET", "/me", rita.token);
+check("every older session is ended (401)", r.status === 401);
+r = await call("GET", "/me", ritaNew);
+check("the session from the reset works", r.status === 200);
+r = await call("POST", "/auth/reset", null, { token: tokenC, password: "anotherpass99" });
+check("a link can be used only once (400)", r.status === 400);
+
+// an expired link (inserted straight into the local database, since a real one lasts an hour)
+const expiredToken = randomBytes(32).toString("base64url");
+const hash = createHash("sha256").update(expiredToken).digest("hex");
+let expiredTested = true;
+try {
+  execSync(`npx wrangler d1 execute team-pm --local --command "INSERT INTO password_resets (id, user_id, token_hash, expires_at) VALUES ('expired-${run}', '${rita.id}', '${hash}', '2000-01-01T00:00:00.000Z')"`, { cwd: "apps/api", stdio: "pipe", env: { ...process.env, CI: "1" } });
+} catch { expiredTested = false; console.log("SKIP  expired-link check (could not write to the local database)"); }
+if (expiredTested) {
+  r = await call("POST", "/auth/reset", null, { token: expiredToken, password: "anotherpass99" });
+  check("an expired link is refused (400)", r.status === 400);
+}
+
+// an admin hands out a link
+const emp = await newMember("Emp Loyee");
+const adm = await newMember("Adm Inistrator");
+await call("PATCH", `/workspaces/${wid}/members/${adm.id}`, owner, { role: "admin" });
+r = await call("POST", `/workspaces/${wid}/members/${emp.id}/reset-link`, emp.token);
+check("a member cannot create reset links (403)", r.status === 403);
+r = await call("POST", `/workspaces/${wid}/members/${emp.id}/reset-link`, outsider);
+check("an outsider cannot (404)", r.status === 404);
+r = await call("POST", `/workspaces/${wid}/members/${ownerId}/reset-link`, adm.token);
+check("an admin cannot reset the owner (403)", r.status === 403);
+r = await call("POST", `/workspaces/${wid}/members/${adm.id}/reset-link`, adm.token);
+check("nobody resets their own password this way (400)", r.status === 400);
+r = await call("POST", `/workspaces/${wid}/members/${emp.id}/reset-link`, adm.token);
+check("an admin can create a link for a member", r.status === 201 && !!linkToken(r.data.url) && r.data.expiresInMinutes === 60, JSON.stringify(r.data));
+const adminLinkToken = linkToken(r.data.url);
+r = await call("POST", "/auth/reset", null, { token: adminLinkToken, password: "chosenbyemp123" });
+check("the member uses it to choose their own password", r.status === 200);
+r = await call("GET", "/me", emp.token);
+check("their old session ends (401)", r.status === 401);
+r = await call("POST", `/workspaces/${wid}/members/${adm.id}/reset-link`, owner);
+check("the owner can reset an admin", r.status === 201);
+r = await call("POST", `/workspaces/${wid}/members/${guestId}/reset-link`, owner);
+check("a guest can be reset too", r.status === 201);
+r = await call("GET", `/tasks/${liveTask.id}/activity`, owner);
+
+// changing the password and signing out everywhere
+const chg = await newMember("Chg Pass");
+r = await call("POST", "/me/password", chg.token, { currentPassword: "password123", newPassword: "changed-password-1" });
+check("changing your password returns a fresh session", r.status === 200 && !!r.data.token);
+const chgNew = r.data.token;
+check("the previous session is ended (401)", (await call("GET", "/me", chg.token)).status === 401);
+check("the new session works", (await call("GET", "/me", chgNew)).status === 200);
+r = await call("POST", "/me/sign-out-everywhere", chgNew, {});
+check("sign out everywhere succeeds", r.status === 200);
+check("then even the current session is ended (401)", (await call("GET", "/me", chgNew)).status === 401);
+r = await call("POST", "/auth/login", null, { email: chg.email ?? `chgpass${run}@test.dev`, password: "changed-password-1" });
+check("signing in again afterwards works", r.status === 200 && (await call("GET", "/me", r.data.token)).status === 200);
 
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nAll checks passed");
 process.exit(failures ? 1 : 0);

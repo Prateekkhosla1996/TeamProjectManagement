@@ -41,7 +41,7 @@ export function EmailSettings() {
 }
 
 export default function AccountPage() {
-  const { user, signOut } = useAuth();
+  const { user, signOut, signIn } = useAuth();
   const [form, setForm] = useState({ currentPassword: "", newPassword: "" });
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -50,9 +50,10 @@ export default function AccountPage() {
     e.preventDefault();
     setBusy(true); setMsg(null);
     try {
-      await api.changePassword(form);
+      const r = await api.changePassword(form);
+      await signIn(r.token); // the old session ended when the password changed; this device carries on with the new one
       setForm({ currentPassword: "", newPassword: "" });
-      setMsg({ ok: true, text: "Password updated." });
+      setMsg({ ok: true, text: "Password updated. You were signed out of every other device." });
     } catch (err) {
       setMsg({ ok: false, text: (err as Error).message });
     } finally { setBusy(false); }
@@ -84,6 +85,7 @@ export default function AccountPage() {
         <div className="flex items-center gap-4 text-sm">
           <a className="text-indigo-600 hover:underline" href={FEEDBACK_URL} target="_blank" rel="noreferrer noopener">Send feedback or report a bug</a>
           <button className="btn-ghost" onClick={signOut}>Sign out</button>
+          <button className="btn-ghost" onClick={async () => { if (confirm("Sign out of every device, including this one?")) { try { await api.signOutEverywhere(); } finally { signOut(); } } }}>Sign out of all devices</button>
         </div>
       </div>
     </div>

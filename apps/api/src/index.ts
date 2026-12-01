@@ -1,4 +1,4 @@
-﻿import { Hono, type Context } from "hono";
+import { Hono, type Context } from "hono";
 import { HTTPException } from "hono/http-exception";
 import type { ZodTypeAny, z } from "zod";
 import {
@@ -39,6 +39,8 @@ import {
   patchTaskSchema,
   registerSchema,
   updateMemberSchema,
+  forgotSchema,
+  resetSchema,
   domainPolicyMessage,
   emailDomainAllowed,
   parseAllowedDomains,
@@ -51,7 +53,8 @@ import {
   type Role,
 } from "@team-pm/shared";
 import { hashPassword, signJwt, verifyJwt, verifyPassword } from "./crypto";
-import { buildEmail, emailConfigured, sendEmail, type EmailItem } from "./email";
+import { buildEmail, buildResetEmail, emailConfigured, sendEmail, type EmailItem } from "./email";
+import { RESET_TTL_MINUTES, newResetToken, plausibleToken, resetExpiry, sha256Hex } from "./reset";
 import { contentDisposition, fromChunks, isBlockedName, safeName, sniffKind, toChunks } from "./attachments";
 import { groupsFor, type LiveEvent } from "./live";
 
@@ -330,7 +333,12 @@ function requireAllowedDomain(env: Env, email: string) {
 }
 
 // Public: lets the sign-in screen tell people which addresses are accepted.
-app.get("/api/auth/config", (c) => c.json({ allowedDomains: allowedDomains(c.env), signup: c.env.SIGNUP === "invite-only" ? "invite-only" : "open" }));
+app.get("/api/auth/config", (c) => c.json({
+  allowedDomains: allowedDomains(c.env),
+  signup: c.env.SIGNUP === "invite-only" ? "invite-only" : "open",
+  /** Whether "Forgot password" can send an email; if not, an admin has to hand out a reset link. */
+  passwordResetByEmail: emailConfigured(c.env),
+}));
 
 app.post("/api/auth/register", async (c: AppCtx) => {
   await rateLimit(c, `register:${clientIp(c)}`, 15, 3600);
@@ -364,7 +372,7 @@ app.post("/api/auth/register", async (c: AppCtx) => {
   }
   await c.env.DB.batch(stmts);
   // "dom" records which domain this session was issued for, so tightening the policy later ends old sessions.
-  const token = await signJwt({ sub: userId, dom: domainOf(body.email) }, c.env.JWT_SECRET);
+  const token = await signJwt({ sub: userId, dom: domainOf(body.email), se: 0 }, c.env.JWT_SECRET);
   return c.json({ token, user: { id: userId, email: body.email, name: body.name } }, 201);
 });
 
@@ -378,7 +386,60 @@ app.post("/api/auth/login", async (c: AppCtx) => {
   // Always run a hash to keep timing similar whether or not the user exists.
   const ok = u ? await verifyPassword(body.password, u.password_hash) : (await hashPassword(body.password), false);
   if (!u || !ok) throw new HTTPException(401, { message: "Incorrect email or password" });
-  const token = await signJwt({ sub: u.id, dom: domainOf(u.email) }, c.env.JWT_SECRET);
+  const token = await signJwt({ sub: u.id, dom: domainOf(u.email), se: u.session_epoch }, c.env.JWT_SECRET);
+  return c.json({ token, user: { id: u.id, email: u.email, name: u.name } });
+});
+
+// ---------- password reset ----------
+const resetLink = (c: AppCtx, token: string) => `${(c.env.APP_URL ?? new URL(c.req.url).origin).replace(/\/$/, "")}/reset-password?token=${token}`;
+
+/** Replace any earlier reset links for this person with one new link. Returns the raw token (only its hash is stored). */
+async function issueResetToken(env: Env, userId: string, createdBy: string | null): Promise<string> {
+  const token = newResetToken();
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM password_resets WHERE user_id = ?").bind(userId),
+    env.DB.prepare("INSERT INTO password_resets (id, user_id, token_hash, expires_at, created_by) VALUES (?,?,?,?,?)").bind(uid(), userId, await sha256Hex(token), resetExpiry(), createdBy),
+  ]);
+  return token;
+}
+
+// "Forgot password": always answers the same way, so it cannot be used to find out who has an account, and the
+// work happens after the reply so the timing does not give it away either.
+app.post("/api/auth/forgot", async (c: AppCtx) => {
+  const body = await parse(c, forgotSchema);
+  await rateLimit(c, `forgot-ip:${clientIp(c)}`, 10, 3600);
+  await rateLimit(c, `forgot:${body.email}`, 3, 3600);
+  const work = (async () => {
+    if (!emailConfigured(c.env) || !emailDomainAllowed(body.email, allowedDomains(c.env))) return;
+    const u = await c.env.DB.prepare("SELECT id, name, email FROM users WHERE email = ?").bind(body.email).first<any>();
+    if (!u) return;
+    const token = await issueResetToken(c.env, u.id, null);
+    const mail = buildResetEmail({ recipientName: u.name, link: resetLink(c, token), minutes: RESET_TTL_MINUTES, appUrl: c.env.APP_URL ?? new URL(c.req.url).origin });
+    await sendEmail(c.env, { to: u.email, toName: u.name, ...mail });
+  })().catch((e) => console.error("password reset email failed:", (e as Error).message));
+  try { c.executionCtx.waitUntil(work); } catch { await work; }
+  return c.json({ ok: true, message: "If an account exists for that address and email is set up, a reset link has been sent. It expires in 1 hour." });
+});
+
+// Using a reset link: it works once, sets the new password, and ends every existing session for the account.
+app.post("/api/auth/reset", async (c: AppCtx) => {
+  await rateLimit(c, `reset-ip:${clientIp(c)}`, 20, 3600);
+  const body = await parse(c, resetSchema);
+  const invalid = new HTTPException(400, { message: "This reset link is invalid or has expired. Ask for a new one." });
+  if (!plausibleToken(body.token)) throw invalid;
+  // Claim the token in one atomic step so it can never be used twice, even by two simultaneous requests.
+  const claimed = await c.env.DB.prepare("DELETE FROM password_resets WHERE token_hash = ? AND expires_at > ? RETURNING user_id")
+    .bind(await sha256Hex(body.token), new Date().toISOString()).first<{ user_id: string }>();
+  if (!claimed) throw invalid;
+  const u = await c.env.DB.prepare("SELECT id, email, name FROM users WHERE id = ?").bind(claimed.user_id).first<any>();
+  if (!u) throw invalid;
+  requireAllowedDomain(c.env, u.email);
+  await c.env.DB.batch([
+    c.env.DB.prepare("UPDATE users SET password_hash = ?, session_epoch = session_epoch + 1 WHERE id = ?").bind(await hashPassword(body.password), u.id),
+    c.env.DB.prepare("DELETE FROM password_resets WHERE user_id = ?").bind(u.id),
+  ]);
+  const fresh = await c.env.DB.prepare("SELECT session_epoch FROM users WHERE id = ?").bind(u.id).first<{ session_epoch: number }>();
+  const token = await signJwt({ sub: u.id, dom: domainOf(u.email), se: fresh!.session_epoch }, c.env.JWT_SECRET);
   return c.json({ token, user: { id: u.id, email: u.email, name: u.name } });
 });
 
@@ -398,6 +459,10 @@ app.use("/api/*", async (c, next) => {
   // With a domain policy, a session must have been issued for an allowed domain (older sessions have no "dom" and end here).
   const allowed = allowedDomains(c.env);
   if (allowed.length && !(typeof payload.dom === "string" && allowed.includes(payload.dom))) throw new HTTPException(401, { message: "Please sign in again" });
+  // A session is only valid while its "epoch" matches the account's. A password change, a reset or "sign out everywhere"
+  // moves the account's epoch on, which ends every older session at once. Sessions from before epochs existed count as 0.
+  const acct = await c.env.DB.prepare("SELECT session_epoch FROM users WHERE id = ?").bind(payload.sub).first<{ session_epoch: number }>();
+  if (!acct || (typeof payload.se === "number" ? payload.se : 0) !== acct.session_epoch) throw new HTTPException(401, { message: "Please sign in again" });
   c.set("userId", payload.sub);
   await next();
 });
@@ -436,10 +501,32 @@ app.get("/api/dev/emails", async (c: AppCtx) => {
 app.post("/api/me/password", async (c: AppCtx) => {
   await rateLimit(c, `pwchange:${c.get("userId")}`, 5, 900);
   const b = await parse(c, changePasswordSchema);
-  const u = await one<any>(c, "SELECT password_hash FROM users WHERE id = ?", c.get("userId"));
+  const u = await one<any>(c, "SELECT email, password_hash, session_epoch FROM users WHERE id = ?", c.get("userId"));
   if (!(await verifyPassword(b.currentPassword, u.password_hash))) throw new HTTPException(400, { message: "Current password is incorrect" });
-  await c.env.DB.prepare("UPDATE users SET password_hash = ? WHERE id = ?").bind(await hashPassword(b.newPassword), c.get("userId")).run();
+  // Changing the password ends every other session (a stolen session stops working); this device gets a fresh one.
+  const epoch = u.session_epoch + 1;
+  await c.env.DB.prepare("UPDATE users SET password_hash = ?, session_epoch = ? WHERE id = ?").bind(await hashPassword(b.newPassword), epoch, c.get("userId")).run();
+  return c.json({ ok: true, token: await signJwt({ sub: c.get("userId"), dom: domainOf(u.email), se: epoch }, c.env.JWT_SECRET) });
+});
+
+// Ends this account's sessions on every device, including this one.
+app.post("/api/me/sign-out-everywhere", async (c: AppCtx) => {
+  await c.env.DB.prepare("UPDATE users SET session_epoch = session_epoch + 1 WHERE id = ?").bind(c.get("userId")).run();
   return c.json({ ok: true });
+});
+
+// An admin hands someone a one-time reset link (for when email is not set up, or the person cannot get their email).
+// Whoever holds the link can set that account's password, so only owners may do this for admins and owners, and it is logged.
+app.post("/api/workspaces/:wid/members/:userId/reset-link", async (c: AppCtx) => {
+  const wid = param(c, "wid"), target = param(c, "userId");
+  const role = await need(c, wid, "admin");
+  await rateLimit(c, `resetlink:${c.get("userId")}`, 20, 3600);
+  if (target === c.get("userId")) throw new HTTPException(400, { message: "Use Account, Change password for your own password." });
+  const m = await one<{ role: Role }>(c, "SELECT role FROM memberships WHERE workspace_id = ? AND user_id = ?", wid, target);
+  if (RANK[m.role] >= RANK.admin && role !== "owner") throw new HTTPException(403, { message: "Only the owner can reset an admin's or owner's password." });
+  const token = await issueResetToken(c.env, target, c.get("userId"));
+  await logActivity(c, wid, "member", target, "reset_link_created").run();
+  return c.json({ url: resetLink(c, token), expiresInMinutes: RESET_TTL_MINUTES }, 201);
 });
 
 // ---------- workspace, members, invites ----------

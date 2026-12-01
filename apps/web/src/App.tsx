@@ -7,6 +7,8 @@ import ArchivedPage from "./pages/ArchivedPage";
 import DashboardPage from "./pages/DashboardPage";
 import DocsPage from "./pages/DocsPage";
 import AuthPage from "./pages/AuthPage";
+import ForgotPasswordPage from "./pages/ForgotPasswordPage";
+import ResetPasswordPage from "./pages/ResetPasswordPage";
 import InboxPage from "./pages/InboxPage";
 import InvitePage from "./pages/InvitePage";
 import Layout from "./pages/Layout";
@@ -36,6 +38,8 @@ export default function App() {
     <Routes>
       <Route path="/login" element={<AuthPage mode="login" />} />
       <Route path="/register" element={<AuthPage mode="register" />} />
+      <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+      <Route path="/reset-password" element={<ResetPasswordPage />} />
       <Route path="/invite/:token" element={<InvitePage />} />
       {!signedIn ? (
         <Route path="*" element={<Navigate to="/login" replace />} />

@@ -14,6 +14,12 @@ export default function MembersPage() {
   const [inviteRole, setInviteRole] = useState("member");
   const [link, setLink] = useState("");
   const [error, setError] = useState("");
+  const [resetFor, setResetFor] = useState<{ userId: string; name: string; url: string } | null>(null);
+  const makeLink = useMutation({
+    mutationFn: (m: { userId: string; name: string }) => api.createResetLink(wid, m.userId).then((r) => ({ ...m, url: r.url })),
+    onSuccess: (r) => { setError(""); setResetFor(r); },
+    onError: (e: Error) => setError(e.message),
+  });
   const reload = () => qc.invalidateQueries({ queryKey: ["members", wid] });
   const tree = useQuery({ queryKey: ["tree", wid], queryFn: () => api.tree(wid), enabled: isAdmin });
   const access = useQuery({ queryKey: ["guest-access", wid], queryFn: () => api.guestAccess(wid), enabled: isAdmin });
@@ -35,6 +41,17 @@ export default function MembersPage() {
     <div className="h-full overflow-y-auto p-6">
       <h1 className="mb-4 text-xl font-semibold">Members</h1>
       {error && <p role="alert" className="mb-3 text-sm text-red-600">{error}</p>}
+      {resetFor && (
+        <div role="status" className="mb-4 max-w-2xl rounded-lg bg-amber-50 p-4 text-sm text-amber-900 ring-1 ring-amber-200">
+          <div className="mb-1 font-medium">Reset link for {resetFor.name}</div>
+          <p className="mb-2">Send this to {resetFor.name} privately (not in a group chat). It works once and expires in 1 hour. Creating a new link replaces this one.</p>
+          <div className="flex gap-2">
+            <input className="input" readOnly value={resetFor.url} onFocus={(e) => e.target.select()} aria-label={`Reset link for ${resetFor.name}`} />
+            <button className="btn-ghost bg-white" onClick={() => navigator.clipboard.writeText(resetFor.url)}>Copy</button>
+            <button className="btn-ghost" onClick={() => setResetFor(null)}>Done</button>
+          </div>
+        </div>
+      )}
       <div className="max-w-2xl overflow-hidden rounded-lg bg-white ring-1 ring-slate-200">
         {members.data?.members.map((m) => (
           <Fragment key={m.userId}>
@@ -47,6 +64,10 @@ export default function MembersPage() {
                   <option value="member">Member</option><option value="guest">Guest</option>
                   {m.role === "admin" && myRole !== "owner" && <option value="admin">Admin</option>}
                 </select>
+                {(m.role === "member" || m.role === "guest" || myRole === "owner") && m.userId !== user?.id && (
+                  <button className="btn-ghost" disabled={makeLink.isPending} aria-label={`Create a password reset link for ${m.name}`}
+                    onClick={() => confirm(`Create a one-time password reset link for ${m.name}?\n\nWhoever opens the link can set a new password for this account, so send it only to ${m.name}, privately. It works once and expires in 1 hour. This is recorded in the activity log.`) && makeLink.mutate({ userId: m.userId, name: m.name })}>Reset password</button>
+                )}
                 <button className="btn-danger" onClick={() => confirm(`Remove ${m.name}?`) && remove.mutate(m.userId)}>Remove</button>
               </>
             ) : <span className="chip bg-slate-100 capitalize text-slate-600">{m.role}</span>}

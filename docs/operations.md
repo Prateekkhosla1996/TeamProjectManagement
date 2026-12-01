@@ -47,6 +47,18 @@ Sign-up **and** sign-in are limited to the domain(s) in `ALLOWED_EMAIL_DOMAINS` 
 
 **Limit to know about:** this checks the *text* of the address. It does not prove the person owns that mailbox, because sign-up requires an invite link from an admin and email verification needs the email provider connected (section 3a). Until then, only send invite links to people you know, and treat the invite link like a key.
 
+### 2b. Forgotten passwords and ending sessions
+
+There are two ways to recover an account, and both end every other session when the new password is set.
+
+- **By email (self-service).** On the sign-in screen, "Forgot your password?" sends a link to the person's address. It works once, expires in 1 hour, and a newer request replaces older links. It needs email to be set up (section 3a); until then the page tells people to ask an admin. The answer is identical whether or not the address has an account, so it cannot be used to discover who is registered, and it is limited to 3 requests per address and 10 per network address per hour.
+- **By an admin.** On **Members**, an admin clicks **Reset password** next to a person. This creates a one-time link (same 1-hour life) to send them privately; they open it and choose their own password. It works without email. Admins can do this for members and guests; only the owner can do it for admins. It is written to the activity log.
+
+**Treat an admin-issued link like a password.** Whoever opens it can set that account's password, so send it only to the person it is for, never in a group chat. Creating a new link replaces the old one.
+
+**How sessions end.** Each account has a counter that every session is stamped with. Changing a password, using a reset link, or choosing **Account, Sign out of all devices** moves the counter on, which ends every older session at once, so a stolen session stops working. The device that changed the password is given a fresh session automatically. This adds one small database read to each request.
+
+**What is stored.** Only a hash of each reset link is kept, so a copy of the database cannot be used to take over an account. Reset links are removed once used or replaced.
 ## 3. Built-in protections
 
 | Area | What is in place |

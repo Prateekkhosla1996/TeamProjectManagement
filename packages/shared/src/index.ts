@@ -28,6 +28,11 @@ export const registerSchema = z.object({
   password: z.string().min(8).max(200),
   inviteToken: z.string().optional(),
 });
+export const forgotSchema = z.object({ email });
+export const resetSchema = z.object({
+  token: z.string().min(20).max(100),
+  password: z.string().min(8).max(200),
+});
 export const changePasswordSchema = z.object({
   currentPassword: z.string().min(1).max(200),
   newPassword: z.string().min(8).max(200),

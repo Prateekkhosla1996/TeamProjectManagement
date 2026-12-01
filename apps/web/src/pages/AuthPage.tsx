@@ -58,6 +58,7 @@ export default function AuthPage({ mode }: { mode: "login" | "register" }) {
             onChange={set("password")} autoComplete={mode === "login" ? "current-password" : "new-password"} />
           {mode === "register" && <span className="text-xs text-slate-500">At least 8 characters</span>}
         </label>
+        {mode === "login" && <div className="-mt-2 text-right text-sm"><Link className="text-indigo-600" to="/forgot-password">Forgot your password?</Link></div>}
         {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
         <button className="btn-primary w-full" disabled={busy}>{busy ? "Please wait…" : mode === "login" ? "Sign in" : "Create account"}</button>
         <p className="text-center text-sm text-slate-500">
