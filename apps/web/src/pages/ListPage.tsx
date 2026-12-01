@@ -21,7 +21,7 @@ export default function ListPage() {
   const { wid = "", lid = "" } = useParams();
   const [params, setParams] = useSearchParams();
   const role = useRole();
-  const canEdit = role !== "guest";
+  const isAdmin = role === "owner" || role === "admin";
   const qc = useQueryClient();
   const [groupBy, setGroupBy] = useState<GroupBy>("status");
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -41,12 +41,19 @@ export default function ListPage() {
     setParams((p) => { const n = new URLSearchParams(p); if (v !== "list") n.set("view", v); else n.delete("view"); return n; });
 
   const list = useQuery({ queryKey: ["list", lid], queryFn: () => api.list(lid) });
+  const archived = !!list.data?.list.archived;
+  const canEdit = role !== "guest" && !archived; // an archived list is read-only until an admin restores it
   const members = useQuery({ queryKey: ["members", wid], queryFn: () => api.members(wid) });
   const memberName = useMemo(() => new Map(members.data?.members.map((m) => [m.userId, m.name])), [members.data]);
   const statusById = useMemo(() => new Map(list.data?.statuses.map((s) => [s.id, s])), [list.data]);
 
   useEffect(() => { setSelected(new Set()); setFilter(EMPTY_FILTER); }, [lid]);
 
+  const restoreList = useMutation({
+    mutationFn: () => api.patchList(lid, { archived: false }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["tree", wid] }); qc.invalidateQueries({ queryKey: ["archived", wid] }); qc.invalidateQueries({ queryKey: ["list", lid] }); },
+    onError: (e: Error) => setError(e.message),
+  });
   const reload = () => { qc.invalidateQueries({ queryKey: ["list", lid] }); qc.invalidateQueries({ queryKey: ["my-tasks"] }); qc.invalidateQueries({ queryKey: ["task"] }); };
   const onErr = (e: Error) => setError(e.message);
   const create = useMutation({ mutationFn: (b: object) => api.createTask(lid, b), onSuccess: reload, onError: onErr });
@@ -168,6 +175,12 @@ export default function ListPage() {
           currentUserId={user?.id} isAdmin={role === "owner" || role === "admin"} canSave={canEdit}
           onSave={(name, shared) => saveView.mutate({ name, shared })} onDeleteView={(id) => removeView.mutate(id)} />
 
+        {d.list.archived && (
+          <div role="status" className="mx-6 mt-3 flex flex-wrap items-center gap-3 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900">
+            <span>This list is archived and read-only. It is hidden from the sidebar, search, My Tasks and the dashboard.</span>
+            {isAdmin ? <button className="btn-ghost ml-auto bg-white" disabled={restoreList.isPending} onClick={() => restoreList.mutate()}>Restore list</button> : <span className="ml-auto text-xs">Ask an admin to restore it.</span>}
+          </div>
+        )}
         {error && <p role="alert" className="mx-6 mt-3 text-sm text-red-600">{error}</p>}
         {d.truncated && (
           <p role="status" className="mx-6 mt-3 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">

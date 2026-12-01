@@ -1,4 +1,4 @@
-import type { Attachment, EmailMode, MeResponse, ActivityItem, DashboardData, DocFull, DocSummary, TemplateInfo, TimeEntry, ViewConfig, Comment, ListDetail, Member, NotificationItem, SearchResult, SpaceNode, Task, TaskDetail, User, Workspace } from "@team-pm/shared";
+import type { ArchivedData, Attachment, EmailMode, MeResponse, ActivityItem, DashboardData, DocFull, DocSummary, TemplateInfo, TimeEntry, ViewConfig, Comment, ListDetail, Member, NotificationItem, SearchResult, SpaceNode, Task, TaskDetail, User, Workspace } from "@team-pm/shared";
 
 const TOKEN_KEY = "teampm.token";
 export const getToken = () => localStorage.getItem(TOKEN_KEY);
@@ -60,6 +60,7 @@ export const api = {
   me: () => req<MeResponse>("GET", "/me"),
   setEmailMode: (mode: EmailMode) => req<{ mode: EmailMode; available: boolean }>("PUT", "/me/email", { mode }),
   tree: (wid: string) => req<{ spaces: SpaceNode[] }>("GET", `/workspaces/${wid}/tree`),
+  archived: (wid: string) => req<ArchivedData>("GET", `/workspaces/${wid}/archived`),
   members: (wid: string) => req<{ members: Member[] }>("GET", `/workspaces/${wid}/members`),
   setMemberRole: (wid: string, uid: string, role: string) => req("PATCH", `/workspaces/${wid}/members/${uid}`, { role }),
   removeMember: (wid: string, uid: string) => req("DELETE", `/workspaces/${wid}/members/${uid}`),

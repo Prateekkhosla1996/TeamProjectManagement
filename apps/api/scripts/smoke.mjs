@@ -763,5 +763,99 @@ r = await call("PATCH", `/tasks/${liveTask.id}`, owner, { title: "After close" }
 check("writes keep working after clients disconnect", r.status === 200);
 ownerLive.close(); guestLive.close();
 
+// ---------- Rename and archive spaces and lists ----------
+const treeNames = async (token = owner) => (await call("GET", `/workspaces/${wid}/tree`, token)).data.spaces;
+const archSpace = (await call("POST", `/workspaces/${wid}/spaces`, owner, { name: "Archive Test" })).data.id;
+const listKeep = (await call("POST", `/spaces/${archSpace}/lists`, owner, { name: "Keep" })).data.id;
+const listOld = (await call("POST", `/spaces/${archSpace}/lists`, owner, { name: "Old" })).data.id;
+const archKeepTask = (await call("POST", `/lists/${listKeep}/tasks`, owner, { title: "Zebrafish archive keep task", assigneeIds: [m2Id], dueDate: "2020-01-01" })).data.task;
+const archOldTask = (await call("POST", `/lists/${listOld}/tasks`, owner, { title: "Zebrafish archive old task" })).data.task;
+const findList = (spaces, id) => spaces.flatMap((s) => s.lists).find((l) => l.id === id);
+
+// renaming: members may, guests and outsiders may not
+const liveRename = await openLive(m2);
+await liveRename.next((m) => m && m.hello);
+let renameMark = liveRename.inbox.length;
+r = await call("PATCH", `/lists/${listKeep}`, m2, { name: "Keep (renamed)" });
+check("a member can rename a list", r.status === 200 && findList(await treeNames(), listKeep)?.name === "Keep (renamed)");
+check("a rename refreshes everyone's sidebar live", !!(await liveRename.next((m) => m && m.g && m.g.includes("tree"), 4000, renameMark)));
+liveRename.close();
+r = await call("PATCH", `/spaces/${archSpace}`, m2, { name: "Archive Test (renamed)" });
+check("a member can rename a space", r.status === 200 && (await treeNames()).find((s) => s.id === archSpace)?.name === "Archive Test (renamed)");
+r = await call("PATCH", `/lists/${listKeep}`, guest, { name: "hijack" });
+check("a guest cannot rename (403)", r.status === 403);
+r = await call("PATCH", `/lists/${listKeep}`, outsider, { name: "hijack" });
+check("an outsider cannot rename (404)", r.status === 404);
+r = await call("PATCH", `/lists/${listKeep}`, owner, { name: "" });
+check("an empty name is rejected (400)", r.status === 400);
+
+// archiving: admins only
+r = await call("PATCH", `/lists/${listOld}`, m2, { archived: true });
+check("a member cannot archive a list (403)", r.status === 403);
+r = await call("PATCH", `/spaces/${archSpace}`, m2, { archived: true });
+check("a member cannot archive a space (403)", r.status === 403);
+r = await call("GET", `/workspaces/${wid}/archived`, m2);
+check("only admins can see the archive (403)", r.status === 403);
+r = await call("GET", `/workspaces/${wid}/archived`, outsider);
+check("outsiders cannot see the archive (404)", r.status === 404);
+
+// archive one list
+r = await call("PATCH", `/lists/${listOld}`, owner, { archived: true });
+check("an admin can archive a list", r.status === 200);
+check("an archived list leaves the sidebar", !findList(await treeNames(), listOld) && !!findList(await treeNames(), listKeep));
+r = await call("GET", `/lists/${listOld}`, owner);
+check("an archived list is still readable and flagged archived", r.status === 200 && r.data.list.archived === true && r.data.tasks.length === 1);
+r = await call("POST", `/lists/${listOld}/tasks`, owner, { title: "should not be added" });
+check("tasks cannot be added to an archived list (409)", r.status === 409);
+r = await call("PATCH", `/tasks/${archKeepTask.id}`, owner, { listId: listOld });
+check("tasks cannot be moved into an archived list (409)", r.status === 409);
+r = await call("GET", `/workspaces/${wid}/search?q=Zebrafish`, owner);
+check("archived work is hidden from search", r.data.results.some((x) => x.taskId === archKeepTask.id) && !r.data.results.some((x) => x.taskId === archOldTask.id));
+r = await call("GET", `/workspaces/${wid}/dashboard?listId=${listOld}`, owner);
+check("archived work is excluded from the dashboard", r.data.openTasks === 0);
+r = await call("GET", `/workspaces/${wid}/archived`, owner);
+const firstStamp = r.data.lists.find((l) => l.id === listOld)?.archivedAt;
+check("the archive lists it with its space", !!firstStamp && r.data.lists.find((l) => l.id === listOld).spaceName.startsWith("Archive Test"));
+await sleepMs(1100);
+await call("PATCH", `/lists/${listOld}`, owner, { archived: true });
+check("archiving twice keeps the original archive time", (await call("GET", `/workspaces/${wid}/archived`, owner)).data.lists.find((l) => l.id === listOld)?.archivedAt === firstStamp);
+
+// restore one list
+r = await call("PATCH", `/lists/${listOld}`, owner, { archived: false });
+check("an admin can restore a list", r.status === 200 && !!findList(await treeNames(), listOld));
+r = await call("POST", `/lists/${listOld}/tasks`, owner, { title: "welcome back" });
+check("a restored list accepts tasks again", r.status === 201);
+
+// archive a whole space: its lists go with it, and individually archived lists stay as they were
+await call("PATCH", `/lists/${listOld}`, owner, { archived: true });
+await sleepMs(1100);
+r = await call("PATCH", `/spaces/${archSpace}`, owner, { archived: true });
+check("an admin can archive a space", r.status === 200 && !(await treeNames()).some((s) => s.id === archSpace));
+r = await call("GET", `/workspaces/${wid}/search?q=Zebrafish`, owner);
+check("a space's tasks are hidden from search once archived", !r.data.results.some((x) => x.taskId === archKeepTask.id));
+r = await call("GET", `/workspaces/${wid}/my-tasks`, m2);
+check("a space's tasks leave My Tasks once archived", !r.data.tasks.some((t) => t.id === archKeepTask.id));
+r = await call("GET", `/workspaces/${wid}/archived`, owner);
+const arcSpaceRow = r.data.spaces.find((s) => s.id === archSpace);
+check("the archive shows the space with the lists that went with it", arcSpaceRow?.listCount === 1, JSON.stringify(arcSpaceRow));
+r = await call("POST", `/spaces/${archSpace}/lists`, owner, { name: "Nope" });
+check("lists cannot be added to an archived space (409)", r.status === 409);
+r = await call("PATCH", `/lists/${listKeep}`, owner, { archived: false });
+check("a list cannot be restored inside an archived space (409)", r.status === 409);
+
+// restore the space: only the lists that went with it return
+r = await call("PATCH", `/spaces/${archSpace}`, owner, { archived: false });
+const restored = await treeNames();
+check("restoring a space brings it back", r.status === 200 && restored.some((s) => s.id === archSpace));
+check("it brings back the lists archived with it", !!findList(restored, listKeep));
+check("a list archived on its own stays archived", !findList(restored, listOld));
+r = await call("GET", `/workspaces/${wid}/archived`, owner);
+check("that list is offered for restore on its own", r.data.lists.some((l) => l.id === listOld) && !r.data.spaces.some((s) => s.id === archSpace));
+r = await call("GET", `/workspaces/${wid}/my-tasks`, m2);
+check("tasks reappear in My Tasks after the restore", r.data.tasks.some((t) => t.id === archKeepTask.id));
+r = await call("GET", `/tasks/${archOldTask.id}/activity`, owner);
+r = await call("GET", `/lists/${listKeep}`, guest);
+check("guests still cannot reach a list in an unshared space (404)", r.status === 404);
+
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nAll checks passed");
 process.exit(failures ? 1 : 0);

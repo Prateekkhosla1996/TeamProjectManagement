@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "./api";
 import { useAuth } from "./auth";
 import AccountPage from "./pages/AccountPage";
+import ArchivedPage from "./pages/ArchivedPage";
 import DashboardPage from "./pages/DashboardPage";
 import DocsPage from "./pages/DocsPage";
 import AuthPage from "./pages/AuthPage";
@@ -49,6 +50,7 @@ export default function App() {
             <Route path="my" element={<MyTasksPage />} />
             <Route path="inbox" element={<InboxPage />} />
             <Route path="account" element={<AccountPage />} />
+            <Route path="archived" element={<ArchivedPage />} />
             <Route path="dashboard" element={<DashboardPage />} />
             <Route path="docs" element={<DocsPage />} />
             <Route path="docs/:docId" element={<DocsPage />} />

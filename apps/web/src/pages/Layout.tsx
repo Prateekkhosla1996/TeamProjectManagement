@@ -3,7 +3,8 @@ import SearchModal from "../components/SearchModal";
 import TemplatePicker from "../components/TemplatePicker";
 import { Elapsed } from "../components/TaskExtras";
 import { useLiveUpdates } from "../live";
-import { NavLink, Outlet, useNavigate, useParams } from "react-router-dom";
+import ItemMenu from "../components/ItemMenu";
+import { NavLink, Outlet, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
 import { useAuth } from "../auth";
@@ -36,6 +37,47 @@ export default function Layout() {
   }, []);
 
   const refresh = () => qc.invalidateQueries({ queryKey: ["tree", wid] });
+  const isAdmin = ws?.role === "owner" || ws?.role === "admin";
+  const [renaming, setRenaming] = useState<{ id: string; draft: string } | null>(null);
+  const [sideError, setSideError] = useState("");
+  const location = useLocation();
+  // Resolves once the sidebar has actually refetched, so anything that navigates next never sees the old tree.
+  const afterChange = () => {
+    setSideError("");
+    qc.invalidateQueries({ queryKey: ["list"] });
+    qc.invalidateQueries({ queryKey: ["archived", wid] });
+    return qc.invalidateQueries({ queryKey: ["tree", wid] });
+  };
+  const rename = useMutation({
+    mutationFn: (v: { kind: "space" | "list"; id: string; name: string }) => (v.kind === "space" ? api.patchSpace(v.id, { name: v.name }) : api.patchList(v.id, { name: v.name })),
+    onSuccess: afterChange, onError: (e: Error) => setSideError(e.message),
+  });
+  const archive = useMutation({
+    mutationFn: (v: { kind: "space" | "list"; id: string; leaving: boolean }) => (v.kind === "space" ? api.patchSpace(v.id, { archived: true }) : api.patchList(v.id, { archived: true })),
+    onSuccess: async (_r, v) => { await afterChange(); if (v.leaving) nav("/"); },
+    onError: (e: Error) => setSideError(e.message),
+  });
+  const commitRename = (kind: "space" | "list", id: string, original: string) => {
+    const name = renaming?.id === id ? renaming.draft.trim() : "";
+    setRenaming(null);
+    if (name && name !== original) rename.mutate({ kind, id, name });
+  };
+  const renameInput = (kind: "space" | "list", id: string, original: string) => (
+    <input autoFocus className="input !py-0.5" aria-label={`New name for ${original}`} value={renaming?.draft ?? original} maxLength={100}
+      onChange={(e) => setRenaming({ id, draft: e.target.value })} onFocus={(e) => e.currentTarget.select()}
+      onKeyDown={(e) => { if (e.key === "Enter") commitRename(kind, id, original); if (e.key === "Escape") setRenaming(null); }}
+      onBlur={() => commitRename(kind, id, original)} />
+  );
+  const archiveList = (l: { id: string; name: string }) => {
+    if (confirm(`Archive the list "${l.name}"?\n\nIts tasks are hidden from everyone but nothing is deleted. An admin can restore it from Archived.`)) {
+      archive.mutate({ kind: "list", id: l.id, leaving: location.pathname.includes(`/l/${l.id}`) });
+    }
+  };
+  const archiveSpace = (s: { id: string; name: string; lists: { id: string }[] }) => {
+    if (confirm(`Archive the space "${s.name}" and its ${s.lists.length} list(s)?\n\nTheir tasks are hidden from everyone but nothing is deleted. An admin can restore the space from Archived.`)) {
+      archive.mutate({ kind: "space", id: s.id, leaving: s.lists.some((l) => location.pathname.includes(`/l/${l.id}`)) });
+    }
+  };
   const addSpace = useMutation({ mutationFn: (name: string) => api.createSpace(wid, name), onSuccess: refresh });
   const addList = useMutation({
     mutationFn: ({ spaceId, name }: { spaceId: string; name: string }) => api.createList(spaceId, name),
@@ -74,28 +116,42 @@ export default function Layout() {
           {ws.role !== "guest" && <NavLink to={`/w/${wid}/dashboard`} className={link}>Dashboard</NavLink>}
           <NavLink to={`/w/${wid}/docs`} className={link}>Docs</NavLink>
           <NavLink to={`/w/${wid}/members`} className={link}>Members</NavLink>
+          {isAdmin && <NavLink to={`/w/${wid}/archived`} className={link}>Archived</NavLink>}
           <div className="flex items-center justify-between px-2 pt-4 text-xs font-semibold uppercase tracking-wide text-slate-500">
             Spaces
             {canEdit && <button className="rounded px-1 text-base leading-none hover:bg-slate-200" title="New space"
               onClick={() => { const n = ask("Space name"); if (n) addSpace.mutate(n); }}>+</button>}
           </div>
+          {sideError && <p role="alert" className="rounded-md bg-red-50 px-2 py-1 text-xs text-red-700">{sideError}</p>}
           {tree.data?.spaces.map((s) => (
             <div key={s.id}>
               <div className="group flex items-center justify-between rounded-md px-2 py-1 text-sm font-medium text-slate-800">
+                {renaming?.id === s.id ? (
+                  <div className="min-w-0 flex-1">{renameInput("space", s.id, s.name)}</div>
+                ) : (
                 <button className="flex min-w-0 items-center gap-2" onClick={() => setCollapsed({ ...collapsed, [s.id]: !collapsed[s.id] })}
                   aria-expanded={!collapsed[s.id]}>
                   <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: s.color }} />
                   <span className="truncate">{s.name}</span>
                 </button>
+                )}
+                {canEdit && renaming?.id !== s.id && <ItemMenu label={s.name} onRename={() => setRenaming({ id: s.id, draft: s.name })} onArchive={isAdmin ? () => archiveSpace(s) : undefined} />}
                 {canEdit && <button className="invisible rounded px-1 text-xs hover:bg-slate-200 group-hover:visible" title="New list from template" aria-label={`New list from template in ${s.name}`}
                   onClick={() => setTemplateFor({ id: s.id, name: s.name })}>⎘</button>}
                 {canEdit && <button className="invisible rounded px-1 hover:bg-slate-200 group-hover:visible" title="New list"
                   onClick={() => { const n = ask("List name"); if (n) addList.mutate({ spaceId: s.id, name: n }); }}>+</button>}
               </div>
               {!collapsed[s.id] && s.lists.map((l) => (
-                <NavLink key={l.id} to={`/w/${wid}/l/${l.id}`} className={(a) => link(a) + " ml-4"}>
-                  <span className="truncate">{l.name}</span>
-                </NavLink>
+                <div key={l.id} className="group ml-4 flex items-center">
+                  {renaming?.id === l.id ? (
+                    <div className="min-w-0 flex-1 px-1 py-0.5">{renameInput("list", l.id, l.name)}</div>
+                  ) : (
+                    <>
+                      <NavLink to={`/w/${wid}/l/${l.id}`} className={(a) => link(a) + " min-w-0 flex-1"}><span className="truncate">{l.name}</span></NavLink>
+                      {canEdit && <ItemMenu label={l.name} onRename={() => setRenaming({ id: l.id, draft: l.name })} onArchive={isAdmin ? () => archiveList(l) : undefined} />}
+                    </>
+                  )}
+                </div>
               ))}
             </div>
           ))}

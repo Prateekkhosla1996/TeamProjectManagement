@@ -528,18 +528,36 @@ app.post("/api/workspaces/:wid/spaces", async (c: AppCtx) => {
   return c.json({ id }, 201);
 });
 
+// Renaming is open to members; archiving and restoring hides or reveals work for everyone, so it needs an admin.
+// Archiving a space archives its lists with the same timestamp, so restoring it brings back exactly those lists.
 app.patch("/api/spaces/:id", async (c: AppCtx) => {
   const s = await one<any>(c, "SELECT * FROM spaces WHERE id = ?", param(c, "id"));
-  await need(c, s.workspace_id, "member");
   const b = await parse(c, patchNameSchema);
-  await c.env.DB.prepare("UPDATE spaces SET name = ?, color = ?, position = ?, archived_at = ? WHERE id = ?")
-    .bind(b.name ?? s.name, b.color ?? s.color, b.position ?? s.position, b.archived === undefined ? s.archived_at : b.archived ? now() : null, s.id).run();
+  await need(c, s.workspace_id, b.archived === undefined ? "member" : "admin");
+  const stmts: D1PreparedStatement[] = [];
+  let archivedAt: string | null = s.archived_at;
+  if (b.archived === true && !s.archived_at) {
+    archivedAt = now();
+    stmts.push(c.env.DB.prepare("UPDATE lists SET archived_at = ? WHERE space_id = ? AND archived_at IS NULL").bind(archivedAt, s.id));
+    stmts.push(logActivity(c, s.workspace_id, "space", s.id, "archived", { name: s.name }));
+  } else if (b.archived === false && s.archived_at) {
+    archivedAt = null;
+    stmts.push(c.env.DB.prepare("UPDATE lists SET archived_at = NULL WHERE space_id = ? AND archived_at = ?").bind(s.id, s.archived_at));
+    stmts.push(logActivity(c, s.workspace_id, "space", s.id, "restored", { name: s.name }));
+  }
+  if (b.name !== undefined && b.name !== s.name) stmts.push(logActivity(c, s.workspace_id, "space", s.id, "renamed", { from: s.name, to: b.name }));
+  await c.env.DB.batch([
+    c.env.DB.prepare("UPDATE spaces SET name = ?, color = ?, position = ?, archived_at = ? WHERE id = ?")
+      .bind(b.name ?? s.name, b.color ?? s.color, b.position ?? s.position, archivedAt, s.id),
+    ...stmts,
+  ]);
   return c.json({ ok: true });
 });
 
 app.post("/api/spaces/:id/lists", async (c: AppCtx) => {
   const s = await one<any>(c, "SELECT * FROM spaces WHERE id = ?", param(c, "id"));
   await need(c, s.workspace_id, "member");
+  if (s.archived_at) throw new HTTPException(409, { message: "This space is archived. Restore it to add lists." });
   const body = await parse(c, nameSchema);
   const id = uid();
   const pos = await c.env.DB.prepare("SELECT COALESCE(MAX(position),0)+1000 AS p FROM lists WHERE space_id = ?").bind(s.id).first<{ p: number }>();
@@ -552,11 +570,46 @@ app.post("/api/spaces/:id/lists", async (c: AppCtx) => {
 
 app.patch("/api/lists/:id", async (c: AppCtx) => {
   const l = await one<any>(c, "SELECT * FROM lists WHERE id = ?", param(c, "id"));
-  await need(c, l.workspace_id, "member");
   const b = await parse(c, patchNameSchema);
-  await c.env.DB.prepare("UPDATE lists SET name = ?, position = ?, archived_at = ? WHERE id = ?")
-    .bind(b.name ?? l.name, b.position ?? l.position, b.archived === undefined ? l.archived_at : b.archived ? now() : null, l.id).run();
+  await need(c, l.workspace_id, b.archived === undefined ? "member" : "admin");
+  let archivedAt: string | null = l.archived_at;
+  const log: D1PreparedStatement[] = [];
+  if (b.archived === true && !l.archived_at) {
+    archivedAt = now();
+    log.push(logActivity(c, l.workspace_id, "list", l.id, "archived", { name: l.name }));
+  } else if (b.archived === false && l.archived_at) {
+    const sp = await c.env.DB.prepare("SELECT archived_at FROM spaces WHERE id = ?").bind(l.space_id).first<{ archived_at: string | null }>();
+    if (sp?.archived_at) throw new HTTPException(409, { message: "This list's space is archived. Restore the space first." });
+    archivedAt = null;
+    log.push(logActivity(c, l.workspace_id, "list", l.id, "restored", { name: l.name }));
+  }
+  if (b.name !== undefined && b.name !== l.name) log.push(logActivity(c, l.workspace_id, "list", l.id, "renamed", { from: l.name, to: b.name }));
+  await c.env.DB.batch([
+    c.env.DB.prepare("UPDATE lists SET name = ?, position = ?, archived_at = ? WHERE id = ?").bind(b.name ?? l.name, b.position ?? l.position, archivedAt, l.id),
+    ...log,
+  ]);
   return c.json({ ok: true });
+});
+
+// Admins only: everything that has been archived, so it can be restored. Lists that went with an archived space
+// are shown under that space; lists archived on their own are shown separately.
+app.get("/api/workspaces/:wid/archived", async (c: AppCtx) => {
+  const wid = param(c, "wid");
+  await need(c, wid, "admin");
+  const [spaces, lists] = await c.env.DB.batch([
+    c.env.DB.prepare(
+      `SELECT s.id, s.name, s.color, s.archived_at, (SELECT count(*) FROM lists l WHERE l.space_id = s.id AND l.archived_at = s.archived_at) AS list_count
+       FROM spaces s WHERE s.workspace_id = ? AND s.archived_at IS NOT NULL ORDER BY s.archived_at DESC`,
+    ).bind(wid),
+    c.env.DB.prepare(
+      `SELECT l.id, l.name, l.space_id, l.archived_at, s.name AS space_name FROM lists l JOIN spaces s ON s.id = l.space_id
+       WHERE l.workspace_id = ? AND l.archived_at IS NOT NULL AND s.archived_at IS NULL ORDER BY l.archived_at DESC`,
+    ).bind(wid),
+  ]);
+  return c.json({
+    spaces: (spaces.results as any[]).map((s) => ({ id: s.id, name: s.name, color: s.color, archivedAt: s.archived_at, listCount: s.list_count })),
+    lists: (lists.results as any[]).map((l) => ({ id: l.id, name: l.name, spaceId: l.space_id, spaceName: l.space_name, archivedAt: l.archived_at })),
+  });
 });
 
 app.get("/api/lists/:id", async (c: AppCtx) => {
@@ -580,7 +633,7 @@ app.get("/api/lists/:id", async (c: AppCtx) => {
   const valueMap: Record<string, Record<string, string>> = {};
   for (const v of values.results as any[]) (valueMap[v.task_id] ??= {})[v.field_id] = v.value;
   return c.json({
-    list: { ...mapList(l), workspaceId: l.workspace_id },
+    list: { ...mapList(l), workspaceId: l.workspace_id, archived: !!l.archived_at },
     statuses: (statuses.results as any[]).map(mapStatus),
     tasks: (tasks.results as unknown as TaskRow[]).map(mapTask).sort((a, b) => a.position - b.position),
     truncated: n > MAX_LIST_TASKS,
@@ -650,6 +703,7 @@ async function validateAssignees(c: AppCtx, wid: string, ids: string[]) {
 app.post("/api/lists/:id/tasks", async (c: AppCtx) => {
   const l = await one<any>(c, "SELECT * FROM lists WHERE id = ?", param(c, "id"));
   await need(c, l.workspace_id, "member");
+  if (l.archived_at) throw new HTTPException(409, { message: "This list is archived. Restore it to add tasks." });
   const b = await parse(c, createTaskSchema);
 
   let statusId = b.statusId;
@@ -728,6 +782,7 @@ app.patch("/api/tasks/:id", async (c: AppCtx) => {
   if (b.listId && b.listId !== t.list_id) {
     const target = await one<any>(c, "SELECT * FROM lists WHERE id = ?", b.listId);
     if (target.workspace_id !== t.workspace_id) throw new HTTPException(400, { message: "Cannot move tasks between workspaces" });
+    if (target.archived_at) throw new HTTPException(409, { message: "That list is archived. Restore it before moving tasks into it." });
     listId = target.id;
     const mapStatusId = async (oldStatusId: string) => {
       const m = await c.env.DB.prepare(
@@ -826,6 +881,7 @@ app.get("/api/workspaces/:wid/my-tasks", async (c: AppCtx) => {
   const stmt = c.env.DB.prepare(
     `${TASK_SELECT} JOIN task_assignees ta ON ta.task_id = t.id AND ta.user_id = ?1
      JOIN statuses st ON st.id = t.status_id AND st.category != 'done'
+     JOIN lists al ON al.id = t.list_id AND al.archived_at IS NULL
      WHERE t.workspace_id = ?2${guestScope} ORDER BY (t.due_date IS NULL), t.due_date, t.position`,
   );
   const { results } = await (role === "guest" ? stmt.bind(c.get("userId"), wid, c.get("userId")) : stmt.bind(c.get("userId"), wid)).all();
@@ -1551,7 +1607,8 @@ export async function runReminders(env: Env) {
   const tomorrow = new Date(Date.now() + 864e5).toISOString().slice(0, 10);
   const base = `INSERT OR IGNORE INTO notifications (id, user_id, workspace_id, type, task_id, actor_id, dedupe_key)
     SELECT lower(hex(randomblob(16))), ta.user_id, t.workspace_id, ?, t.id, NULL, ? || ':' || t.id || ':' || ta.user_id
-    FROM tasks t JOIN task_assignees ta ON ta.task_id = t.id JOIN statuses s ON s.id = t.status_id AND s.category != 'done'`;
+    FROM tasks t JOIN task_assignees ta ON ta.task_id = t.id JOIN statuses s ON s.id = t.status_id AND s.category != 'done'
+    JOIN lists rl ON rl.id = t.list_id AND rl.archived_at IS NULL`; // archived work should not send reminders
   await env.DB.batch([
     env.DB.prepare(`${base} WHERE t.due_date >= ? AND t.due_date <= ?`).bind("due_soon", "due_soon", today, tomorrow),
     env.DB.prepare(`${base} WHERE t.due_date < ?`).bind("overdue", "overdue", today),

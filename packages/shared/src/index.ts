@@ -224,7 +224,11 @@ export interface MeResponse {
 export interface Workspace { id: string; name: string; role: Role }
 export interface Member { userId: string; name: string; email: string; role: Role }
 export interface Status { id: string; listId: string; name: string; category: StatusCategory; color: string; position: number }
-export interface ListInfo { id: string; spaceId: string; name: string; position: number }
+export interface ListInfo { id: string; spaceId: string; name: string; position: number; archived?: boolean }
+export interface ArchivedData {
+  spaces: { id: string; name: string; color: string; archivedAt: string; listCount: number }[];
+  lists: { id: string; name: string; spaceId: string; spaceName: string; archivedAt: string }[];
+}
 export interface SpaceNode { id: string; name: string; color: string; position: number; lists: ListInfo[] }
 export interface ChecklistItem { id: string; taskId: string; text: string; done: boolean; position: number }
 export interface Task {

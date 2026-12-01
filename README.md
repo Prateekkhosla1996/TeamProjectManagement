@@ -10,6 +10,8 @@ Docs: [PRD](https://claude.ai/artifact/9ViTaPHLdZLserAVHqLhqG) · [Architecture]
 
 Phase 2 adds: Board view with drag-and-drop, comments with @mentions (edit/delete), watchers, an in-app Inbox (assigned, mentioned, comment, due soon, overdue), a daily reminder job (free Cloudflare Cron Trigger), and global search (`Ctrl/Cmd+K`) across tasks and comments.
 
+Rename and archive: any member can rename a space or list from the "..." menu in the sidebar; admins can archive and restore them (sidebar menu, banner on an archived list, or the **Archived** page). Archiving a space takes its lists with it, and restoring it brings back exactly those lists. Archived work is read-only and hidden from the sidebar, search, My Tasks, the dashboard and reminders; nothing is deleted.
+
 Company email only: sign-up and sign-in are limited to `@netcomlearning.com` addresses (configurable in `apps/api/wrangler.jsonc`); see [docs/operations.md](docs/operations.md#2a-company-email-domain-only).
 
 Live updates: changes from teammates appear on your screen without a refresh (a WebSocket per workspace through a free Durable Object, with automatic reconnect and a polling fallback); see [docs/operations.md](docs/operations.md#3c-live-updates).
@@ -53,7 +55,7 @@ Checks:
 ```powershell
 npm run typecheck
 npm test                          # unit tests (crypto)
-node apps/api/scripts/smoke.mjs   # 228 API checks; needs `npm run dev:api` running
+node apps/api/scripts/smoke.mjs   # 261 API checks; needs `npm run dev:api` running
 node apps/api/scripts/smtp-test.mjs          # 20 checks of the SMTP sender against a fake mail server (see the file header for how to start the API)
 node apps/api/scripts/restrict.mjs prepare   # then restart the API with the domain rule and run `verify` (14 checks; see the file header)
 ```
