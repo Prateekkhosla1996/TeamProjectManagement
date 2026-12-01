@@ -59,6 +59,11 @@ There are two ways to recover an account, and both end every other session when 
 **How sessions end.** Each account has a counter that every session is stamped with. Changing a password, using a reset link, or choosing **Account, Sign out of all devices** moves the counter on, which ends every older session at once, so a stolen session stops working. The device that changed the password is given a fresh session automatically. This adds one small database read to each request.
 
 **What is stored.** Only a hash of each reset link is kept, so a copy of the database cannot be used to take over an account. Reset links are removed once used or replaced.
+
+### 2c. First-time onboarding
+
+The first time someone signs in they see a six-step welcome tour (guests get a shorter, read-only one), and members and above get a "Getting started" checklist in the left menu. The checklist ticks itself off from what the person has actually done in the workspace: created a task, written a comment, finished a task, and (only if email is set up) chosen their email notifications. Whether the tour was seen and whether the checklist is hidden is stored on the user's row (`onboarding_tour_at`, `onboarding_hidden_at`, migration `0009`). The migration marks everyone who already has an account as done, so only people who sign up after it ships see the tour. To show the tour to an existing person again, they can use **Account, Replay the welcome tour**; there is nothing to configure.
+
 ## 3. Built-in protections
 
 | Area | What is in place |

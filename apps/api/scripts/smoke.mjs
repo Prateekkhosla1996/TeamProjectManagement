@@ -966,5 +966,36 @@ check("then even the current session is ended (401)", (await call("GET", "/me", 
 r = await call("POST", "/auth/login", null, { email: chg.email ?? `chgpass${run}@test.dev`, password: "changed-password-1" });
 check("signing in again afterwards works", r.status === 200 && (await call("GET", "/me", r.data.token)).status === 200);
 
+// first-time-user onboarding
+const onbIp = `onb-${run}`; // registration is limited per address, so these sign-ups come from their own
+const joinFresh = async (name) => {
+  const inv = (await call("POST", `/workspaces/${wid}/invites`, owner, { role: "member" })).data.token;
+  const reg = await call("POST", "/auth/register", null, { email: `${name.toLowerCase().replace(/\W/g, "")}${run}@test.dev`, name, password: "password123", inviteToken: inv }, onbIp);
+  return { token: reg.data.token, id: reg.data.user?.id };
+};
+const nb = await joinFresh("Onboard Newbie");
+r = await call("GET", "/me", nb.token);
+check("a brand-new account has not seen the tour or hidden the checklist", r.data.onboarding?.tourSeen === false && r.data.onboarding?.checklistHidden === false);
+r = await call("GET", `/workspaces/${wid}/onboarding`, nb.token);
+check("a new member has no checklist progress", r.status === 200 && !r.data.createdTask && !r.data.commented && !r.data.finishedTask && r.data.emailOn === false);
+r = await call("PUT", "/me/onboarding", nb.token, { tourSeen: true });
+check("finishing the tour is remembered", r.status === 200 && r.data.tourSeen === true && r.data.checklistHidden === false);
+check("and it comes back on /me", (await call("GET", "/me", nb.token)).data.onboarding.tourSeen === true);
+r = await call("POST", `/lists/${listId}/tasks`, nb.token, { title: "My first task" });
+const nbTask = r.data.task;
+r = await call("POST", `/tasks/${nbTask.id}/comments`, nb.token, { body: "Hello team" });
+check("commenting works for the new member", r.status === 201 || r.status === 200);
+r = await call("PATCH", `/tasks/${nbTask.id}`, nb.token, { statusId: done.id });
+r = await call("GET", `/workspaces/${wid}/onboarding`, nb.token);
+check("progress ticks off task, comment and finished task", r.data.createdTask && r.data.commented && r.data.finishedTask);
+check("other people's progress is untouched", !(await call("GET", `/workspaces/${wid}/onboarding`, (await joinFresh("Onboard Other")).token)).data.createdTask);
+r = await call("PUT", "/me/onboarding", nb.token, { checklistHidden: true });
+check("hiding the checklist is remembered", r.data.checklistHidden === true && r.data.tourSeen === true);
+r = await call("PUT", "/me/onboarding", nb.token, { checklistHidden: false, tourSeen: false });
+check("both can be brought back", r.data.checklistHidden === false && r.data.tourSeen === false);
+check("junk values are refused", (await call("PUT", "/me/onboarding", nb.token, { tourSeen: "yes" })).status === 400);
+check("guests cannot read workspace progress (403)", (await call("GET", `/workspaces/${wid}/onboarding`, guest)).status === 403);
+check("outsiders cannot either", [401, 403, 404].includes((await call("GET", `/workspaces/${wid}/onboarding`, null)).status));
+
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nAll checks passed");
 process.exit(failures ? 1 : 0);

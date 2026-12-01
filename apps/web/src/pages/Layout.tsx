@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import SearchModal from "../components/SearchModal";
+import { ChecklistDialog, useChecklist, WelcomeTour } from "../components/Onboarding";
 import TemplatePicker from "../components/TemplatePicker";
 import { Elapsed } from "../components/TaskExtras";
 import { useLiveUpdates } from "../live";
@@ -39,6 +40,32 @@ export default function Layout() {
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
   }, []);
+
+  // First-time onboarding: the welcome tour (once per person) and the getting-started checklist.
+  const { onboarding, email } = useAuth();
+  const [tour, setTour] = useState(false);
+  const [checklist, setChecklist] = useState(false);
+  const tourAuto = useRef(false);
+  const isMemberUp = !!ws && ws.role !== "guest";
+  useEffect(() => {
+    if (ws && !onboarding.tourSeen && !tourAuto.current) { tourAuto.current = true; setTour(true); }
+  }, [ws, onboarding.tourSeen]);
+  useEffect(() => {
+    const h = () => setTour(true);
+    window.addEventListener("teampm:tour", h);
+    return () => window.removeEventListener("teampm:tour", h);
+  }, []);
+  const saveOnboarding = useMutation({
+    mutationFn: (b: { tourSeen?: boolean; checklistHidden?: boolean }) => api.setOnboarding(b),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["me"] }),
+  });
+  const firstList = tree.data?.spaces.flatMap((s) => s.lists)[0];
+  const showChecklist = isMemberUp && !onboarding.checklistHidden;
+  const cl = useChecklist(wid, showChecklist, email.available, {
+    toList: () => nav(firstList ? `/w/${wid}/l/${firstList.id}` : `/w/${wid}/my`),
+    toMyTasks: () => nav(`/w/${wid}/my`),
+    toAccount: () => nav(`/w/${wid}/account`),
+  });
 
   const pathname = useLocation().pathname;
   useEffect(() => setDrawer(false), [pathname]); // choosing anything closes the menu
@@ -186,6 +213,13 @@ export default function Layout() {
             <div className="mt-1 flex items-center justify-between"><Elapsed since={running.startedAt} /><button className="rounded px-2 py-0.5 text-red-700 hover:bg-red-100" onClick={() => stopTimer.mutate(running.id)}>Stop</button></div>
           </div>
         )}
+        {showChecklist && cl.ready && (
+          <button className="mx-2 mb-2 rounded-lg bg-white px-3 py-2 text-left text-sm ring-1 ring-slate-200 hover:ring-indigo-300"
+            onClick={() => { cl.refetch(); setChecklist(true); }}>
+            <span className="flex items-center justify-between font-medium">Getting started<span className="text-xs text-slate-500">{cl.doneCount}/{cl.items.length}</span></span>
+            <span className="mt-1.5 block h-1.5 overflow-hidden rounded-full bg-slate-200" aria-hidden="true"><span className="block h-full bg-indigo-600" style={{ width: `${(cl.doneCount / cl.items.length) * 100}%` }} /></span>
+          </button>
+        )}
         <div className="flex items-center justify-between border-t border-slate-200 px-3 py-2 text-sm">
           <div className="min-w-0"><div className="truncate font-medium">{user?.name}</div><div className="text-xs capitalize text-slate-500">{ws.role}</div></div>
           <NavLink to={`/w/${wid}/account`} className="btn-ghost" aria-label="Account settings">Account</NavLink>
@@ -194,6 +228,19 @@ export default function Layout() {
       <main className="min-h-0 min-w-0 flex-1 overflow-hidden"><Outlet context={{ role: ws.role }} /></main>
       {templateFor && <TemplatePicker wid={wid} spaceId={templateFor.id} spaceName={templateFor.name} isAdmin={ws.role === "owner" || ws.role === "admin"}
         onClose={() => setTemplateFor(null)} onCreated={(id) => { setTemplateFor(null); nav(`/w/${wid}/l/${id}`); }} />}
+      {tour && ws && (
+        <WelcomeTour role={ws.role} workspace={ws.name} name={user?.name ?? ""}
+          onClose={({ openChecklist }) => {
+            setTour(false);
+            if (!onboarding.tourSeen) saveOnboarding.mutate({ tourSeen: true });
+            if (openChecklist) { if (onboarding.checklistHidden) saveOnboarding.mutate({ checklistHidden: false }); cl.refetch(); setChecklist(true); }
+          }} />
+      )}
+      {checklist && isMemberUp && cl.ready && (
+        <ChecklistDialog items={cl.items} onClose={() => setChecklist(false)}
+          onTour={() => { setChecklist(false); setTour(true); }}
+          onHide={() => { setChecklist(false); saveOnboarding.mutate({ checklistHidden: true }); }} />
+      )}
       {searching && <SearchModal wid={wid} onClose={() => setSearching(false)} />}
     </div>
   );

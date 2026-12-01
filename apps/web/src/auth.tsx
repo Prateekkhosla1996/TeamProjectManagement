@@ -1,12 +1,13 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import type { EmailMode, User, Workspace } from "@team-pm/shared";
+import type { EmailMode, OnboardingState, User, Workspace } from "@team-pm/shared";
 import { api, getToken, setToken } from "./api";
 
 interface AuthState {
   user: User | null;
   workspaces: Workspace[];
   email: { mode: EmailMode; available: boolean };
+  onboarding: OnboardingState;
   loading: boolean;
   signedIn: boolean;
   signIn: (token: string) => Promise<void>;
@@ -43,6 +44,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         user: me.data?.user ?? null,
         workspaces: me.data?.workspaces ?? [],
         email: me.data?.email ?? { mode: "off", available: false },
+        // Until /me arrives, assume "already seen" so nothing flashes on screen.
+        onboarding: me.data?.onboarding ?? { tourSeen: true, checklistHidden: true },
         loading: !!token && me.isLoading,
         signedIn: !!token,
         signIn,

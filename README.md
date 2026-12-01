@@ -12,6 +12,8 @@ Phase 2 adds: Board view with drag-and-drop, comments with @mentions (edit/delet
 
 Phone and tablet layout: below 768px the sidebar becomes a slide-out menu with a top bar, the task panel opens full-screen (up to laptop width), list rows wrap, the Board swipes sideways with a "move to" dropdown on each card (dragging does not work with fingers), the Calendar shows a tap-a-day agenda with a date box, Docs shows the list and a document as separate screens, hover-only buttons are always visible on touch screens, and fields use 16px text so iPhones do not zoom. Desktop is unchanged.
 
+First-time onboarding: a new person gets a short welcome tour (spaces, lists and tasks, the four views, finding their own work, teamwork; guests get a read-only version) the first time they open the portal, then a "Getting started" checklist in the left menu that ticks itself off as they create a task, comment, finish a task and choose their email notifications. Both are remembered per person on the server, can be skipped or hidden, and come back from the Account page. People who already had an account before this shipped are not shown the tour.
+
 Password reset: people can request a reset link by email (once email is set up), or an admin can hand out a one-time link from the Members page. Resetting or changing a password signs the account out everywhere else, and there is a "Sign out of all devices" button; see [docs/operations.md](docs/operations.md#2b-forgotten-passwords-and-ending-sessions).
 
 Rename and archive: any member can rename a space or list from the "..." menu in the sidebar; admins can archive and restore them (sidebar menu, banner on an archived list, or the **Archived** page). Archiving a space takes its lists with it, and restoring it brings back exactly those lists. Archived work is read-only and hidden from the sidebar, search, My Tasks, the dashboard and reminders; nothing is deleted.
@@ -59,7 +61,7 @@ Checks:
 ```powershell
 npm run typecheck
 npm test                          # unit tests (crypto)
-node apps/api/scripts/smoke.mjs   # 295 API checks; needs `npm run dev:api` running
+node apps/api/scripts/smoke.mjs   # 307 API checks; needs `npm run dev:api` running
 node apps/api/scripts/smtp-test.mjs          # 20 checks of the SMTP sender against a fake mail server (see the file header for how to start the API)
 node apps/api/scripts/restrict.mjs prepare   # then restart the API with the domain rule and run `verify` (14 checks; see the file header)
 ```

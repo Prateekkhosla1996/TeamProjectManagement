@@ -49,6 +49,7 @@ import {
   WORKSPACE_ATTACHMENT_QUOTA,
   MAX_INSTANT_EMAILS_PER_DAY,
   emailPrefsSchema,
+  onboardingSchema,
   type EmailMode,
   type Role,
 } from "@team-pm/shared";
@@ -468,7 +469,7 @@ app.use("/api/*", async (c, next) => {
 });
 
 app.get("/api/me", async (c: AppCtx) => {
-  const row = await one<any>(c, "SELECT id, email, name, email_mode FROM users WHERE id = ?", c.get("userId"));
+  const row = await one<any>(c, "SELECT id, email, name, email_mode, onboarding_tour_at, onboarding_hidden_at FROM users WHERE id = ?", c.get("userId"));
   const { results } = await c.env.DB.prepare(
     "SELECT w.id, w.name, m.role FROM memberships m JOIN workspaces w ON w.id = m.workspace_id WHERE m.user_id = ? ORDER BY w.name",
   ).bind(row.id).all();
@@ -476,7 +477,40 @@ app.get("/api/me", async (c: AppCtx) => {
     user: { id: row.id, email: row.email, name: row.name },
     workspaces: results,
     email: { mode: row.email_mode as EmailMode, available: emailConfigured(c.env) },
+    onboarding: { tourSeen: !!row.onboarding_tour_at, checklistHidden: !!row.onboarding_hidden_at },
   });
+});
+
+// First-time-user onboarding: remember that the welcome tour was seen / that the checklist was hidden (or brought back).
+app.put("/api/me/onboarding", async (c: AppCtx) => {
+  const b = await parse(c, onboardingSchema);
+  const me = c.get("userId");
+  if (b.tourSeen !== undefined) {
+    await c.env.DB.prepare("UPDATE users SET onboarding_tour_at = CASE WHEN ?1 = 1 THEN COALESCE(onboarding_tour_at, datetime('now')) ELSE NULL END WHERE id = ?2").bind(b.tourSeen ? 1 : 0, me).run();
+  }
+  if (b.checklistHidden !== undefined) {
+    await c.env.DB.prepare("UPDATE users SET onboarding_hidden_at = CASE WHEN ?1 = 1 THEN COALESCE(onboarding_hidden_at, datetime('now')) ELSE NULL END WHERE id = ?2").bind(b.checklistHidden ? 1 : 0, me).run();
+  }
+  const row = await one<any>(c, "SELECT onboarding_tour_at, onboarding_hidden_at FROM users WHERE id = ?", me);
+  return c.json({ tourSeen: !!row.onboarding_tour_at, checklistHidden: !!row.onboarding_hidden_at });
+});
+
+// What the person has already done in this workspace, so the getting-started checklist ticks itself off.
+app.get("/api/workspaces/:wid/onboarding", async (c: AppCtx) => {
+  const wid = param(c, "wid");
+  await need(c, wid, "member");
+  const me = c.get("userId");
+  const r = await one<any>(
+    c,
+    `SELECT
+       EXISTS (SELECT 1 FROM tasks WHERE workspace_id = ?1 AND created_by = ?2) AS created_task,
+       EXISTS (SELECT 1 FROM comments WHERE workspace_id = ?1 AND author_id = ?2) AS commented,
+       EXISTS (SELECT 1 FROM tasks t WHERE t.workspace_id = ?1 AND t.completed_at IS NOT NULL
+               AND (t.created_by = ?2 OR EXISTS (SELECT 1 FROM task_assignees a WHERE a.task_id = t.id AND a.user_id = ?2))) AS finished_task,
+       (SELECT email_mode FROM users WHERE id = ?2) AS email_mode`,
+    wid, me,
+  );
+  return c.json({ createdTask: !!r.created_task, commented: !!r.commented, finishedTask: !!r.finished_task, emailOn: r.email_mode !== "off" });
 });
 
 app.put("/api/me/email", async (c: AppCtx) => {

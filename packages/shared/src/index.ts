@@ -145,6 +145,9 @@ export const WORKSPACE_ATTACHMENT_QUOTA = 200 * 1024 * 1024;
 export const EMAIL_MODES = ["off", "instant", "digest"] as const;
 export type EmailMode = (typeof EMAIL_MODES)[number];
 export const emailPrefsSchema = z.object({ mode: z.enum(EMAIL_MODES) });
+export const onboardingSchema = z.object({ tourSeen: z.boolean().optional(), checklistHidden: z.boolean().optional() });
+export interface OnboardingState { tourSeen: boolean; checklistHidden: boolean }
+export interface OnboardingProgress { createdTask: boolean; commented: boolean; finishedTask: boolean; emailOn: boolean }
 /** Instant emails per person per day; protects the free email quota. Overflow is sent by a later daily run (within 2 days). */
 export const MAX_INSTANT_EMAILS_PER_DAY = 30;
 
@@ -225,6 +228,7 @@ export interface MeResponse {
   user: User;
   workspaces: Workspace[];
   email: { mode: EmailMode; available: boolean };
+  onboarding: OnboardingState;
 }
 export interface Workspace { id: string; name: string; role: Role }
 export interface Member { userId: string; name: string; email: string; role: Role }

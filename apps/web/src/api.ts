@@ -1,4 +1,4 @@
-import type { ArchivedData, Attachment, EmailMode, MeResponse, ActivityItem, DashboardData, DocFull, DocSummary, TemplateInfo, TimeEntry, ViewConfig, Comment, ListDetail, Member, NotificationItem, SearchResult, SpaceNode, Task, TaskDetail, User, Workspace } from "@team-pm/shared";
+import type { ArchivedData, Attachment, EmailMode, MeResponse, OnboardingProgress, OnboardingState, ActivityItem, DashboardData, DocFull, DocSummary, TemplateInfo, TimeEntry, ViewConfig, Comment, ListDetail, Member, NotificationItem, SearchResult, SpaceNode, Task, TaskDetail, User, Workspace } from "@team-pm/shared";
 
 const TOKEN_KEY = "teampm.token";
 export const getToken = () => localStorage.getItem(TOKEN_KEY);
@@ -62,6 +62,8 @@ export const api = {
   login: (b: { email: string; password: string }) => req<AuthResult>("POST", "/auth/login", b),
   changePassword: (b: { currentPassword: string; newPassword: string }) => req<{ ok: boolean; token: string }>("POST", "/me/password", b),
   me: () => req<MeResponse>("GET", "/me"),
+  setOnboarding: (b: { tourSeen?: boolean; checklistHidden?: boolean }) => req<OnboardingState>("PUT", "/me/onboarding", b),
+  onboardingProgress: (wid: string) => req<OnboardingProgress>("GET", `/workspaces/${wid}/onboarding`),
   setEmailMode: (mode: EmailMode) => req<{ mode: EmailMode; available: boolean }>("PUT", "/me/email", { mode }),
   tree: (wid: string) => req<{ spaces: SpaceNode[] }>("GET", `/workspaces/${wid}/tree`),
   archived: (wid: string) => req<ArchivedData>("GET", `/workspaces/${wid}/archived`),

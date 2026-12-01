@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { useParams } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { EmailMode } from "@team-pm/shared";
 import { api } from "../api";
@@ -40,6 +41,25 @@ export function EmailSettings() {
   );
 }
 
+function HelpCard() {
+  const { onboarding } = useAuth();
+  const { wid = "" } = useParams();
+  const { workspaces } = useAuth();
+  const qc = useQueryClient();
+  const guest = workspaces.find((w) => w.id === wid)?.role === "guest";
+  const show = useMutation({ mutationFn: () => api.setOnboarding({ checklistHidden: false }), onSuccess: () => qc.invalidateQueries({ queryKey: ["me"] }) });
+  return (
+    <div className="space-y-2 rounded-lg bg-white p-4 ring-1 ring-slate-200">
+      <h2 className="font-medium">Help</h2>
+      <p className="text-sm text-slate-600">New here, or need a reminder of how things fit together?</p>
+      <div className="flex flex-wrap gap-2">
+        <button className="btn-ghost ring-1 ring-slate-300" onClick={() => window.dispatchEvent(new Event("teampm:tour"))}>Replay the welcome tour</button>
+        {!guest && onboarding.checklistHidden && <button className="btn-ghost ring-1 ring-slate-300" disabled={show.isPending} onClick={() => show.mutate()}>Show the getting-started checklist</button>}
+      </div>
+    </div>
+  );
+}
+
 export default function AccountPage() {
   const { user, signOut, signIn } = useAuth();
   const [form, setForm] = useState({ currentPassword: "", newPassword: "" });
@@ -68,6 +88,7 @@ export default function AccountPage() {
           <div className="text-sm text-slate-500">{user?.email}</div>
         </div>
         <EmailSettings />
+        <HelpCard />
         <form onSubmit={submit} className="space-y-3 rounded-lg bg-white p-4 ring-1 ring-slate-200">
           <h2 className="font-medium">Change password</h2>
           <label className="block text-sm">Current password
