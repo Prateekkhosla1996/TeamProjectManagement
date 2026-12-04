@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
 import { useAuth } from "../auth";
 import Markdown from "../components/Markdown";
-import { Icon, useRole } from "../components/shared";
+import { Icon, timeAgo, useRole } from "../components/shared";
 
 const fmt = (iso: string) => new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 
@@ -45,12 +45,15 @@ export default function DocsPage() {
         <div className="mb-3 flex items-center justify-between"><h1 className="text-headline-md text-on-surface">Docs</h1>
           {canEdit && <button className="btn-primary" onClick={newDoc} disabled={create.isPending}><Icon name="add" />New doc</button>}</div>
         {docs.isLoading && <p className="text-sm text-slate-500">Loading…</p>}
-        {docs.data && docs.data.docs.length === 0 && <p className="rounded-lg bg-slate-50 p-3 text-sm text-slate-500">No docs yet. Use docs for runbooks, meeting notes and project briefs, then link them from tasks.</p>}
+        {docs.data && docs.data.docs.length === 0 && <p className="rounded-md bg-surface-container-low p-3 text-sm text-on-surface-variant">No docs yet. Use docs for runbooks, meeting notes and project briefs, then link them from tasks.</p>}
         {grouped.map((g) => (
           <div key={g.space.id} className="mb-3">
             <div className="px-2 pb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">{g.space.name}</div>
             {g.docs.map((d) => (
-              <NavLink key={d.id} to={`/w/${wid}/docs/${d.id}`} className={({ isActive }) => `block truncate rounded-md px-2 py-1.5 text-sm pointer-coarse:py-2.5 ${isActive ? "bg-indigo-100 font-medium text-indigo-800" : "hover:bg-slate-100"}`}>{d.title}</NavLink>
+              <NavLink key={d.id} to={`/w/${wid}/docs/${d.id}`} className={({ isActive }) => `block rounded-md px-2 py-1.5 text-sm pointer-coarse:py-2.5 ${isActive ? "bg-secondary-container text-on-secondary-container" : "hover:bg-surface-container-low"}`}>
+                <span className="block truncate font-medium">{d.title}</span>
+                <span className="block truncate text-xs text-on-surface-variant">Updated {timeAgo(d.updatedAt)} · {d.updatedByName}</span>
+              </NavLink>
             ))}
           </div>
         ))}

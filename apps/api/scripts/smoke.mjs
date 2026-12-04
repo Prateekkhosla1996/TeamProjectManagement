@@ -124,6 +124,9 @@ r = await call("GET", `/workspaces/${wid}/my-tasks`, member);
 check("my-tasks returns assigned open task", r.data.tasks.some((t) => t.id === t1.id));
 r = await call("GET", `/workspaces/${wid}/my-tasks`, owner);
 check("my-tasks empty for owner", r.data.tasks.length === 0);
+check("my-tasks also returns recently completed tasks and list names", Array.isArray(r.data.completed) && typeof r.data.listNames === "object");
+r = await call("GET", `/workspaces/${wid}/my-tasks`, member);
+check("my-tasks names the list of each task", r.data.listNames[t1.listId] !== undefined, JSON.stringify(r.data.listNames));
 
 // move between lists
 r = await call("PATCH", `/tasks/${t1.id}`, member, { listId: list0.id });
@@ -175,6 +178,12 @@ check("create comment with mention", r.status === 201 && r.data.comment.authorNa
 const cid = r.data.comment.id;
 r = await call("GET", `/workspaces/${wid}/notifications`, owner);
 check("mentioned user notified exactly once", r.data.notifications.filter((n) => n.type === "mentioned").length === 1 && r.data.notifications.filter((n) => n.type === "comment").length === 0);
+{
+  const men = r.data.notifications.find((n) => n.type === "mentioned");
+  check("mention notification quotes the comment and names its list and space", men?.snippet === "Looks good @Olive Owner" && typeof men.listName === "string" && men.listName.length > 0 && typeof men.spaceName === "string" && men.spaceName.length > 0, JSON.stringify(men));
+  const asg = (await call("GET", `/workspaces/${wid}/notifications`, m2)).data.notifications.find((n) => n.type === "assigned");
+  check("an assignment notification has no quote", asg && asg.snippet === null, JSON.stringify(asg));
+}
 r = await call("POST", `/tasks/${p2.id}/comments`, owner, { body: "Thanks" });
 r = await call("GET", `/workspaces/${wid}/notifications`, m2);
 check("watcher notified of new comment", r.data.notifications.some((n) => n.type === "comment"));
@@ -452,6 +461,11 @@ check("dashboard returns totals", r.status === 200 && r.data.openTasks > 0 && Ar
 check("dashboard has 8 weekly buckets", r.data.completedByWeek.length === 8);
 check("dashboard counts overdue and assignees", r.data.overdue >= 1 && r.data.byAssignee.some((a) => a.userId === m2Id));
 check("dashboard reports logged time", r.data.timeLast30Sec > 0 && r.data.timeByUser.length >= 1);
+check("dashboard has last week's completions, this week's hours and a due-soon list",
+  typeof r.data.completedPrev7 === "number" && typeof r.data.timeThisWeekSec === "number" && Array.isArray(r.data.timeThisWeekByUser) && Array.isArray(r.data.dueSoon) && r.data.dueSoon.length >= 1 && r.data.dueSoon.length <= 8,
+  JSON.stringify({ p: r.data.completedPrev7, h: r.data.timeThisWeekSec, s: r.data.dueSoon?.length }));
+check("due-soon tasks carry their list and space and are sorted by due date",
+  r.data.dueSoon.every((t, i, a) => t.listName && t.spaceName && t.dueDate && (i === 0 || a[i - 1].dueDate <= t.dueDate)));
 const scoped = (await call("GET", `/workspaces/${wid}/dashboard?listId=${auto}`, owner)).data;
 check("dashboard can be scoped to one list", scoped.openTasks === 1 && scoped.completedLast7 === 1, JSON.stringify(scoped));
 r = await call("GET", `/workspaces/${wid}/dashboard`, outsider);

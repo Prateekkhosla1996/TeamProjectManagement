@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactNode } from "react";
-import { PRIORITIES, type CustomField, type Priority, type Status, type Tag, type Task } from "@team-pm/shared";
+import { PRIORITIES, type CustomField, type Priority, type Status, type Tag, type Task, formatDuration } from "@team-pm/shared";
 import { Avatar, PRIORITY_STYLE, TagChips, formatDate, isOverdue } from "./shared";
 
 interface Props {
@@ -22,7 +22,7 @@ interface Props {
   storageKey: string;
 }
 
-type SortKey = "title" | "status" | "priority" | "assignee" | "due" | "created" | `f:${string}`;
+type SortKey = "title" | "status" | "priority" | "assignee" | "due" | "created" | "tracked" | `f:${string}`;
 interface Sort { key: SortKey; dir: 1 | -1 }
 
 const cmp = (a: string | number, b: string | number) => (typeof a === "number" && typeof b === "number" ? a - b : String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: "base" }));
@@ -31,6 +31,7 @@ const cmp = (a: string | number, b: string | number) => (typeof a === "number" &
 const BUILT_IN_COLUMNS: { id: string; label: string }[] = [
   { id: "status", label: "Status" }, { id: "priority", label: "Priority" }, { id: "assignee", label: "Assignee" },
   { id: "due", label: "Due" }, { id: "tags", label: "Tags" }, { id: "created", label: "Created" },
+  { id: "tracked", label: "Tracked" },
 ];
 const storeKey = (k: string) => `teampm.table.hidden.${k}`;
 function loadHidden(k: string): Set<string> {
@@ -74,6 +75,7 @@ export default function TableView(p: Props) {
         case "assignee": return t.assigneeIds.length ? p.names.get(t.assigneeIds[0]) ?? "" : null;
         case "due": return t.dueDate;
         case "created": return t.createdAt;
+        case "tracked": return t.trackedSec || null;
         default: {
           const f = p.fields.find((x) => `f:${x.id}` === sort.key);
           const v = p.values[t.id]?.[sort.key.slice(2)];
@@ -146,6 +148,7 @@ export default function TableView(p: Props) {
               {show("tags") && th("tags", "Tags")}
               {p.fields.filter((f) => show("f:" + f.id)).map((f) => th(f.id, f.name, `f:${f.id}`))}
               {show("created") && th("created", "Created", "created")}
+              {show("tracked") && th("tracked", "Tracked", "tracked")}
             </tr>
           </thead>
           <tbody>
@@ -186,6 +189,7 @@ export default function TableView(p: Props) {
                   {show("tags") && <td className="px-3 py-1.5"><TagChips ids={t.tagIds} byId={p.tagsById} max={2} /></td>}
                   {p.fields.filter((f) => show("f:" + f.id)).map((f) => <td key={f.id} className="max-w-[12rem] truncate px-3 py-1.5 text-xs text-slate-600" title={fieldText(f, p.values[t.id]?.[f.id])}>{fieldText(f, p.values[t.id]?.[f.id])}</td>)}
                   {show("created") && <td className="whitespace-nowrap px-3 py-1.5 text-xs text-slate-500">{formatDate(t.createdAt.slice(0, 10))}</td>}
+                  {show("tracked") && <td className="whitespace-nowrap px-3 py-1.5 text-right font-mono text-[11px] text-on-surface-variant tabular-nums">{t.trackedSec ? formatDuration(t.trackedSec) : "–"}</td>}
                 </tr>
               );
             })}

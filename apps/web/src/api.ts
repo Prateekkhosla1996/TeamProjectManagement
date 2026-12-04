@@ -1,4 +1,4 @@
-import type { OtpChallenge, InviteInfo, ImportResult, ImportRow, ArchivedData, Attachment, EmailMode, MeResponse, OnboardingProgress, OnboardingState, ActivityItem, DashboardData, DocFull, DocSummary, TemplateInfo, TimeEntry, ViewConfig, Comment, ListDetail, Member, NotificationItem, SearchResult, SpaceNode, Tag, Task, TaskDetail, User, Workspace } from "@team-pm/shared";
+import type { OtpChallenge, InviteInfo, ImportResult, ImportRow, ArchivedData, Attachment, EmailMode, MeResponse, MyTasksResponse, OnboardingProgress, OnboardingState, ActivityItem, DashboardData, DocFull, DocSummary, TemplateInfo, TimeEntry, ViewConfig, Comment, ListDetail, Member, NotificationItem, SearchResult, SpaceNode, Tag, Task, TaskDetail, User, Workspace } from "@team-pm/shared";
 
 const TOKEN_KEY = "teampm.token";
 export const getToken = () => localStorage.getItem(TOKEN_KEY);
@@ -104,7 +104,7 @@ export const api = {
   task: (id: string) => req<TaskDetail>("GET", `/tasks/${id}`),
   patchTask: (id: string, b: object) => req<{ task: Task }>("PATCH", `/tasks/${id}`, b),
   deleteTask: (id: string) => req("DELETE", `/tasks/${id}`),
-  myTasks: (wid: string) => req<{ tasks: Task[] }>("GET", `/workspaces/${wid}/my-tasks`),
+  myTasks: (wid: string) => req<MyTasksResponse>("GET", `/workspaces/${wid}/my-tasks`),
   comments: (taskId: string) => req<{ comments: Comment[] }>("GET", `/tasks/${taskId}/comments`),
   addComment: (taskId: string, b: { body: string; mentionIds: string[] }) => req<{ comment: Comment }>("POST", `/tasks/${taskId}/comments`, b),
   patchComment: (id: string, body: string) => req("PATCH", `/comments/${id}`, { body }),

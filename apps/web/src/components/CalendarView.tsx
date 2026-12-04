@@ -10,7 +10,7 @@ interface Props {
   onReschedule: (taskId: string, date: string | null) => void;
 }
 
-const DOW = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const DOW = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
 export default function CalendarView({ tasks, canEdit, activeId, onOpen, onReschedule }: Props) {
   const [cursor, setCursor] = useState(() => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1); });
@@ -20,7 +20,7 @@ export default function CalendarView({ tasks, canEdit, activeId, onOpen, onResch
   const today = toIsoDate(new Date());
 
   const days = useMemo(() => {
-    const start = new Date(cursor); start.setDate(1 - start.getDay());
+    const start = new Date(cursor); start.setDate(1 - ((start.getDay() + 6) % 7)); // weeks start on Monday
     return Array.from({ length: 42 }, (_, i) => { const d = new Date(start); d.setDate(start.getDate() + i); return d; });
   }, [cursor]);
 

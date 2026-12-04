@@ -1485,8 +1485,23 @@ app.get("/api/workspaces/:wid/my-tasks", async (c: AppCtx) => {
      JOIN lists al ON al.id = t.list_id AND al.archived_at IS NULL
      WHERE t.workspace_id = ?2${guestScope} ORDER BY (t.due_date IS NULL), t.due_date, t.position`,
   );
-  const { results } = await (role === "guest" ? stmt.bind(c.get("userId"), wid, c.get("userId")) : stmt.bind(c.get("userId"), wid)).all();
-  return c.json({ tasks: (results as unknown as TaskRow[]).map(mapTask) });
+  const done = c.env.DB.prepare(
+    `${TASK_SELECT} JOIN task_assignees ta ON ta.task_id = t.id AND ta.user_id = ?1
+     JOIN statuses st ON st.id = t.status_id AND st.category = 'done'
+     JOIN lists al ON al.id = t.list_id AND al.archived_at IS NULL
+     WHERE t.workspace_id = ?2${guestScope} AND t.completed_at >= datetime('now', '-7 days') ORDER BY t.completed_at DESC LIMIT 20`,
+  );
+  const bindArgs = role === "guest" ? [c.get("userId"), wid, c.get("userId")] : [c.get("userId"), wid];
+  const [open, finished] = await c.env.DB.batch([stmt.bind(...bindArgs), done.bind(...bindArgs)]);
+  const tasks = (open.results as unknown as TaskRow[]).map(mapTask);
+  const completed = (finished.results as unknown as TaskRow[]).map(mapTask);
+  const ids = [...new Set([...tasks, ...completed].map((x) => x.listId))];
+  const listNames: Record<string, string> = {};
+  if (ids.length) {
+    const { results: ls } = await c.env.DB.prepare(`SELECT id, name FROM lists WHERE workspace_id = ? AND id IN (${ids.map(() => "?").join(",")})`).bind(wid, ...ids).all<{ id: string; name: string }>();
+    for (const l of ls) listNames[l.id] = l.name;
+  }
+  return c.json({ tasks, completed, listNames });
 });
 
 // ---------- checklist ----------
@@ -1578,8 +1593,11 @@ app.get("/api/workspaces/:wid/notifications", async (c: AppCtx) => {
   const nScope = role === "guest" ? " AND t.list_id IN (SELECT l.id FROM lists l JOIN guest_spaces g ON g.space_id = l.space_id AND g.user_id = n.user_id)" : "";
   const [items, unread] = await c.env.DB.batch([
     c.env.DB.prepare(
-      `SELECT n.id, n.type, n.task_id, n.created_at, n.read_at, t.title, t.list_id, u.name AS actor_name
+      `SELECT n.id, n.type, n.task_id, n.created_at, n.read_at, t.title, t.list_id, u.name AS actor_name,
+         substr(cm.body, 1, 160) AS snippet, nl.name AS list_name, nsp.name AS space_name
        FROM notifications n JOIN tasks t ON t.id = n.task_id LEFT JOIN users u ON u.id = n.actor_id
+       LEFT JOIN comments cm ON cm.id = n.comment_id AND cm.task_id = n.task_id
+       JOIN lists nl ON nl.id = t.list_id JOIN spaces nsp ON nsp.id = nl.space_id
        WHERE n.user_id = ? AND n.workspace_id = ?${nScope} ORDER BY n.created_at DESC, n.rowid DESC LIMIT 50`,
     ).bind(me, wid),
     c.env.DB.prepare(`SELECT count(*) AS n FROM notifications n JOIN tasks t ON t.id = n.task_id WHERE n.user_id = ? AND n.workspace_id = ? AND n.read_at IS NULL${nScope}`).bind(me, wid),
@@ -1589,6 +1607,7 @@ app.get("/api/workspaces/:wid/notifications", async (c: AppCtx) => {
     notifications: (items.results as any[]).map((r) => ({
       id: r.id, type: r.type, taskId: r.task_id, taskTitle: r.title, listId: r.list_id,
       actorName: r.actor_name, createdAt: r.created_at, read: !!r.read_at,
+      snippet: r.snippet ?? null, listName: r.list_name, spaceName: r.space_name,
     })),
   });
 });
@@ -2012,14 +2031,17 @@ app.get("/api/workspaces/:wid/dashboard", async (c: AppCtx) => {
   const today = new Date().toISOString().slice(0, 10);
   const weekOut = new Date(Date.now() + 7 * 864e5).toISOString().slice(0, 10);
   const db = c.env.DB;
-  const [counts, byStatus, byAssignee, weeks, time] = await db.batch([
+  const soonTo = new Date(Date.now() + 2 * 864e5).toISOString().slice(0, 10);
+  const mondayUtc = (() => { const x = new Date(); x.setUTCHours(0, 0, 0, 0); x.setUTCDate(x.getUTCDate() - ((x.getUTCDay() + 6) % 7)); return x.toISOString(); })();
+  const [counts, byStatus, byAssignee, weeks, time, weekTime, soon] = await db.batch([
     db.prepare(
       `SELECT
          SUM(CASE WHEN s.category != 'done' THEN 1 ELSE 0 END) AS open,
          SUM(CASE WHEN s.category != 'done' AND t.due_date < ? THEN 1 ELSE 0 END) AS overdue,
          SUM(CASE WHEN s.category != 'done' AND t.due_date >= ? AND t.due_date <= ? THEN 1 ELSE 0 END) AS week,
          SUM(CASE WHEN s.category != 'done' AND NOT EXISTS (SELECT 1 FROM task_assignees a WHERE a.task_id = t.id) THEN 1 ELSE 0 END) AS unassigned,
-         SUM(CASE WHEN t.completed_at >= datetime('now', '-7 days') THEN 1 ELSE 0 END) AS done7
+         SUM(CASE WHEN t.completed_at >= datetime('now', '-7 days') THEN 1 ELSE 0 END) AS done7,
+         SUM(CASE WHEN t.completed_at >= datetime('now', '-14 days') AND t.completed_at < datetime('now', '-7 days') THEN 1 ELSE 0 END) AS donePrev7
        ${from}`,
     ).bind(today, today, weekOut, ...args),
     db.prepare(`SELECT s.name, s.category, MIN(s.color) AS color, count(*) AS n ${from} GROUP BY s.name, s.category ORDER BY MIN(s.position)`).bind(...args),
@@ -2034,6 +2056,14 @@ app.get("/api/workspaces/:wid/dashboard", async (c: AppCtx) => {
       `SELECT te.user_id, u.name, SUM(te.duration_sec) AS sec FROM time_entries te JOIN tasks t ON t.id = te.task_id JOIN lists l ON l.id = t.list_id JOIN users u ON u.id = te.user_id
        WHERE t.workspace_id = ? AND te.duration_sec IS NOT NULL AND te.started_at >= datetime('now', '-30 days')${scope} GROUP BY te.user_id, u.name ORDER BY sec DESC`,
     ).bind(...args),
+    db.prepare(
+      `SELECT te.user_id, SUM(te.duration_sec) AS sec FROM time_entries te JOIN tasks t ON t.id = te.task_id JOIN lists l ON l.id = t.list_id
+       WHERE t.workspace_id = ? AND te.duration_sec IS NOT NULL AND datetime(te.started_at) >= datetime(?)${scope} GROUP BY te.user_id`,
+    ).bind(wid, mondayUtc, ...args.slice(1)),
+    db.prepare(
+      `SELECT t.id, t.title, t.list_id, t.due_date, l.name AS list_name, sp.name AS space_name
+       ${from.replace("WHERE", "JOIN spaces sp ON sp.id = l.space_id WHERE")} AND s.category != 'done' AND t.due_date IS NOT NULL AND t.due_date <= ? ORDER BY t.due_date, t.position LIMIT 8`,
+    ).bind(...args, soonTo),
   ]);
   const k = (counts.results[0] ?? {}) as any;
   const unassignedOpen = k.unassigned ?? 0;
@@ -2048,6 +2078,10 @@ app.get("/api/workspaces/:wid/dashboard", async (c: AppCtx) => {
     completedByWeek,
     timeByUser,
     timeLast30Sec: timeByUser.reduce((n, r) => n + r.seconds, 0),
+    completedPrev7: k.donePrev7 ?? 0,
+    timeThisWeekSec: (weekTime.results as any[]).reduce((n, r) => n + (r.sec ?? 0), 0),
+    timeThisWeekByUser: (weekTime.results as any[]).map((r) => ({ userId: r.user_id, seconds: r.sec ?? 0 })),
+    dueSoon: (soon.results as any[]).map((r) => ({ id: r.id, title: r.title, listId: r.list_id, listName: r.list_name, spaceName: r.space_name, dueDate: r.due_date })),
   });
 });
 

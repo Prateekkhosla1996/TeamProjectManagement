@@ -334,11 +334,22 @@ function TaskRow(p: {
       {p.canEdit && <input type="checkbox" className="h-4 w-4 accent-primary" checked={p.selected} onChange={p.onSelect} aria-label={`Select ${t.title}`} />}
       <button className="min-w-0 flex-1 basis-[10rem] break-words text-left sm:truncate pointer-coarse:py-2" onClick={p.onOpen}>
         <span className={t.completedAt ? "text-on-surface-variant line-through" : p.active ? "font-medium" : ""}>{t.title}</span>
-        {t.subtaskCount > 0 && <span className="ml-2 font-mono text-[11px] text-slate-500 tabular-nums">{t.subtaskDone}/{t.subtaskCount}</span>}
+        {t.subtaskCount > 0 && <span className="ml-2 hidden font-mono sm:inline text-[11px] text-slate-500 tabular-nums">{t.subtaskDone}/{t.subtaskCount}</span>}
         {t.blockedCount > 0 && <span className="chip ml-2 bg-error-container text-on-error-container" title="Waiting on other tasks">Blocked</span>}
         {t.attachmentCount > 0 && <span className="ml-2 text-xs text-slate-500" title={`${t.attachmentCount} attachment(s)`} aria-label={`${t.attachmentCount} attachments`}>{"\u{1F4CE}"} {t.attachmentCount}</span>}
         {t.recurrence && <span className="ml-2 text-xs text-slate-500" title={`Repeats ${t.recurrence}`}>↻</span>}
       </button>
+      {/* Phones: one quiet line of facts under the title (status is changed from the task panel or Board). */}
+      <button type="button" tabIndex={-1} aria-hidden="true" onClick={p.onOpen} className="flex basis-full items-center gap-2 pl-6 text-left text-xs text-on-surface-variant sm:hidden">
+        <span className="min-w-0 flex-1 truncate tabular-nums">
+          {[p.status?.name,
+            t.priority !== "none" ? t.priority[0].toUpperCase() + t.priority.slice(1) : "",
+            t.dueDate ? (isOverdue(t) ? `Overdue ${formatDate(t.dueDate)}` : formatDate(t.dueDate)) : "",
+            t.subtaskCount ? `${t.subtaskDone}/${t.subtaskCount} subtasks` : ""].filter(Boolean).join(" · ")}
+        </span>
+        <span className="flex -space-x-1">{t.assigneeIds.slice(0, 3).map((id) => <Avatar key={id} name={p.names.get(id) ?? "?"} />)}</span>
+      </button>
+      <span className="hidden sm:contents">
       {t.tagIds.length > 0 && <TagChips ids={t.tagIds} byId={p.tagsById} max={2} />}
       {p.canEdit ? (
         <select className="rounded-md border border-transparent bg-transparent px-1 py-0.5 text-xs text-on-surface-variant hover:border-outline-variant hover:bg-surface-container-lowest pointer-coarse:min-h-10 pointer-coarse:border-slate-300 pointer-coarse:text-sm" value={t.statusId} onChange={(e) => p.onStatus(e.target.value)} aria-label="Status">
@@ -348,6 +359,7 @@ function TaskRow(p: {
       <span className="sm:w-16 sm:text-center">{t.priority !== "none" && <span className={`chip capitalize ${PRIORITY_STYLE[t.priority as Priority]}`}>{t.priority}</span>}</span>
       <div className="flex -space-x-1 sm:w-16">{t.assigneeIds.slice(0, 3).map((id) => <Avatar key={id} name={p.names.get(id) ?? "?"} />)}</div>
       <span className={`text-xs tabular-nums sm:w-14 sm:text-right ${isOverdue(t) ? "font-semibold text-error" : "text-on-surface-variant"}`}>{formatDate(t.dueDate)}</span>
+      </span>
     </div>
   );
 }

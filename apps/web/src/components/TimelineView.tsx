@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, Fragment } from "react";
 import type { Status, Task } from "@team-pm/shared";
 import { useIsPhone } from "../hooks";
 
@@ -107,18 +107,26 @@ export default function TimelineView({ tasks, deps, statuses, canEdit, activeId,
           <div style={{ width }} className="relative">
             <div className="relative h-12 border-b border-slate-200 bg-slate-50">
               {months.map((m) => <div key={m.x} className="absolute top-0 border-l border-slate-200 px-1 text-xs font-medium text-slate-600" style={{ left: m.x, height: 24 }}>{m.label}</div>)}
+              {zoom === "week" && Array.from({ length: days }, (_, i) => {
+                const d = new Date((first + i) * DAY_MS);
+                if (d.getUTCDay() !== 1) return null;
+                const end = new Date((first + i + 6) * DAY_MS);
+                const fmt = (x: Date, withMonth: boolean) => x.toLocaleDateString(undefined, withMonth ? { month: "short", day: "numeric", timeZone: "UTC" } : { day: "numeric", timeZone: "UTC" });
+                return <div key={i} className="absolute bottom-0 truncate border-l border-outline-variant px-1 text-[10px] text-on-surface-variant tabular-nums" style={{ left: i * dayW, width: dayW * 7, height: 20 }}>{fmt(d, true)} – {fmt(end, end.getUTCMonth() !== d.getUTCMonth())}</div>;
+              })}
               {zoom === "day" && Array.from({ length: days }, (_, i) => {
                 const d = new Date((first + i) * DAY_MS);
-                return <div key={i} className={`absolute bottom-0 text-center text-[10px] ${first + i === t0 ? "font-bold text-indigo-600" : "text-slate-400"}`} style={{ left: i * dayW, width: dayW, height: 20 }}>{d.getUTCDate()}</div>;
+                return <div key={i} className={`absolute bottom-0 text-center text-[10px] ${first + i === t0 ? "font-bold text-primary" : "text-slate-400"}`} style={{ left: i * dayW, width: dayW, height: 20 }}>{d.getUTCDate()}</div>;
               })}
             </div>
             <div className="relative" style={{ height }}>
               {Array.from({ length: days }, (_, i) => {
                 const dow = new Date((first + i) * DAY_MS).getUTCDay();
+                if (dow === 1) return <div key={i} className="absolute top-0 w-px bg-outline-variant" style={{ left: i * dayW, height }} />;
                 return dow === 0 || dow === 6 ? <div key={i} className="absolute top-0 bg-slate-50" style={{ left: i * dayW, width: dayW, height }} /> : null;
               })}
               {scheduled.map((_, i) => <div key={i} className="absolute left-0 right-0 border-b border-outline-variant" style={{ top: (i + 1) * ROW - 1 }} />)}
-              <div className="absolute top-0 w-px bg-indigo-500" style={{ left: (t0 - first) * dayW + dayW / 2, height }} aria-label="Today" />
+              <div className="absolute top-0 w-px bg-primary" style={{ left: (t0 - first) * dayW + dayW / 2, height }} aria-label="Today" />
               <svg className="pointer-events-none absolute left-0 top-0" width={width} height={height} aria-hidden="true">
                 <defs><marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L8 4L0 8z" fill="#ef4444" /></marker></defs>
                 {deps.map((d) => {
@@ -132,15 +140,19 @@ export default function TimelineView({ tasks, deps, statuses, canEdit, activeId,
               </svg>
               {scheduled.map((t, i) => {
                 const { x, w } = barOf(t), st = statusById.get(t.statusId);
+                const label = `${t.completedAt ? "Done" : st?.name ?? ""}${t.dueDate ? ` · ${new Date(t.dueDate + "T00:00:00").toLocaleDateString(undefined, { month: "short", day: "numeric" })}` : ""}`;
                 return (
-                  <div key={t.id} role="button" tabIndex={0} aria-label={`${t.title}, ${t.startDate ?? ""} to ${t.dueDate ?? ""}`}
+                  <Fragment key={t.id}>
+                  <span aria-hidden="true" className="pointer-events-none absolute truncate whitespace-nowrap text-[11px] text-on-surface-variant tabular-nums" style={{ left: x + Math.max(w, dayW * 0.8) + 6, top: i * ROW + 6, lineHeight: `${ROW - 12}px`, maxWidth: 160 }}>{label}</span>
+                  <div role="button" tabIndex={0} aria-label={`${t.title}, ${t.startDate ?? ""} to ${t.dueDate ?? ""}`}
                     onMouseDown={(e) => { if (canEdit && e.button === 0) setDrag({ id: t.id, startX: e.clientX, delta: 0 }); }}
                     onClick={() => { if (!drag || drag.delta === 0) onOpen(t.id); }} onKeyDown={(e) => e.key === "Enter" && onOpen(t.id)}
-                    className={`absolute flex items-center overflow-hidden rounded px-1.5 text-xs text-white shadow-sm ${canEdit ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"} ${t.completedAt ? "opacity-50" : ""} ${activeId === t.id ? "ring-2 ring-indigo-700" : ""}`}
+                    className={`absolute flex items-center overflow-hidden rounded-full px-2 text-xs text-white ${canEdit ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"} ${t.completedAt ? "opacity-50" : ""} ${activeId === t.id ? "ring-2 ring-on-surface" : ""}`}
                     style={{ left: x, width: Math.max(w, dayW * 0.8), top: i * ROW + 6, height: ROW - 12, background: st?.color ?? "#6366f1" }}>
                     {w > 60 && <span className="truncate">{t.title}</span>}
                     {t.blockedCount > 0 && <span className="ml-auto pl-1" title="Blocked">⛔</span>}
                   </div>
+                  </Fragment>
                 );
               })}
             </div>

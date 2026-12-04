@@ -237,6 +237,9 @@ export interface Comment { id: string; taskId: string; authorId: string; authorN
 export interface NotificationItem {
   id: string; type: NotificationType; taskId: string; taskTitle: string; listId: string;
   actorName: string | null; createdAt: string; read: boolean;
+  /** The first part of the comment, for mention and comment notifications (null if it was deleted). */
+  snippet: string | null;
+  listName: string; spaceName: string;
 }
 export interface SearchResult { type: "task" | "comment"; taskId: string; listId: string; title: string; snippet: string }
 export interface User { id: string; email: string; name: string }
@@ -300,6 +303,20 @@ export interface DashboardData {
   completedByWeek: { weekStart: string; count: number }[];
   timeByUser: { userId: string; name: string; seconds: number }[];
   timeLast30Sec: number;
+  /** Tasks completed 8 to 14 days ago, to compare with completedLast7. */
+  completedPrev7: number;
+  /** Time logged since Monday (UTC), in total and per person. */
+  timeThisWeekSec: number;
+  timeThisWeekByUser: { userId: string; seconds: number }[];
+  /** Open top-level tasks that are overdue or due in the next 2 days, soonest first (at most 8). */
+  dueSoon: { id: string; title: string; listId: string; listName: string; spaceName: string; dueDate: string }[];
+}
+export interface MyTasksResponse {
+  tasks: Task[];
+  /** My tasks finished in the last 7 days, newest first (at most 20). */
+  completed: Task[];
+  /** Names of the lists the tasks above belong to. */
+  listNames: Record<string, string>;
 }
 export interface ListDetail {
   list: ListInfo & { workspaceId: string };

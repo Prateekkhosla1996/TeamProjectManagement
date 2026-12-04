@@ -18,6 +18,8 @@ CSV and ClickUp import: the **Import** button on a list takes a CSV file, includ
 
 Look and feel: the interface follows the "Relay PM" design from the team's Google Stitch project. It has cool light surfaces, a terracotta colour for create actions, cobalt for selection and links, thin dividers instead of shadows, Inter text with JetBrains Mono for numbers and shortcuts, and Material Symbols icons. The colours, type sizes and radii are tokens in `apps/web/src/index.css`, so one change there restyles every screen. Fonts and icons are bundled with the app because the security policy only allows the app's own files. To add an icon, put its name in `apps/web/scripts/icons.mjs` and run `node apps/web/scripts/icons.mjs`. A list's import, export and admin tools sit under its "..." menu, and the task panel groups subtasks, checklist, time, files and fields into tabs.
 
+Design add-ons from the same Stitch project: Board cards show tracked time, and a hint under the board explains dragging. The Table view has a Tracked column. Calendar weeks start on Monday. On phones each list row has a short line showing status, priority, due date and subtasks. Timeline bars carry a "status · date" label, and the week zoom has week headers. The Inbox has All, Unread and Mentions tabs, the sender's avatar, a quote of the comment and the space / list it came from. My Tasks shows each task's list, a Completed section (last 7 days) and an Add task box that assigns the new task to you. The Dashboard adds an "Overdue and due soon" panel, the change against the previous 7 days, hours tracked this week and hours per person. The Docs list shows when each doc was last updated and by whom.
+
 Emailed sign-in code: sign-in and sign-up finish with a 6-digit code sent to the person's email (10 minutes, one use, five tries). An account is only created once the code is entered, which also proves the address is real. It is on whenever email is set up; `OTP_REQUIRED=0` turns it off if email breaks.
 
 CSV export: every list has an Export button that downloads the tasks shown (filters apply) with custom fields, and admins can export every task in the workspace from the Members page. Exports open in Excel, can be imported again, and spreadsheet formulas are defused.
@@ -77,7 +79,7 @@ Checks:
 ```powershell
 npm run typecheck
 npm test                          # unit tests (crypto)
-node apps/api/scripts/smoke.mjs   # 362 API checks; needs `npm run dev:api` running
+node apps/api/scripts/smoke.mjs   # 453 API checks; needs `npm run dev:api` running
 node apps/api/scripts/smtp-test.mjs          # 20 checks of the SMTP sender against a fake mail server (see the file header for how to start the API)
 node apps/api/scripts/restrict.mjs prepare   # then restart the API with the domain rule and run `verify` (14 checks; see the file header)
 ```

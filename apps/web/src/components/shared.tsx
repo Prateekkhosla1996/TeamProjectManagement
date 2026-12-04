@@ -103,3 +103,14 @@ export function PageHeader({ title, badge, children }: { title: string; badge?: 
     </header>
   );
 }
+
+/** "just now", "14m ago", "3h ago", "2d ago", then a short date. Accepts ISO or SQLite ("YYYY-MM-DD HH:MM:SS", UTC) times. */
+export function timeAgo(iso: string) {
+  const t = new Date(iso.includes("T") ? iso : iso.replace(" ", "T") + "Z").getTime();
+  const s = Math.max(0, (Date.now() - t) / 1000);
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+  if (s < 7 * 86400) return `${Math.floor(s / 86400)}d ago`;
+  return new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
