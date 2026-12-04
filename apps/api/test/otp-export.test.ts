@@ -41,6 +41,7 @@ describe("CSV export", () => {
     expect(exportFileName("Olive's Workspace!", new Date("2026-12-01T10:00:00Z"))).toBe("team-pm-olive-s-workspace-2026-12-01.csv");
     expect(exportFileName("../../etc/passwd")).toMatch(/^team-pm-etc-passwd-\d{4}-\d{2}-\d{2}\.csv$/);
     expect(exportFileName("!!!")).toMatch(/^team-pm-export-/);
+    expect(exportFileName("Acme backup", new Date("2026-12-04T00:00:00Z"), "json")).toBe("team-pm-acme-backup-2026-12-04.json");
   });
 });
 

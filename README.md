@@ -20,6 +20,8 @@ Emailed sign-in code: sign-in and sign-up finish with a 6-digit code sent to the
 
 CSV export: every list has an Export button that downloads the tasks shown (filters apply) with custom fields, and admins can export every task in the workspace from the Members page. Exports open in Excel, can be imported again, and spreadsheet formulas are defused.
 
+Full backup: admins can download the whole workspace as one JSON file from the Members page (tasks, comments, docs, time, members, settings and history), for safekeeping or moving elsewhere. Secrets and attached file contents are never included.
+
 Invite links: admins can see every open invite link on the Members page (role, who made it, how often it was used, when it expires), take a link back with Copy, revoke it so it stops working at once, and make a link single-use so it stops after one person joins. Only the person who made a link can see its secret again, so an admin cannot pick up an admin link the owner made; only the owner can revoke those. Revoking never removes people who already joined.
 
 Security testing: `npm run security -w @team-pm/api` (against a local server) attacks the API as an outsider, a low-privilege member and a forger of tokens, across every route; see [docs/operations.md](docs/operations.md#3d-security-testing) for what it covers, what it found and fixed, and the risks that are known and accepted.

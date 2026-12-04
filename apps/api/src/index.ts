@@ -62,6 +62,10 @@ import {
   toCsv,
   EXPORT_HEADERS,
   exportFileName,
+  BACKUP_SECTIONS,
+  BACKUP_FORMAT,
+  BACKUP_VERSION,
+  type BackupSection,
   type OtpChallenge,
   type ImportResult,
   type InviteInfo,
@@ -715,6 +719,77 @@ app.get("/api/workspaces/:wid/export.csv", async (c: AppCtx) => {
     headers: {
       "Content-Type": "text/csv; charset=utf-8",
       "Content-Disposition": contentDisposition(exportFileName(ws?.name ?? "workspace")),
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": "default-src 'none'; sandbox",
+    },
+  });
+});
+
+// Full backup: everything in the workspace as one JSON file, for safekeeping or moving elsewhere. Admins only, 3 an hour,
+// logged. One batch of read-only queries, each scoped to this workspace. Secrets, personal inboxes, other people's private
+// saved views and attachment file bytes are left out (attachments are listed by name, size and type).
+const BACKUP_SQL: Record<BackupSection, string> = {
+  members: "SELECT u.id, u.name, u.email, m.role, u.created_at FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = ?1 ORDER BY u.name",
+  guestSpaces: "SELECT user_id, space_id FROM guest_spaces WHERE workspace_id = ?1",
+  spaces: "SELECT * FROM spaces WHERE workspace_id = ?1 ORDER BY position",
+  lists: "SELECT * FROM lists WHERE workspace_id = ?1 ORDER BY space_id, position",
+  statuses: "SELECT s.* FROM statuses s JOIN lists l ON l.id = s.list_id WHERE l.workspace_id = ?1 ORDER BY s.list_id, s.position",
+  customFields: "SELECT f.* FROM custom_fields f JOIN lists l ON l.id = f.list_id WHERE l.workspace_id = ?1 ORDER BY f.list_id, f.position",
+  tags: "SELECT * FROM tags WHERE workspace_id = ?1 ORDER BY name",
+  tasks: "SELECT * FROM tasks WHERE workspace_id = ?1 ORDER BY list_id, parent_id IS NOT NULL, position",
+  taskAssignees: "SELECT x.* FROM task_assignees x JOIN tasks t ON t.id = x.task_id WHERE t.workspace_id = ?1",
+  taskTags: "SELECT x.* FROM task_tags x JOIN tasks t ON t.id = x.task_id WHERE t.workspace_id = ?1",
+  taskWatchers: "SELECT x.* FROM task_watchers x JOIN tasks t ON t.id = x.task_id WHERE t.workspace_id = ?1",
+  taskDependencies: "SELECT x.* FROM task_dependencies x JOIN tasks t ON t.id = x.task_id WHERE t.workspace_id = ?1",
+  checklistItems: "SELECT x.* FROM checklist_items x JOIN tasks t ON t.id = x.task_id WHERE t.workspace_id = ?1 ORDER BY x.task_id, x.position",
+  customFieldValues: "SELECT x.* FROM custom_field_values x JOIN tasks t ON t.id = x.task_id WHERE t.workspace_id = ?1",
+  comments: "SELECT * FROM comments WHERE workspace_id = ?1 ORDER BY created_at",
+  commentMentions: "SELECT x.* FROM comment_mentions x JOIN comments c ON c.id = x.comment_id WHERE c.workspace_id = ?1",
+  timeEntries: "SELECT * FROM time_entries WHERE workspace_id = ?1 ORDER BY started_at",
+  docs: "SELECT * FROM docs WHERE workspace_id = ?1 ORDER BY created_at",
+  taskDocs: "SELECT x.* FROM task_docs x JOIN docs d ON d.id = x.doc_id WHERE d.workspace_id = ?1",
+  savedViews: "SELECT * FROM saved_views WHERE workspace_id = ?1 AND (shared = 1 OR owner_id = ?2)",
+  automations: "SELECT * FROM automations WHERE workspace_id = ?1",
+  templates: "SELECT * FROM templates WHERE workspace_id = ?1",
+  attachments: "SELECT id, task_id, uploader_id, name, mime, kind, size, created_at FROM attachments WHERE workspace_id = ?1",
+  activity: "SELECT id, actor_id, entity_type, entity_id, action, detail, created_at FROM activity_events WHERE workspace_id = ?1 ORDER BY created_at",
+};
+/** Columns that hold JSON as text are written out as real JSON. */
+const JSON_COLUMNS = new Set(["options", "config", "data", "detail"]);
+const MAX_BACKUP_TASKS = 50_000;
+
+app.get("/api/workspaces/:wid/backup.json", async (c: AppCtx) => {
+  const wid = param(c, "wid");
+  await need(c, wid, "admin");
+  await rateLimit(c, `backup:${c.get("userId")}`, 3, 3600);
+  const ws = await one<{ id: string; name: string; created_at: string }>(c, "SELECT id, name, created_at FROM workspaces WHERE id = ?", wid);
+  const count = await c.env.DB.prepare("SELECT count(*) AS n FROM tasks WHERE workspace_id = ?").bind(wid).first<{ n: number }>();
+  if ((count?.n ?? 0) > MAX_BACKUP_TASKS) throw new HTTPException(413, { message: `This workspace has more than ${MAX_BACKUP_TASKS.toLocaleString("en-US")} tasks, which is too large for one backup file. Use the CSV exports instead.` });
+  const results = await c.env.DB.batch(BACKUP_SECTIONS.map((s) => BACKUP_SQL[s].includes("?2") ? c.env.DB.prepare(BACKUP_SQL[s]).bind(wid, c.get("userId")) : c.env.DB.prepare(BACKUP_SQL[s]).bind(wid)));
+  const sections: Record<string, unknown[]> = {};
+  const counts: Record<string, number> = {};
+  BACKUP_SECTIONS.forEach((s, i) => {
+    sections[s] = (results[i].results as Record<string, unknown>[]).map((row) => {
+      for (const k of Object.keys(row)) {
+        if (JSON_COLUMNS.has(k) && typeof row[k] === "string") { try { row[k] = JSON.parse(row[k] as string); } catch { /* keep as text */ } }
+      }
+      return row;
+    });
+    counts[s] = sections[s].length;
+  });
+  await logActivity(c, wid, "workspace", wid, "backed_up", counts).run();
+  const body = JSON.stringify({
+    format: BACKUP_FORMAT, version: BACKUP_VERSION, exportedAt: now(), exportedBy: c.get("userId"),
+    workspace: ws, counts,
+    note: "Passwords, invite links, sign-in codes, personal notifications and attachment file contents are not included.",
+    ...sections,
+    complete: true,
+  }, null, 1);
+  return new Response(body, {
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Content-Disposition": contentDisposition(exportFileName(`${ws.name} backup`, new Date(), "json")),
       "Cache-Control": "no-store",
       "X-Content-Type-Options": "nosniff",
       "Content-Security-Policy": "default-src 'none'; sandbox",

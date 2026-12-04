@@ -29,9 +29,9 @@ export type AuthStep = AuthResult | OtpChallenge;
 export const needsCode = (r: AuthStep): r is OtpChallenge => (r as OtpChallenge).otpRequired === true;
 
 /** Downloads the whole workspace as CSV (admins only). Returns the file and the name the server suggested. */
-async function exportWorkspace(wid: string): Promise<{ blob: Blob; filename: string }> {
+async function exportWorkspace(wid: string, kind: "csv" | "backup" = "csv"): Promise<{ blob: Blob; filename: string }> {
   const token = getToken();
-  const res = await fetch(`/api/workspaces/${wid}/export.csv`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+  const res = await fetch(`/api/workspaces/${wid}/${kind === "csv" ? "export.csv" : "backup.json"}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
   if (!res.ok) {
     if (res.status === 401 && token) { setToken(null); window.dispatchEvent(new Event("teampm:signout")); }
     throw new ApiError(res.status, (await res.json().catch(() => ({})))?.error?.message ?? `Export failed (${res.status})`);

@@ -26,7 +26,14 @@ export default function MembersPage() {
   const [singleUse, setSingleUse] = useState(false);
   const [link, setLink] = useState("");
   const [error, setError] = useState("");
-  const [exporting, setExporting] = useState(false);
+  const [exporting, setExporting] = useState<"csv" | "backup" | null>(null);
+  const [exportError, setExportError] = useState("");
+  const runExport = async (kind: "csv" | "backup") => {
+    setExportError(""); setExporting(kind);
+    try { const f = await api.exportWorkspace(wid, kind); downloadBlob(f.blob, f.filename); }
+    catch (e) { setExportError((e as Error).message); }
+    finally { setExporting(null); }
+  };
   const [resetFor, setResetFor] = useState<{ userId: string; name: string; url: string } | null>(null);
   const makeLink = useMutation({
     mutationFn: (m: { userId: string; name: string }) => api.createResetLink(wid, m.userId).then((r) => ({ ...m, url: r.url })),
@@ -164,19 +171,28 @@ export default function MembersPage() {
 
       {isAdmin && (
         <div className="mt-6 max-w-xl rounded-lg bg-white p-4 ring-1 ring-slate-200">
-          <h2 className="mb-1 font-medium">Export your data</h2>
-          <p className="mb-3 text-sm text-slate-600">
-            Download every task in this workspace as one CSV file that opens in Excel or Google Sheets: space, list, status, assignees, tags, dates and time tracked. Archived spaces and lists are left out.
-            To export a single list, use the Export button on that list.
-          </p>
-          <button className="btn-ghost pointer-coarse:min-h-11" disabled={exporting}
-            onClick={async () => {
-              setError(""); setExporting(true);
-              try { const f = await api.exportWorkspace(wid); downloadBlob(f.blob, f.filename); }
-              catch (e) { setError((e as Error).message); }
-              finally { setExporting(false); }
-            }}>{exporting ? "Preparing…" : "Export all tasks (CSV)"}</button>
-          <p className="mt-2 text-xs text-slate-500">Every export is logged with who ran it, when, and how many tasks it held.</p>
+          <h2 className="mb-3 font-medium">Export your data</h2>
+          <div className="space-y-4 text-sm">
+            <div>
+              <p className="mb-2 text-slate-600">
+                <strong className="text-slate-800">All tasks (CSV).</strong> One spreadsheet of every task: space, list, status, assignees, tags, dates and time tracked. Opens in Excel or Google Sheets. Archived spaces and lists are left out. To export one list, use the Export button on that list.
+              </p>
+              <button className="btn-ghost pointer-coarse:min-h-11" disabled={!!exporting} onClick={() => runExport("csv")}>
+                {exporting === "csv" ? "Preparing…" : "Export all tasks (CSV)"}
+              </button>
+            </div>
+            <div>
+              <p className="mb-2 text-slate-600">
+                <strong className="text-slate-800">Full backup (JSON).</strong> Everything in the workspace in one file, archived items included: members and roles, spaces, lists, statuses, tasks and subtasks, assignees, tags, checklists, custom fields, dependencies, comments, time entries, docs, shared views, automations, templates and the activity history. Keep it somewhere safe: it holds your team's names and email addresses.
+              </p>
+              <button className="btn-ghost pointer-coarse:min-h-11" disabled={!!exporting} onClick={() => runExport("backup")}>
+                {exporting === "backup" ? "Preparing…" : "Download full backup"}
+              </button>
+              <p className="mt-1 text-xs text-slate-500">Not included: passwords, invite links, personal notifications, other people's private views, and the attached files themselves (they are listed by name, type and size). Up to 3 backups an hour.</p>
+            </div>
+          </div>
+          {exportError && <p role="alert" className="mt-3 text-sm text-red-600">{exportError}</p>}
+          <p className="mt-3 text-xs text-slate-500">Every export and backup is logged with who ran it and when.</p>
         </div>
       )}
     </div>

@@ -1299,5 +1299,37 @@ let throttled = 0;
 for (let i = 0; i < 12; i++) if ((await csvRes(owner)).status === 429) throttled++;
 check("exports are rate limited (10 an hour)", throttled >= 1, `throttled ${throttled}`);
 
+// ---------- full backup ----------
+console.log("\n-- full backup --");
+const bk = async (token, id = wid) => {
+  const res = await fetch(`${BASE}/workspaces/${id}/backup.json`, { headers: { Authorization: `Bearer ${token}`, "X-Test-Ip": `bk-${RUN_ID}` } });
+  const text = await res.text();
+  let data = null; try { data = JSON.parse(text); } catch { /* not JSON */ }
+  return { status: res.status, headers: res.headers, text, data };
+};
+const privView = await call("POST", `/lists/${exList}/views`, freshMember, { name: `secret-view-${run}`, config: {}, shared: false });
+check("(setup) a member saves a private view", privView.status === 201 || privView.status === 200, JSON.stringify(privView.data));
+const b1 = await bk(owner);
+check("the owner can download a full backup", b1.status === 200 && b1.data?.format === "team-pm-backup" && b1.data.version === 1 && b1.data.complete === true, `${b1.status} ${b1.text.slice(0, 160)}`);
+check("it is a download, never rendered", /^attachment; filename="team-pm-.*-backup-\d{4}-\d{2}-\d{2}\.json"/.test(b1.headers.get("content-disposition") ?? "") && /sandbox/.test(b1.headers.get("content-security-policy") ?? ""));
+const want = ["members", "spaces", "lists", "statuses", "tasks", "comments", "checklistItems", "timeEntries", "docs", "tags", "taskTags", "customFields", "customFieldValues", "automations", "templates", "attachments", "activity"];
+check("it holds every section", want.every((k) => Array.isArray(b1.data?.[k])), want.filter((k) => !Array.isArray(b1.data?.[k])).join(","));
+check("counts match the sections", Object.entries(b1.data?.counts ?? {}).every(([k, n]) => b1.data[k].length === n));
+check("it holds real content: tasks, comments, docs, members", b1.data?.tasks.length > 5 && b1.data.comments.length > 0 && b1.data.docs.length > 0 && b1.data.members.some((m) => m.role === "owner"));
+check("archived lists are included", b1.data?.lists.some((l) => l.archived_at));
+check("JSON-in-text columns come out as JSON", b1.data?.customFields.every((f) => Array.isArray(f.options)));
+check("no password hashes, tokens or codes anywhere", !/password_hash|session_epoch|token_hash|code_hash|"token"|email_mode/.test(b1.text));
+check("attachments are listed without their file contents", b1.data?.attachments.every((a) => a.name && a.size >= 0 && !("data" in a)));
+check("someone else's private saved view is left out", !b1.text.includes(`secret-view-${run}`));
+check("a member cannot download a backup (403)", (await bk(freshMember)).status === 403);
+check("a guest cannot (403)", (await bk(guest)).status === 403);
+check("an outsider gets a 404", (await bk(outsider)).status === 404);
+check("signed out is a 401", (await fetch(`${BASE}/workspaces/${wid}/backup.json`)).status === 401);
+const outsiderWid = (await call("GET", "/me", outsider)).data.workspaces[0].id;
+check("the backup holds nothing from another workspace", !b1.text.includes(outsiderWid));
+let bkLimited = 0;
+for (let i = 0; i < 4; i++) if ((await bk(owner)).status === 429) bkLimited++;
+check("backups are limited to 3 an hour", bkLimited >= 1, `${bkLimited}`);
+
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nAll checks passed");
 process.exit(failures ? 1 : 0);

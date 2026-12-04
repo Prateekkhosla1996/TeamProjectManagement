@@ -383,6 +383,15 @@ const ownExp = await fetch(`${BASE}/workspaces/${A.wid}/export.csv`, { headers: 
 const ownText = await ownExp.text();
 check("the owner's export contains only their own workspace", ownExp.status === 200 && !ownText.includes(`ownerB`) && !ownText.includes(B.wid));
 check("the owner of workspace A cannot export workspace B", (await fetch(`${BASE}/workspaces/${B.wid}/export.csv`, { headers: { Authorization: `Bearer ${A.token}` } })).status === 404);
+const bkGet = (wid, tok) => fetch(`${BASE}/workspaces/${wid}/backup.json`, tok ? { headers: { Authorization: `Bearer ${tok}` } } : {});
+check("the full backup is closed to members, guests, outsiders and the signed-out", (await Promise.all([memberA, guestA, B].map((u) => bkGet(A.wid, u.token).then((x) => x.status)))).every((s) => s === 403 || s === 404) && (await bkGet(A.wid)).status === 401);
+check("the owner of workspace A cannot back up workspace B (404)", (await bkGet(B.wid, A.token)).status === 404);
+const ownBk = await bkGet(A.wid, A.token);
+const ownBkText = await ownBk.text();
+check("A's backup holds no trace of workspace B", ownBk.status === 200 && !ownBkText.includes(B.wid) && !ownBkText.includes(B.email));
+check("a backup never holds secrets (password hashes, invite tokens, reset hashes, sign-in codes)", !/password_hash|token_hash|code_hash|session_epoch|"token"\s*:/.test(ownBkText));
+const forgedWid = await bkGet(`${A.wid}' OR '1'='1`, A.token);
+check("an injection string as the workspace id is a 404", forgedWid.status === 404);
 
 console.log(`\n${failures ? failures + " check(s) FAILED" : "All security checks passed"}${warnings ? `, ${warnings} warning(s)` : ""}`);
 process.exit(failures ? 1 : 0);
