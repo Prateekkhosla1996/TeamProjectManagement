@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
+import { Brand } from "../components/shared";
 import { useQuery } from "@tanstack/react-query";
 import { domainPolicyMessage, emailDomainAllowed } from "@team-pm/shared";
 import { api } from "../api";
@@ -23,9 +24,9 @@ export default function ForgotPasswordPage() {
 
   const emailOff = cfg.data && !cfg.data.passwordResetByEmail;
   return (
-    <div className="grid min-h-screen place-items-center p-4">
-      <div className="w-full max-w-sm space-y-4 rounded-xl bg-white p-6 shadow-sm ring-1 ring-slate-200">
-        <h1 className="text-xl font-semibold">Reset your password</h1>
+    <div className="flex min-h-dvh flex-col items-center justify-center gap-6 p-4 sm:p-6"><Brand />
+      <div className="card w-full max-w-sm space-y-4 p-6">
+        <h1 className="text-headline-lg text-on-surface">Reset your password</h1>
         {state === "sent" ? (
           <div role="status" className="space-y-3 text-sm text-slate-700">
             <p>If an account exists for <strong>{email.trim()}</strong>, we have sent it a link to choose a new password. The link works once and expires in 1 hour.</p>
@@ -43,11 +44,11 @@ export default function ForgotPasswordPage() {
               <input className="input mt-1" type="email" required autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)}
                 placeholder={domains.length ? `you@${domains[0]}` : undefined} />
             </label>
-            {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
+            {error && <p role="alert" className="rounded-md bg-error-container px-2 py-1.5 text-sm text-on-error-container">{error}</p>}
             <button className="btn-primary w-full" disabled={state === "sending"}>{state === "sending" ? "Sending…" : "Send reset link"}</button>
           </form>
         )}
-        <p className="text-center text-sm"><Link className="text-indigo-600" to="/login">Back to sign in</Link></p>
+        <p className="text-center text-sm"><Link className="font-medium text-secondary hover:underline" to="/login">Back to sign in</Link></p>
       </div>
     </div>
   );

@@ -122,7 +122,7 @@ export default function TableView(p: Props) {
           <summary className={`btn-ghost cursor-pointer list-none ${hiddenCount ? "bg-indigo-50 text-indigo-700" : ""}`}>
             Columns{hiddenCount > 0 && <span className="ml-1 rounded-full bg-indigo-600 px-1.5 text-xs text-white" aria-label={`${hiddenCount} hidden`}>{hiddenCount} hidden</span>}
           </summary>
-          <div className="absolute bottom-full right-0 z-30 mb-1 max-h-72 w-60 sm:bottom-auto sm:mb-0 sm:mt-1 space-y-1 overflow-y-auto rounded-lg bg-white p-2 text-sm shadow-lg ring-1 ring-slate-200" role="group" aria-label="Choose columns">
+          <div className="absolute bottom-full right-0 z-30 mb-1 max-h-72 w-60 sm:bottom-auto sm:mb-0 sm:mt-1 space-y-1 overflow-y-auto rounded-panel border border-outline-variant bg-surface-container-lowest p-2 text-sm shadow-lg " role="group" aria-label="Choose columns">
             <label className="flex items-center gap-2 rounded px-1 py-0.5 text-slate-400"><input type="checkbox" checked disabled />Task (always shown)</label>
             {columns.map((c) => (
               <label key={c.id} className="flex cursor-pointer items-center gap-2 rounded px-1 py-0.5 hover:bg-slate-50 pointer-coarse:py-2">
@@ -133,7 +133,7 @@ export default function TableView(p: Props) {
           </div>
         </details>
       </div>
-      <div className="overflow-x-auto rounded-lg bg-white ring-1 ring-slate-200">
+      <div className="overflow-x-auto rounded-panel border border-outline-variant bg-surface-container-lowest ">
         <table className="w-full border-collapse text-sm" style={{ minWidth: `${14 + visibleCount * 7}rem` }} aria-label="Tasks table">
           <thead>
             <tr>
@@ -153,9 +153,9 @@ export default function TableView(p: Props) {
             {rows.map((t) => {
               const st = statusById.get(t.statusId);
               return (
-                <tr key={t.id} className={`border-b border-slate-100 last:border-0 ${p.activeId === t.id ? "bg-indigo-50" : "hover:bg-slate-50"}`}>
+                <tr key={t.id} className={`border-b border-outline-variant last:border-0 ${p.activeId === t.id ? "bg-secondary-container" : "hover:bg-surface-container-low"}`}>
                   {p.canEdit && <td className="px-3"><input type="checkbox" checked={p.selected.has(t.id)} onChange={() => p.onToggle(t.id)} aria-label={`Select ${t.title}`} /></td>}
-                  <td className={`sticky left-0 z-[1] max-w-[22rem] px-3 py-1.5 ${p.activeId === t.id ? "bg-indigo-50" : "bg-white"}`}>
+                  <td className={`sticky left-0 z-[1] max-w-[22rem] px-3 py-1.5 ${p.activeId === t.id ? "bg-secondary-container" : "bg-surface-container-lowest"}`}>
                     <button className="block max-w-full truncate text-left hover:underline pointer-coarse:py-2" title={t.title} onClick={() => p.onOpen(t.id)}>
                       <span className={t.completedAt ? "text-slate-400 line-through" : ""}>{t.title}</span>
                       {t.subtaskCount > 0 && <span className="ml-2 text-xs text-slate-500">{t.subtaskDone}/{t.subtaskCount}</span>}
@@ -192,7 +192,7 @@ export default function TableView(p: Props) {
           </tbody>
         </table>
         {p.canEdit && (
-          <form className="border-t border-slate-100" onSubmit={(e) => { e.preventDefault(); if (draft.trim()) { p.onAdd(draft.trim()); setDraft(""); } }}>
+          <form className="border-t border-outline-variant" onSubmit={(e) => { e.preventDefault(); if (draft.trim()) { p.onAdd(draft.trim()); setDraft(""); } }}>
             <input className="w-full bg-transparent px-4 py-2 text-sm outline-none placeholder:text-slate-400 focus:bg-slate-50 pointer-coarse:min-h-11 pointer-coarse:text-base" placeholder="+ Add task" aria-label="Add a task to the table" value={draft} onChange={(e) => setDraft(e.target.value)} />
           </form>
         )}

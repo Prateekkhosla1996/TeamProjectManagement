@@ -52,7 +52,7 @@ export default function Comments({ taskId, members, canEdit, isAdmin }: { taskId
 
   return (
     <div>
-      <div className="mb-2 text-sm font-medium">Comments {q.data && q.data.comments.length > 0 && <span className="font-normal text-slate-500">{q.data.comments.length}</span>}</div>
+      <div className="mb-2 text-xs font-medium text-on-surface">Comments {q.data && q.data.comments.length > 0 && <span className="font-normal text-slate-500">{q.data.comments.length}</span>}</div>
       {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}
       <ul className="space-y-3">
         {q.data?.comments.map((c) => (
@@ -87,7 +87,7 @@ export default function Comments({ taskId, members, canEdit, isAdmin }: { taskId
               else if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); text.trim() && add.mutate(); }
             }} />
           {options.length > 0 && (
-            <ul className="absolute z-20 mt-1 w-64 overflow-hidden rounded-md bg-white text-sm shadow-lg ring-1 ring-slate-200" role="listbox" aria-label="Mention suggestions">
+            <ul className="absolute z-20 mt-1 w-64 overflow-hidden rounded-panel border border-outline-variant bg-surface-container-lowest text-sm shadow-lg" role="listbox" aria-label="Mention suggestions">
               {options.map((m) => (
                 <li key={m.userId} role="option" aria-selected="false">
                   <button type="button" className="block w-full px-3 py-1.5 text-left hover:bg-indigo-50" onMouseDown={(e) => { e.preventDefault(); pick(m); }}>{m.name}</button>

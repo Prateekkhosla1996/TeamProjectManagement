@@ -33,7 +33,7 @@ export function TagField({ wid, tagIds, canEdit, onSet, onManage }: { wid: strin
 
   return (
     <div>
-      <div className="mb-1 flex items-center justify-between text-sm font-medium">Tags{onManage && <button type="button" className="text-xs font-normal text-indigo-600 hover:underline" onClick={onManage}>Manage tags</button>}</div>
+      <div className="mb-1 flex items-center justify-between text-label-sm text-on-surface-variant">Tags{onManage && <button type="button" className="text-xs font-normal text-indigo-600 hover:underline" onClick={onManage}>Manage tags</button>}</div>
       <div className="flex flex-wrap items-center gap-1.5">
         {mine.length === 0 && <span className="text-sm text-slate-400">No tags</span>}
         {mine.map((t) => <TagChip key={t.id} tag={t} onRemove={canEdit ? () => onSet(tagIds.filter((x) => x !== t.id)) : undefined} />)}

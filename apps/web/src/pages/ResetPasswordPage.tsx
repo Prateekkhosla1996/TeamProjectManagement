@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { Brand } from "../components/shared";
 import { api } from "../api";
 import { useAuth } from "../auth";
 
@@ -34,13 +35,13 @@ export default function ResetPasswordPage() {
   }
 
   return (
-    <div className="grid min-h-screen place-items-center p-4">
-      <div className="w-full max-w-sm space-y-4 rounded-xl bg-white p-6 shadow-sm ring-1 ring-slate-200">
-        <h1 className="text-xl font-semibold">Choose a new password</h1>
+    <div className="flex min-h-dvh flex-col items-center justify-center gap-6 p-4 sm:p-6"><Brand />
+      <div className="card w-full max-w-sm space-y-4 p-6">
+        <h1 className="text-headline-lg text-on-surface">Choose a new password</h1>
         {!token ? (
           <div role="alert" className="space-y-3 text-sm text-slate-700">
             <p>This page needs a reset link. Open the link from your email, or ask an admin for a new one.</p>
-            <p><Link className="text-indigo-600" to="/forgot-password">Request a reset link</Link></p>
+            <p><Link className="font-medium text-secondary hover:underline" to="/forgot-password">Request a reset link</Link></p>
           </div>
         ) : (
           <form onSubmit={submit} className="space-y-4">
@@ -52,7 +53,7 @@ export default function ResetPasswordPage() {
               <input className="input mt-1" type="password" required minLength={8} autoComplete="new-password" value={again} onChange={(e) => setAgain(e.target.value)} />
             </label>
             {error && (
-              <p role="alert" className="text-sm text-red-600">
+              <p role="alert" className="rounded-md bg-error-container px-2 py-1.5 text-sm text-on-error-container">
                 {error} {/invalid or has expired/i.test(error) && <Link className="underline" to="/forgot-password">Request a new link</Link>}
               </p>
             )}

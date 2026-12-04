@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Icon } from "./shared";
 
 /** A small "..." menu for a sidebar item. Closes on Escape, on an outside click, and after choosing something. */
 export default function ItemMenu({ label, onRename, onArchive }: { label: string; onRename?: () => void; onArchive?: () => void }) {
@@ -19,10 +20,10 @@ export default function ItemMenu({ label, onRename, onArchive }: { label: string
   return (
     <div ref={box} className="relative">
       <button type="button" aria-label={`Options for ${label}`} aria-haspopup="menu" aria-expanded={open}
-        className={`rounded px-1.5 text-slate-500 hover:bg-slate-200 focus:visible group-hover:visible pointer-coarse:visible pointer-coarse:px-3 pointer-coarse:py-1.5 ${open ? "visible" : "invisible"}`}
-        onClick={() => setOpen((o) => !o)}>{"⋯"}</button>
+        className={`grid h-6 w-6 place-items-center rounded text-slate-500 hover:bg-surface-container-high hover:text-on-surface focus:visible pointer-coarse:h-10 pointer-coarse:w-10 group-hover:visible pointer-coarse:visible ${open ? "visible" : "invisible"}`}
+        onClick={() => setOpen((o) => !o)}><Icon name="more_horiz" /></button>
       {open && (
-        <div role="menu" aria-label={`Options for ${label}`} className="absolute right-0 z-40 mt-1 w-40 overflow-hidden rounded-md bg-white py-1 text-sm shadow-lg ring-1 ring-slate-200">
+        <div role="menu" aria-label={`Options for ${label}`} className="absolute right-0 z-40 mt-1 w-40 overflow-hidden rounded-panel border border-outline-variant bg-surface-container-lowest py-1 text-sm shadow-lg">
           {onRename && <button role="menuitem" className="block w-full px-3 py-1.5 text-left hover:bg-slate-100 pointer-coarse:py-3" onClick={pick(onRename)}>Rename</button>}
           {onArchive && <button role="menuitem" className="block w-full px-3 py-1.5 text-left text-red-700 hover:bg-red-50 pointer-coarse:py-3" onClick={pick(onArchive)}>Archive</button>}
         </div>

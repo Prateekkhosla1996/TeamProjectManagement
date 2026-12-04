@@ -92,12 +92,12 @@ export default function TimelineView({ tasks, deps, statuses, canEdit, activeId,
         {unscheduled > 0 && <span className="text-slate-500">{unscheduled} task{unscheduled === 1 ? "" : "s"} without dates not shown</span>}
         {canEdit && <span className="ml-auto text-xs text-slate-500">Drag a bar to move a task. Arrows show what blocks what.</span>}
       </div>
-      <div className="flex overflow-hidden rounded-lg bg-white ring-1 ring-slate-200">
+      <div className="flex overflow-hidden rounded-panel border border-outline-variant bg-surface-container-lowest ">
         <div className="shrink-0 border-r border-slate-200" style={{ width: labelW }}>
           <div className="h-12 border-b border-slate-200 bg-slate-50 px-3 text-xs font-medium leading-[3rem] text-slate-500">Task</div>
           {scheduled.map((t) => (
             <button key={t.id} onClick={() => onOpen(t.id)} style={{ height: ROW }} title={t.title}
-              className={`flex w-full items-center gap-2 border-b border-slate-100 px-3 text-left text-sm hover:bg-slate-50 ${activeId === t.id ? "bg-indigo-50" : ""}`}>
+              className={`flex w-full items-center gap-2 border-b border-outline-variant px-3 text-left text-sm hover:bg-surface-container-low ${activeId === t.id ? "bg-secondary-container" : ""}`}>
               <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: statusById.get(t.statusId)?.color }} />
               <span className={`truncate ${t.completedAt ? "text-slate-400 line-through" : ""}`}>{t.title}</span>
             </button>
@@ -117,7 +117,7 @@ export default function TimelineView({ tasks, deps, statuses, canEdit, activeId,
                 const dow = new Date((first + i) * DAY_MS).getUTCDay();
                 return dow === 0 || dow === 6 ? <div key={i} className="absolute top-0 bg-slate-50" style={{ left: i * dayW, width: dayW, height }} /> : null;
               })}
-              {scheduled.map((_, i) => <div key={i} className="absolute left-0 right-0 border-b border-slate-100" style={{ top: (i + 1) * ROW - 1 }} />)}
+              {scheduled.map((_, i) => <div key={i} className="absolute left-0 right-0 border-b border-outline-variant" style={{ top: (i + 1) * ROW - 1 }} />)}
               <div className="absolute top-0 w-px bg-indigo-500" style={{ left: (t0 - first) * dayW + dayW / 2, height }} aria-label="Today" />
               <svg className="pointer-events-none absolute left-0 top-0" width={width} height={height} aria-hidden="true">
                 <defs><marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L8 4L0 8z" fill="#ef4444" /></marker></defs>

@@ -207,7 +207,7 @@ export default function ImportDialog({ list, wid, onClose, onDone }: { list: Lis
                     <thead className="bg-slate-50 text-slate-500"><tr><th className="px-2 py-1.5">Task</th><th className="px-2 py-1.5">Status</th><th className="px-2 py-1.5">Priority</th><th className="px-2 py-1.5">Due</th><th className="px-2 py-1.5">Assignees</th><th className="px-2 py-1.5">Tags</th></tr></thead>
                     <tbody>
                       {prepared.tasks.slice(0, 5).map((t, i) => (
-                        <tr key={i} className="border-t border-slate-100">
+                        <tr key={i} className="border-t border-outline-variant">
                           <td className="max-w-[14rem] truncate px-2 py-1.5" title={t.title}>{prepared.parentOf.has(t) ? "↳ " : ""}{t.title}</td>
                           <td className="px-2 py-1.5">{(t.status ? mapStatus(t.status, list.statuses) : { status: list.statuses[0] }).status?.name}</td>
                           <td className="px-2 py-1.5 capitalize">{(t.priority && mapPriority(t.priority)) || "none"}</td>

@@ -84,7 +84,7 @@ export default function CalendarView({ tasks, canEdit, activeId, onOpen, onResch
         </div>
         <section className="mt-4 sm:hidden" aria-label="Tasks on the selected day">
           <h3 className="mb-2 text-sm font-semibold">{new Date(selected + "T00:00:00").toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</h3>
-          <div className="space-y-1 rounded-lg bg-white p-2 ring-1 ring-slate-200">
+          <div className="space-y-1 rounded-panel border border-outline-variant bg-surface-container-lowest p-2 ">
             {agenda.length === 0 && <p className="px-1 py-2 text-sm text-slate-400">Nothing due this day.</p>}
             {agenda.map(withDate)}
           </div>
@@ -92,7 +92,7 @@ export default function CalendarView({ tasks, canEdit, activeId, onOpen, onResch
       </div>
       <aside className="w-full shrink-0 lg:w-56 lg:overflow-y-auto" aria-label="Unscheduled tasks">
         <div className="mb-2 text-sm font-semibold">Unscheduled <span className="font-normal text-slate-500">{unscheduled.length}</span></div>
-        <div className={`space-y-1 rounded-lg bg-white p-2 ring-1 ring-slate-200 ${overDay === "none" ? "ring-2 ring-indigo-400" : ""}`}
+        <div className={`space-y-1 rounded-panel border border-outline-variant bg-surface-container-lowest p-2  ${overDay === "none" ? "ring-2 ring-indigo-400" : ""}`}
           onDragOver={(e) => { if (dragId) { e.preventDefault(); setOverDay("none"); } }} onDragLeave={() => setOverDay(null)}
           onDrop={(e) => { e.preventDefault(); drop(null); }}>
           {unscheduled.length === 0 && <p className="px-1 py-2 text-xs text-slate-400">Everything has a date. Drop a task here to clear its date.</p>}

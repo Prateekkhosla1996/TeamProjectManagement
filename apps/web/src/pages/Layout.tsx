@@ -11,6 +11,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
 import { useAuth } from "../auth";
 import { Splash } from "../App";
+import { Avatar, Icon } from "../components/shared";
 
 export default function Layout() {
   const { wid = "" } = useParams();
@@ -128,69 +129,79 @@ export default function Layout() {
 
   const ask = (label: string) => window.prompt(label)?.trim();
   const link = ({ isActive }: { isActive: boolean }) =>
-    `flex items-center gap-2 rounded-md px-2 py-1.5 text-sm pointer-coarse:py-2.5 ${isActive ? "bg-indigo-100 text-indigo-800 font-medium" : "text-slate-700 hover:bg-slate-200/70"}`;
+    `flex items-center gap-2 rounded-md px-2 py-1.5 text-sm transition-colors duration-100 pointer-coarse:py-2.5 ${isActive ? "bg-secondary-container font-medium text-on-secondary-container" : "text-on-surface-variant hover:bg-surface-container hover:text-on-surface"}`;
+  const wsInitials = ws.name.split(/\s+/).filter(Boolean).map((p) => p[0]).slice(0, 2).join("").toUpperCase() || "W";
+  const liveLabel = live === "live" ? "Live" : live === "connecting" ? "Connecting…" : "Reconnecting…";
 
   return (
-    <div className="flex h-dvh flex-col md:flex-row">
-      <header className="flex items-center gap-1 border-b border-slate-200 bg-slate-100 px-2 py-1.5 md:hidden">
-        <button className="btn-ghost !px-3" aria-label="Open menu" aria-expanded={drawer} onClick={() => setDrawer(true)}>{"\u2630"}</button>
-        <div className="min-w-0 flex-1 truncate font-semibold">{ws.name}</div>
-        <button className="btn-ghost !px-3" aria-label="Search" onClick={() => setSearching(true)}>Search</button>
+    <div className="flex h-dvh flex-col bg-surface md:flex-row">
+      <header className="flex items-center gap-1 border-b border-outline-variant bg-surface-container-lowest px-2 py-1.5 md:hidden">
+        <button className="btn-ghost !px-3" aria-label="Open menu" aria-expanded={drawer} onClick={() => setDrawer(true)}><Icon name="menu" size={20} /></button>
+        <div className="min-w-0 flex-1 truncate text-title-md">{ws.name}</div>
+        <button className="btn-ghost !px-3" aria-label="Search" onClick={() => setSearching(true)}><Icon name="search" size={20} /></button>
         <NavLink to={`/w/${wid}/inbox`} className="btn-ghost relative !px-3" aria-label={unread ? `Inbox, ${unread} unread` : "Inbox"}>
-          Inbox{!!unread && <span className="ml-1 rounded-full bg-indigo-600 px-1.5 text-xs font-semibold text-white">{unread}</span>}
+          <Icon name="inbox" size={20} />{!!unread && <span className="rounded-full bg-primary px-1.5 text-[11px] font-semibold text-on-primary tabular-nums">{unread}</span>}
         </NavLink>
       </header>
       {drawer && <div className="fixed inset-0 z-40 bg-black/40 md:hidden" onClick={() => setDrawer(false)} aria-hidden="true" />}
       <aside aria-label="Menu" inert={phone && !drawer ? true : undefined}
-        className={`fixed inset-y-0 left-0 z-50 flex w-72 max-w-[85vw] flex-col border-r border-slate-200 bg-slate-100 transition-transform duration-200 md:static md:z-auto md:w-64 md:max-w-none md:shrink-0 md:translate-x-0 ${drawer ? "translate-x-0" : "-translate-x-full"}`}>
-        <div className="flex justify-end px-2 pt-2 md:hidden"><button className="btn-ghost" aria-label="Close menu" onClick={() => setDrawer(false)}>{"\u2715"}</button></div>
-        <div className="border-b border-slate-200 px-3 py-3">
-          {workspaces.length > 1 ? (
-            <select className="input" value={wid} onChange={(e) => nav(`/w/${e.target.value}`)} aria-label="Workspace">
-              {workspaces.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
-            </select>
-          ) : <div className="truncate font-semibold">{ws.name}</div>}
-          <div className="mt-1 flex items-center gap-1.5 text-xs text-slate-500" role="status" aria-live="polite"
-            title={live === "live" ? "Changes from your team appear instantly" : live === "connecting" ? "Connecting for live updates" : "Live updates are paused; the app checks for changes every 30 seconds"}>
-            <span className={`h-2 w-2 rounded-full ${live === "live" ? "bg-green-500" : live === "connecting" ? "bg-amber-400" : "bg-slate-400"}`} aria-hidden="true" />
-            {live === "live" ? "Live" : live === "connecting" ? "Connecting…" : "Reconnecting…"}
+        className={`fixed inset-y-0 left-0 z-50 flex w-72 max-w-[85vw] flex-col border-r border-outline-variant bg-surface-container-low transition-transform duration-200 ease-surface-enter md:static md:z-auto md:w-60 md:max-w-none md:shrink-0 md:translate-x-0 ${drawer ? "translate-x-0" : "-translate-x-full"}`}>
+        <div className="flex justify-end px-2 pt-2 md:hidden"><button className="btn-ghost" aria-label="Close menu" onClick={() => setDrawer(false)}><Icon name="close" size={20} /></button></div>
+        <div className="flex flex-col gap-3 px-3 pt-3">
+          <div className="flex items-center justify-between gap-2 px-1">
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="grid h-7 w-7 shrink-0 place-items-center rounded-md bg-primary text-xs font-semibold text-on-primary" aria-hidden="true">{wsInitials}</span>
+              {workspaces.length > 1 ? (
+                <select className="min-w-0 flex-1 truncate rounded bg-transparent text-sm font-semibold text-on-surface outline-none hover:bg-surface-container pointer-coarse:min-h-11" value={wid} onChange={(e) => nav(`/w/${e.target.value}`)} aria-label="Workspace">
+                  {workspaces.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+                </select>
+              ) : <span className="truncate text-sm font-semibold text-on-surface">{ws.name}</span>}
+            </div>
+            <span role="status" aria-live="polite"
+              title={live === "live" ? "Changes from your team appear instantly" : live === "connecting" ? "Connecting for live updates" : "Live updates are paused; the app checks for changes every 30 seconds"}
+              className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-label-sm ${live === "live" ? "bg-success-container text-on-success-container" : live === "connecting" ? "bg-warning-container text-on-warning-container" : "bg-surface-container-high text-on-surface-variant"}`}>
+              <span className={`h-1.5 w-1.5 rounded-full ${live === "live" ? "bg-success" : live === "connecting" ? "bg-warning" : "bg-outline"}`} aria-hidden="true" />
+              {liveLabel}
+            </span>
           </div>
+          <button className="flex w-full items-center justify-between gap-2 rounded-md border border-outline-variant bg-surface-container-lowest px-2 py-1.5 text-xs text-on-surface-variant transition-colors duration-100 hover:border-outline hover:text-on-surface pointer-coarse:min-h-11"
+            onClick={() => setSearching(true)}>
+            <span className="flex items-center gap-1.5"><Icon name="search" />Search</span><kbd className="kbd hidden md:inline">Ctrl K</kbd>
+          </button>
         </div>
-        <nav className="flex-1 space-y-1 overflow-y-auto p-2" aria-label="Sidebar">
-          <button className="flex w-full items-center justify-between rounded-md bg-white px-2 py-1.5 text-sm text-slate-500 ring-1 ring-slate-200 hover:ring-slate-300"
-            onClick={() => setSearching(true)}>Search <kbd className="hidden rounded bg-slate-100 px-1.5 text-xs md:inline">Ctrl K</kbd></button>
+        <nav className="flex-1 space-y-0.5 overflow-y-auto px-3 py-3" aria-label="Sidebar">
           <NavLink to={`/w/${wid}/inbox`} className={link}>
-            Inbox
-            {!!unread && <span className="ml-auto rounded-full bg-indigo-600 px-1.5 text-xs font-semibold text-white" aria-label={`${unread} unread`}>{unread}</span>}
+            <Icon name="inbox" size={17} />Inbox
+            {!!unread && <span className="ml-auto rounded-full bg-surface-container-highest px-1.5 py-0.5 text-label-sm text-on-surface tabular-nums" aria-label={`${unread} unread`}>{unread}</span>}
           </NavLink>
-          <NavLink to={`/w/${wid}/my`} className={link}>My Tasks</NavLink>
-          {ws.role !== "guest" && <NavLink to={`/w/${wid}/dashboard`} className={link}>Dashboard</NavLink>}
-          <NavLink to={`/w/${wid}/docs`} className={link}>Docs</NavLink>
-          <NavLink to={`/w/${wid}/members`} className={link}>Members</NavLink>
-          {isAdmin && <NavLink to={`/w/${wid}/archived`} className={link}>Archived</NavLink>}
-          <div className="flex items-center justify-between px-2 pt-4 text-xs font-semibold uppercase tracking-wide text-slate-500">
+          <NavLink to={`/w/${wid}/my`} className={link}><Icon name="check_circle" size={17} />My Tasks</NavLink>
+          {ws.role !== "guest" && <NavLink to={`/w/${wid}/dashboard`} className={link}><Icon name="bar_chart" size={17} />Dashboard</NavLink>}
+          <NavLink to={`/w/${wid}/docs`} className={link}><Icon name="description" size={17} />Docs</NavLink>
+          <NavLink to={`/w/${wid}/members`} className={link}><Icon name="group" size={17} />Members</NavLink>
+          {isAdmin && <NavLink to={`/w/${wid}/archived`} className={link}><Icon name="inventory_2" size={17} />Archived</NavLink>}
+          <div className="!mt-3 flex items-center justify-between border-t border-outline-variant px-2 pt-3 text-label-sm uppercase tracking-wider text-on-surface-variant">
             Spaces
-            {canEdit && <button className="rounded px-1 text-base leading-none hover:bg-slate-200 pointer-coarse:px-3 pointer-coarse:py-1" title="New space"
-              onClick={() => { const n = ask("Space name"); if (n) addSpace.mutate(n); }}>+</button>}
+            {canEdit && <button className="grid h-6 w-6 place-items-center rounded text-on-surface-variant hover:bg-surface-container hover:text-on-surface pointer-coarse:h-10 pointer-coarse:w-10" title="New space" aria-label="New space"
+              onClick={() => { const n = ask("Space name"); if (n) addSpace.mutate(n); }}><Icon name="add" /></button>}
           </div>
-          {sideError && <p role="alert" className="rounded-md bg-red-50 px-2 py-1 text-xs text-red-700">{sideError}</p>}
+          {sideError && <p role="alert" className="rounded-md bg-error-container px-2 py-1 text-xs text-on-error-container">{sideError}</p>}
           {tree.data?.spaces.map((s) => (
             <div key={s.id}>
-              <div className="group flex items-center justify-between rounded-md px-2 py-1 text-sm font-medium text-slate-800">
+              <div className="group flex items-center justify-between gap-0.5 rounded-md px-2 py-1 text-sm font-medium text-on-surface hover:bg-surface-container">
                 {renaming?.id === s.id ? (
                   <div className="min-w-0 flex-1">{renameInput("space", s.id, s.name)}</div>
                 ) : (
-                <button className="flex min-w-0 items-center gap-2" onClick={() => setCollapsed({ ...collapsed, [s.id]: !collapsed[s.id] })}
+                <button className="flex min-w-0 flex-1 items-center gap-2 text-left pointer-coarse:min-h-10" onClick={() => setCollapsed({ ...collapsed, [s.id]: !collapsed[s.id] })}
                   aria-expanded={!collapsed[s.id]}>
-                  <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: s.color }} />
+                  <span className="inline-block h-2 w-2 shrink-0 rounded-full" style={{ background: s.color }} />
                   <span className="truncate">{s.name}</span>
                 </button>
                 )}
                 {canEdit && renaming?.id !== s.id && <ItemMenu label={s.name} onRename={() => setRenaming({ id: s.id, draft: s.name })} onArchive={isAdmin ? () => archiveSpace(s) : undefined} />}
-                {canEdit && <button className="invisible rounded px-1 text-xs hover:bg-slate-200 group-hover:visible pointer-coarse:visible pointer-coarse:px-2 pointer-coarse:py-1.5" title="New list from template" aria-label={`New list from template in ${s.name}`}
-                  onClick={() => setTemplateFor({ id: s.id, name: s.name })}>⎘</button>}
-                {canEdit && <button className="invisible rounded px-1 hover:bg-slate-200 group-hover:visible pointer-coarse:visible pointer-coarse:px-2 pointer-coarse:py-1.5" title="New list"
-                  onClick={() => { const n = ask("List name"); if (n) addList.mutate({ spaceId: s.id, name: n }); }}>+</button>}
+                {canEdit && <button className="invisible grid h-6 w-6 place-items-center rounded text-on-surface-variant hover:bg-surface-container-high group-hover:visible focus:visible pointer-coarse:visible pointer-coarse:h-10 pointer-coarse:w-10" title="New list from template" aria-label={`New list from template in ${s.name}`}
+                  onClick={() => setTemplateFor({ id: s.id, name: s.name })}><Icon name="content_copy" size={14} /></button>}
+                {canEdit && <button className="invisible grid h-6 w-6 place-items-center rounded text-on-surface-variant hover:bg-surface-container-high group-hover:visible focus:visible pointer-coarse:visible pointer-coarse:h-10 pointer-coarse:w-10" title="New list" aria-label={`New list in ${s.name}`}
+                  onClick={() => { const n = ask("List name"); if (n) addList.mutate({ spaceId: s.id, name: n }); }}><Icon name="add" /></button>}
               </div>
               {!collapsed[s.id] && s.lists.map((l) => (
                 <div key={l.id} className="group ml-4 flex items-center">
@@ -207,22 +218,27 @@ export default function Layout() {
             </div>
           ))}
         </nav>
-        {running && (
-          <div className="border-t border-slate-200 bg-indigo-50 px-3 py-2 text-xs" role="status" aria-label="Running timer">
-            <div className="truncate text-indigo-900">⏱ <button className="hover:underline" onClick={() => nav(`/w/${wid}/l/${running.listId}?task=${running.taskId}`)}>{running.taskTitle}</button></div>
-            <div className="mt-1 flex items-center justify-between"><Elapsed since={running.startedAt} /><button className="rounded px-2 py-0.5 text-red-700 hover:bg-red-100" onClick={() => stopTimer.mutate(running.id)}>Stop</button></div>
+        <div className="flex flex-col gap-3 border-t border-outline-variant p-3">
+          {running && (
+            <div className="rounded-panel border border-secondary-container bg-surface-container-lowest p-2 text-xs" role="status" aria-label="Running timer">
+              <div className="flex items-center gap-1.5 truncate text-on-surface"><Icon name="timer" className="text-secondary" /><button className="truncate hover:underline" onClick={() => nav(`/w/${wid}/l/${running.listId}?task=${running.taskId}`)}>{running.taskTitle}</button></div>
+              <div className="mt-1 flex items-center justify-between font-mono tabular-nums text-on-surface-variant"><Elapsed since={running.startedAt} /><button className="inline-flex items-center gap-1 rounded px-2 py-0.5 font-sans font-medium text-error hover:bg-error-container pointer-coarse:min-h-10" onClick={() => stopTimer.mutate(running.id)}><Icon name="stop_circle" size={14} />Stop</button></div>
+            </div>
+          )}
+          {showChecklist && cl.ready && (
+            <button className="rounded-panel border border-outline-variant bg-surface-container-lowest p-2 text-left transition-colors duration-100 hover:border-outline"
+              onClick={() => { cl.refetch(); setChecklist(true); }}>
+              <span className="flex items-center justify-between text-xs font-medium text-on-surface">Getting started<span className="font-mono text-[11px] text-on-surface-variant tabular-nums">{cl.doneCount}/{cl.items.length}</span></span>
+              <span className="mt-1.5 block h-1.5 overflow-hidden rounded-full bg-surface-container" aria-hidden="true"><span className="block h-full rounded-full bg-primary" style={{ width: `${(cl.doneCount / cl.items.length) * 100}%` }} /></span>
+            </button>
+          )}
+          <div className="flex items-center justify-between gap-2 px-1">
+            <div className="flex min-w-0 items-center gap-2">
+              <Avatar name={user?.name ?? "?"} />
+              <div className="min-w-0"><div className="truncate text-xs font-medium text-on-surface">{user?.name}</div><div className="text-xs capitalize text-on-surface-variant">{ws.role}</div></div>
+            </div>
+            <NavLink to={`/w/${wid}/account`} className="shrink-0 rounded px-1.5 py-1 text-label-sm text-secondary hover:underline pointer-coarse:min-h-11 pointer-coarse:content-center" aria-label="Account settings">Account</NavLink>
           </div>
-        )}
-        {showChecklist && cl.ready && (
-          <button className="mx-2 mb-2 rounded-lg bg-white px-3 py-2 text-left text-sm ring-1 ring-slate-200 hover:ring-indigo-300"
-            onClick={() => { cl.refetch(); setChecklist(true); }}>
-            <span className="flex items-center justify-between font-medium">Getting started<span className="text-xs text-slate-500">{cl.doneCount}/{cl.items.length}</span></span>
-            <span className="mt-1.5 block h-1.5 overflow-hidden rounded-full bg-slate-200" aria-hidden="true"><span className="block h-full bg-indigo-600" style={{ width: `${(cl.doneCount / cl.items.length) * 100}%` }} /></span>
-          </button>
-        )}
-        <div className="flex items-center justify-between border-t border-slate-200 px-3 py-2 text-sm">
-          <div className="min-w-0"><div className="truncate font-medium">{user?.name}</div><div className="text-xs capitalize text-slate-500">{ws.role}</div></div>
-          <NavLink to={`/w/${wid}/account`} className="btn-ghost" aria-label="Account settings">Account</NavLink>
         </div>
       </aside>
       <main className="min-h-0 min-w-0 flex-1 overflow-hidden"><Outlet context={{ role: ws.role }} /></main>

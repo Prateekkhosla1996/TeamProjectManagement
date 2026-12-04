@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
 import { useAuth } from "../auth";
 import Markdown from "../components/Markdown";
-import { useRole } from "../components/shared";
+import { Icon, useRole } from "../components/shared";
 
 const fmt = (iso: string) => new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 
@@ -41,9 +41,9 @@ export default function DocsPage() {
 
   return (
     <div className="flex h-full">
-      <aside className={`${docId ? "hidden md:block" : "block"} w-full shrink-0 overflow-y-auto border-r border-slate-200 bg-white p-3 md:w-72`} aria-label="Docs">
-        <div className="mb-3 flex items-center justify-between"><h1 className="text-lg font-semibold">Docs</h1>
-          {canEdit && <button className="btn-primary" onClick={newDoc} disabled={create.isPending}>+ New</button>}</div>
+      <aside className={`${docId ? "hidden md:block" : "block"} w-full shrink-0 overflow-y-auto border-r border-outline-variant bg-surface-container-lowest p-3 md:w-72`} aria-label="Docs">
+        <div className="mb-3 flex items-center justify-between"><h1 className="text-headline-md text-on-surface">Docs</h1>
+          {canEdit && <button className="btn-primary" onClick={newDoc} disabled={create.isPending}><Icon name="add" />New doc</button>}</div>
         {docs.isLoading && <p className="text-sm text-slate-500">Loading…</p>}
         {docs.data && docs.data.docs.length === 0 && <p className="rounded-lg bg-slate-50 p-3 text-sm text-slate-500">No docs yet. Use docs for runbooks, meeting notes and project briefs, then link them from tasks.</p>}
         {grouped.map((g) => (
@@ -134,7 +134,7 @@ function DocEditor({ docId, wid, canEdit, isAdmin, spaceName }: { docId: string;
         </form>
       ) : (
         <>
-          <h1 className="mb-4 text-3xl font-semibold">{doc.title}</h1>
+          <h1 className="mb-4 text-headline-lg text-on-surface">{doc.title}</h1>
           {doc.body.trim() ? <Markdown source={doc.body} /> : <p className="text-slate-400">This doc is empty.</p>}
         </>
       )}

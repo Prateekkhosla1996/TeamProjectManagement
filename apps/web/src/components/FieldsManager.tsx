@@ -41,7 +41,7 @@ export default function FieldsManager({ list, onClose, onChange }: { list: ListD
             </li>
           ))}
         </ul>
-        <form className="mt-4 space-y-2 border-t border-slate-100 pt-4"
+        <form className="mt-4 space-y-2 border-t border-outline-variant pt-4"
           onSubmit={(e) => {
             e.preventDefault();
             if (!name.trim()) return;

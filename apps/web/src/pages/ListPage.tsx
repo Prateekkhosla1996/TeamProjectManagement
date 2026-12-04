@@ -16,7 +16,17 @@ import { EMPTY_FILTER, applyFilters } from "../components/filters";
 import { useAuth } from "../auth";
 import Board from "../components/Board";
 import { api } from "../api";
-import { Avatar, PRIORITY_STYLE, StatusChip, TagChips, formatDate, isOverdue, useRole } from "../components/shared";
+import { Avatar, Icon, PRIORITY_STYLE, StatusChip, TagChips, formatDate, isOverdue, useRole } from "../components/shared";
+import type { IconName } from "../icons";
+import Menu from "../components/Menu";
+
+const VIEWS: { id: "list" | "board" | "table" | "calendar" | "timeline"; label: string; icon: IconName }[] = [
+  { id: "list", label: "List", icon: "format_list_bulleted" },
+  { id: "board", label: "Board", icon: "view_kanban" },
+  { id: "table", label: "Table", icon: "table_chart" },
+  { id: "calendar", label: "Calendar", icon: "calendar_today" },
+  { id: "timeline", label: "Timeline", icon: "timeline" },
+];
 import TaskPanel from "../components/TaskPanel";
 import StatusEditor from "../components/StatusEditor";
 
@@ -156,68 +166,81 @@ export default function ListPage() {
   return (
     <div className="flex h-full">
       <section className="min-w-0 flex-1 overflow-y-auto">
-        <header className="sticky top-0 z-10 flex flex-wrap items-center gap-3 border-b border-slate-200 bg-slate-50/95 px-3 py-3 backdrop-blur sm:px-6">
-          <h1 className="mr-auto text-xl font-semibold">{d.list.name}</h1>
-          <div className="flex rounded-md bg-slate-200 p-0.5 text-sm" role="tablist" aria-label="View">
-            {(["list", "board", "table", "calendar", "timeline"] as const).map((v) => (
-              <button key={v} role="tab" aria-selected={view === v} onClick={() => setView(v)}
-                className={`rounded px-3 py-1 capitalize pointer-coarse:py-2.5 ${view === v ? "bg-white font-medium shadow-sm" : "text-slate-600"}`}>{v}</button>
-            ))}
-          </div>
-          {view === "list" && (
-            <label className="flex items-center gap-2 text-sm text-slate-600">Group by
-              <select className="input w-32" value={groupBy} onChange={(e) => setGroupBy(e.target.value as GroupBy)}>
-                <option value="status">Status</option><option value="assignee">Assignee</option><option value="priority">Priority</option>
-              </select>
-            </label>
-          )}
-          {(role === "owner" || role === "admin") && <button className="btn-ghost" onClick={() => setShowStatuses(true)}>Statuses</button>}
-          {(role === "owner" || role === "admin") && <button className="btn-ghost" onClick={() => setShowFields(true)}>Fields</button>}
-          {(role === "owner" || role === "admin") && <button className="btn-ghost" onClick={() => setShowAutomations(true)}>Automations{d.automations.length ? ` (${d.automations.length})` : ""}</button>}
-          {(role === "owner" || role === "admin") && <button className="btn-ghost" onClick={async () => {
-            const tname = window.prompt("Template name", d.list.name)?.trim();
-            if (!tname) return;
-            try { const r = await api.saveTemplate(lid, tname); qc.invalidateQueries({ queryKey: ["templates", wid] }); window.alert(`Saved template "${tname}" with ${r.taskCount} task(s). Use it from the space menu (the copy icon next to a space).`); }
-            catch (e) { setError((e as Error).message); }
-          }}>Save as template</button>}
-          {canEdit && <button className="btn-ghost" onClick={() => setShowImport(true)}>Import</button>}
-          {role !== "guest" && (
-            <button className="btn-ghost" disabled={!filtered.length} title={`Download the ${filtered.length} task${filtered.length === 1 ? "" : "s"} shown here as a CSV file`}
-              onClick={() => {
-                downloadBlob(new Blob([listToCsv(d, filtered, memberName, new Map(tags.map((t) => [t.id, t.name])))], { type: "text/csv;charset=utf-8" }), listFileName(d.list.name));
-                if (d.truncated) setError(`Only the first ${d.tasks.length} of ${d.total} tasks are in this list view, so the file has those.`);
-              }}>Export</button>
-          )}
+        <div className="top-0 z-10 md:sticky">
+        <header className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-outline-variant bg-surface-container-lowest px-3 py-2 sm:px-5">
+          <h1 className="mr-auto min-w-0 truncate text-headline-md text-on-surface">{d.list.name}</h1>
+          <Menu label="List actions" button={<Icon name="more_horiz" size={18} />} className="btn-ghost !px-2"
+            items={[
+              canEdit && { label: "Import CSV…", icon: <Icon name="upload" />, onClick: () => setShowImport(true) },
+              role !== "guest" && { label: "Export CSV", icon: <Icon name="download" />, disabled: !filtered.length,
+                title: `Download the ${filtered.length} task${filtered.length === 1 ? "" : "s"} shown here as a CSV file`,
+                onClick: () => {
+                  downloadBlob(new Blob([listToCsv(d, filtered, memberName, new Map(tags.map((t) => [t.id, t.name])))], { type: "text/csv;charset=utf-8" }), listFileName(d.list.name));
+                  if (d.truncated) setError(`Only the first ${d.tasks.length} of ${d.total} tasks are in this list view, so the file has those.`);
+                } },
+              isAdmin && { label: "Statuses", icon: <Icon name="flag" />, onClick: () => setShowStatuses(true) },
+              isAdmin && { label: "Custom fields", icon: <Icon name="tune" />, onClick: () => setShowFields(true) },
+              isAdmin && { label: `Automations${d.automations.length ? ` (${d.automations.length})` : ""}`, icon: <Icon name="bolt" />, onClick: () => setShowAutomations(true) },
+              isAdmin && { label: "Save as template", icon: <Icon name="content_copy" />, onClick: async () => {
+                const tname = window.prompt("Template name", d.list.name)?.trim();
+                if (!tname) return;
+                try { const r = await api.saveTemplate(lid, tname); qc.invalidateQueries({ queryKey: ["templates", wid] }); window.alert(`Saved template "${tname}" with ${r.taskCount} task(s). Use it from the space menu (the copy icon next to a space).`); }
+                catch (e) { setError((e as Error).message); }
+              } },
+            ]} />
           {canEdit && (
-            <form className="flex gap-2" onSubmit={(e) => {
+            <form className="flex w-full gap-2 sm:w-auto" onSubmit={(e) => {
               e.preventDefault();
               const el = addRef.current!;
               if (el.value.trim()) { create.mutate({ title: el.value.trim() }); el.value = ""; }
             }}>
-              <input ref={addRef} className="input w-full sm:w-56" placeholder="Add task (press C)" aria-label="New task title" />
-              <button className="btn-primary">Add</button>
+              <input ref={addRef} className="input w-full sm:w-56" placeholder="New task title" aria-label="New task title" aria-keyshortcuts="c" />
+              <button className="btn-primary shrink-0" title="Add task (press C to start typing)"><Icon name="add" />Add task<kbd className="hidden rounded-sm bg-on-primary-container px-1 py-0.5 font-mono text-[11px] leading-[14px] sm:inline">C</kbd></button>
             </form>
           )}
         </header>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-outline-variant bg-surface-container-lowest px-3 py-1.5 sm:px-5">
+          <div className="-mx-1 max-w-full overflow-x-auto px-1">
+            <div className="inline-flex items-center gap-0.5 rounded-full bg-surface-container p-0.5" role="tablist" aria-label="View">
+              {VIEWS.map((v) => (
+                <button key={v.id} role="tab" aria-selected={view === v.id} onClick={() => setView(v.id)}
+                  className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium transition-colors duration-100 pointer-coarse:min-h-10 ${view === v.id ? "bg-surface-container-lowest text-on-surface ring-1 ring-outline-variant" : "text-on-surface-variant hover:text-on-surface"}`}>
+                  <Icon name={v.icon} size={14} />{v.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          {view === "list" && (
+            <label className="pill relative cursor-pointer">
+              <Icon name="workspaces" size={14} />
+              <span>Group:</span>
+              <select className="cursor-pointer appearance-none bg-transparent pr-4 font-medium text-on-surface outline-none" value={groupBy} onChange={(e) => setGroupBy(e.target.value as GroupBy)} aria-label="Group by">
+                <option value="status">Status</option><option value="assignee">Assignee</option><option value="priority">Priority</option>
+              </select>
+              <Icon name="keyboard_arrow_down" size={14} className="pointer-events-none absolute right-2" />
+            </label>
+          )}
+        </div>
         <FilterBar filter={filter} onChange={setFilter} statuses={d.statuses} members={members.data?.members ?? []} tags={tags} onManageTags={role === "guest" ? undefined : () => setShowTags(true)} views={d.views}
           currentUserId={user?.id} isAdmin={role === "owner" || role === "admin"} canSave={canEdit}
           onSave={(name, shared) => saveView.mutate({ name, shared })} onDeleteView={(id) => removeView.mutate(id)} />
+        </div>
 
         {d.list.archived && (
-          <div role="status" className="mx-3 mt-3 sm:mx-6 flex flex-wrap items-center gap-3 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900">
+          <div role="status" className="mx-3 mt-3 sm:mx-5 flex flex-wrap items-center gap-3 rounded-panel bg-warning-container px-3 py-2 text-sm text-on-warning-container">
             <span>This list is archived and read-only. It is hidden from the sidebar, search, My Tasks and the dashboard.</span>
             {isAdmin ? <button className="btn-ghost ml-auto bg-white" disabled={restoreList.isPending} onClick={() => restoreList.mutate()}>Restore list</button> : <span className="ml-auto text-xs">Ask an admin to restore it.</span>}
           </div>
         )}
-        {error && <p role="alert" className="mx-3 mt-3 sm:mx-6 text-sm text-red-600">{error}</p>}
+        {error && <p role="alert" className="mx-3 mt-3 sm:mx-5 text-sm text-red-600">{error}</p>}
         {d.truncated && (
-          <p role="status" className="mx-3 mt-3 sm:mx-6 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">
+          <p role="status" className="mx-3 mt-3 sm:mx-5 rounded-panel bg-warning-container px-3 py-2 text-sm text-on-warning-container">
             Showing the first {d.tasks.length} of {d.total} tasks in this list. Archive or move finished work into another list to see the rest.
           </p>
         )}
 
         {selected.size > 0 && canEdit && (
-          <div className="sticky top-[57px] z-10 mx-3 mt-3 sm:mx-6 flex flex-wrap items-center gap-2 rounded-lg bg-indigo-600 px-3 py-2 text-sm text-white">
+          <div className="sticky top-2 z-20 mx-3 mt-3 flex flex-wrap items-center gap-2 rounded-panel bg-inverse-surface px-3 py-2 text-sm text-inverse-on-surface shadow-lg sm:mx-5">
             <strong>{selected.size} selected</strong>
             <select className="rounded bg-white/15 px-2 py-1" defaultValue="" onChange={(e) => e.target.value && bulk({ statusId: e.target.value })} aria-label="Set status">
               <option value="" disabled>Set status…</option>{d.statuses.map((s) => <option className="text-black" key={s.id} value={s.id}>{s.name}</option>)}
@@ -254,15 +277,16 @@ export default function ListPage() {
         ) : view === "calendar" ? (
           <CalendarView tasks={filtered} canEdit={canEdit} activeId={taskId} onOpen={openTask} onReschedule={(id, date) => reschedule.mutate({ id, date })} />
         ) : (
-        <div className="space-y-6 p-3 sm:p-6">
+        <div className="flex flex-col gap-4 p-3 sm:p-5">
           {groups.map((g) => (
-            <div key={g.key}>
-              <div className="mb-2 flex items-center gap-2 text-sm font-semibold">
-                <span className="h-2.5 w-2.5 rounded-full" style={{ background: g.color }} />{g.label}
-                <span className="font-normal text-slate-500">{g.tasks.length}</span>
+            <section key={g.key} aria-label={`${g.label}, ${g.tasks.length} task${g.tasks.length === 1 ? "" : "s"}`} className="flex flex-col gap-1">
+              <div className="flex items-center gap-2 px-1">
+                <span className="h-2 w-2 rounded-full" style={{ background: g.color }} aria-hidden="true" />
+                <h2 className="text-sm font-semibold text-on-surface">{g.label}</h2>
+                <span className="rounded-full bg-surface-container px-2 py-0.5 font-mono text-[11px] leading-[14px] font-medium text-on-surface-variant tabular-nums">{g.tasks.length}</span>
               </div>
-              <div className="overflow-hidden rounded-lg bg-white ring-1 ring-slate-200">
-                {g.tasks.length === 0 && <div className="px-4 py-3 text-sm text-slate-400">No tasks</div>}
+              <div className="card overflow-hidden">
+                {g.tasks.length === 0 && <div className="px-3 py-2.5 text-sm text-slate-500">No tasks</div>}
                 {g.tasks.map((t) => (
                   <TaskRow key={t.id} task={t} selected={selected.has(t.id)} canEdit={canEdit}
                     onSelect={() => toggle(t.id)} onOpen={() => openTask(t.id)} active={t.id === taskId}
@@ -273,7 +297,7 @@ export default function ListPage() {
                   <QuickAdd onAdd={(title) => create.mutate({ title, statusId: g.statusId })} />
                 )}
               </div>
-            </div>
+            </section>
           ))}
         </div>
         )}
@@ -292,8 +316,8 @@ export default function ListPage() {
 function QuickAdd({ onAdd }: { onAdd: (title: string) => void }) {
   const [v, setV] = useState("");
   return (
-    <form className="border-t border-slate-100" onSubmit={(e) => { e.preventDefault(); if (v.trim()) { onAdd(v.trim()); setV(""); } }}>
-      <input className="w-full bg-transparent px-4 py-2 text-sm outline-none placeholder:text-slate-400 focus:bg-slate-50" placeholder="+ Add task" value={v}
+    <form className="border-t border-outline-variant" onSubmit={(e) => { e.preventDefault(); if (v.trim()) { onAdd(v.trim()); setV(""); } }}>
+      <input className="w-full bg-transparent px-3 py-2 text-sm outline-none placeholder:text-on-surface-variant hover:placeholder:text-primary focus:bg-surface-container-low sm:px-4 pointer-coarse:min-h-11" placeholder="+ Add task" value={v}
         onChange={(e) => setV(e.target.value)} aria-label="Add task to this status" />
     </form>
   );
@@ -306,24 +330,24 @@ function TaskRow(p: {
 }) {
   const t = p.task;
   return (
-    <div className={`flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-slate-100 px-3 py-2 text-sm last:border-0 sm:px-4 ${p.active ? "bg-indigo-50" : "hover:bg-slate-50"}`}>
-      {p.canEdit && <input type="checkbox" checked={p.selected} onChange={p.onSelect} aria-label={`Select ${t.title}`} />}
+    <div className={`flex min-h-10 flex-wrap items-center gap-x-3 gap-y-1 border-b border-outline-variant px-3 py-1.5 text-sm transition-colors duration-100 last:border-0 sm:px-4 ${p.active ? "bg-secondary-container text-on-secondary-container" : "hover:bg-surface-container-low"}`}>
+      {p.canEdit && <input type="checkbox" className="h-4 w-4 accent-primary" checked={p.selected} onChange={p.onSelect} aria-label={`Select ${t.title}`} />}
       <button className="min-w-0 flex-1 basis-[10rem] break-words text-left sm:truncate pointer-coarse:py-2" onClick={p.onOpen}>
-        <span className={t.completedAt ? "text-slate-400 line-through" : ""}>{t.title}</span>
-        {t.subtaskCount > 0 && <span className="ml-2 text-xs text-slate-500">{t.subtaskDone}/{t.subtaskCount}</span>}
-        {t.blockedCount > 0 && <span className="chip ml-2 bg-red-50 text-red-700" title="Waiting on other tasks">Blocked</span>}
+        <span className={t.completedAt ? "text-on-surface-variant line-through" : p.active ? "font-medium" : ""}>{t.title}</span>
+        {t.subtaskCount > 0 && <span className="ml-2 font-mono text-[11px] text-slate-500 tabular-nums">{t.subtaskDone}/{t.subtaskCount}</span>}
+        {t.blockedCount > 0 && <span className="chip ml-2 bg-error-container text-on-error-container" title="Waiting on other tasks">Blocked</span>}
         {t.attachmentCount > 0 && <span className="ml-2 text-xs text-slate-500" title={`${t.attachmentCount} attachment(s)`} aria-label={`${t.attachmentCount} attachments`}>{"\u{1F4CE}"} {t.attachmentCount}</span>}
         {t.recurrence && <span className="ml-2 text-xs text-slate-500" title={`Repeats ${t.recurrence}`}>↻</span>}
       </button>
       {t.tagIds.length > 0 && <TagChips ids={t.tagIds} byId={p.tagsById} max={2} />}
       {p.canEdit ? (
-        <select className="rounded border border-transparent bg-transparent text-xs hover:border-slate-300 pointer-coarse:min-h-10 pointer-coarse:border-slate-300 pointer-coarse:text-sm" value={t.statusId} onChange={(e) => p.onStatus(e.target.value)} aria-label="Status">
+        <select className="rounded-md border border-transparent bg-transparent px-1 py-0.5 text-xs text-on-surface-variant hover:border-outline-variant hover:bg-surface-container-lowest pointer-coarse:min-h-10 pointer-coarse:border-slate-300 pointer-coarse:text-sm" value={t.statusId} onChange={(e) => p.onStatus(e.target.value)} aria-label="Status">
           {p.statuses.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
         </select>
       ) : <StatusChip status={p.status} />}
-      {t.priority !== "none" && <span className={`chip ${PRIORITY_STYLE[t.priority as Priority]}`}>{t.priority}</span>}
+      <span className="sm:w-16 sm:text-center">{t.priority !== "none" && <span className={`chip capitalize ${PRIORITY_STYLE[t.priority as Priority]}`}>{t.priority}</span>}</span>
       <div className="flex -space-x-1 sm:w-16">{t.assigneeIds.slice(0, 3).map((id) => <Avatar key={id} name={p.names.get(id) ?? "?"} />)}</div>
-      <span className={`text-xs sm:w-14 sm:text-right ${isOverdue(t) ? "font-semibold text-red-600" : "text-slate-500"}`}>{formatDate(t.dueDate)}</span>
+      <span className={`text-xs tabular-nums sm:w-14 sm:text-right ${isOverdue(t) ? "font-semibold text-error" : "text-on-surface-variant"}`}>{formatDate(t.dueDate)}</span>
     </div>
   );
 }

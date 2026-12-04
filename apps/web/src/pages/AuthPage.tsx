@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
+import { Brand } from "../components/shared";
 import { useQuery } from "@tanstack/react-query";
 import { domainPolicyMessage, emailDomainAllowed, type OtpChallenge } from "@team-pm/shared";
 import { api, needsCode } from "../api";
@@ -82,25 +83,25 @@ export default function AuthPage({ mode }: { mode: "login" | "register" }) {
 
   if (step) {
     return (
-      <div className="grid min-h-screen place-items-center p-4">
-        <form onSubmit={verify} className="w-full max-w-sm space-y-4 rounded-xl bg-white p-6 shadow-sm ring-1 ring-slate-200">
-          <h1 className="text-xl font-semibold">Check your email</h1>
-          <p className="text-sm text-slate-600">
+      <div className="flex min-h-dvh flex-col items-center justify-center gap-6 p-4 sm:p-6"><Brand />
+        <form onSubmit={verify} className="card w-full max-w-sm space-y-4 p-6">
+          <div className="space-y-1"><span className="block text-label-sm uppercase tracking-wider text-secondary">Step 2 of 2</span><h1 className="text-headline-lg text-on-surface">Check your email</h1></div>
+          <p className="text-sm text-on-surface-variant">
             We sent a 6-digit code to <strong>{step.email}</strong>. It expires in {step.expiresInMinutes} minutes.
             {mode === "register" && " Your account is created once you enter it."}
           </p>
-          <label className="block text-sm">Code
-            <input className="input mt-1 text-center text-2xl font-semibold tracking-[0.5em] pointer-coarse:min-h-12" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}"
+          <label className="block text-xs font-medium text-on-surface">Code
+            <input className="input mt-1 text-center font-mono !text-2xl font-semibold tracking-[0.5em] tabular-nums pointer-coarse:min-h-12" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}"
               maxLength={6} required autoFocus value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))} aria-label="6-digit code" />
           </label>
-          {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
-          {note && <p role="status" className="text-sm text-emerald-700">{note}</p>}
+          {error && <p role="alert" className="rounded-md bg-error-container px-2 py-1.5 text-sm text-on-error-container">{error}</p>}
+          {note && <p role="status" className="rounded-md bg-success-container px-2 py-1.5 text-sm text-on-success-container">{note}</p>}
           <button className="btn-primary w-full" disabled={busy || code.length !== 6}>{busy ? "Please wait…" : mode === "login" ? "Sign in" : "Create account"}</button>
           <div className="flex items-center justify-between text-sm">
-            <button type="button" className="text-indigo-600 disabled:text-slate-400 pointer-coarse:min-h-11" disabled={busy || cooldown > 0} onClick={resend}>
+            <button type="button" className="font-medium text-secondary hover:underline disabled:font-normal disabled:text-on-surface-variant disabled:no-underline tabular-nums pointer-coarse:min-h-11" disabled={busy || cooldown > 0} onClick={resend}>
               {cooldown > 0 ? `Send a new code (${cooldown}s)` : "Send a new code"}
             </button>
-            <button type="button" className="text-slate-500 pointer-coarse:min-h-11" onClick={() => { setStep(null); setError(""); setNote(""); }}>Start again</button>
+            <button type="button" className="font-medium text-on-surface hover:underline pointer-coarse:min-h-11" onClick={() => { setStep(null); setError(""); setNote(""); }}>Start again</button>
           </div>
           <p className="text-xs text-slate-500">Check your spam folder if it does not arrive. Never share this code with anyone.</p>
         </form>
@@ -111,31 +112,32 @@ export default function AuthPage({ mode }: { mode: "login" | "register" }) {
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) => setForm({ ...form, [k]: e.target.value });
 
   return (
-    <div className="grid min-h-screen place-items-center p-4">
-      <form onSubmit={submit} className="w-full max-w-sm space-y-4 rounded-xl bg-white p-6 shadow-sm ring-1 ring-slate-200">
-        <h1 className="text-xl font-semibold">{mode === "login" ? "Sign in" : invite ? "Join your team" : "Create your workspace"}</h1>
+    <div className="flex min-h-dvh flex-col items-center justify-center gap-6 p-4 sm:p-6"><Brand />
+      <form onSubmit={submit} className="card w-full max-w-sm space-y-4 p-6">
+        {cfg.data?.otp && <span className="block text-label-sm uppercase tracking-wider text-secondary">Step 1 of 2</span>}
+        <h1 className="!mt-1 text-headline-lg text-on-surface">{mode === "login" ? "Sign in" : invite ? "Join your team" : "Create your workspace"}</h1>
         {mode === "register" && (
-          <label className="block text-sm">Name
+          <label className="block text-xs font-medium text-on-surface">Name
             <input className="input mt-1" required value={form.name} onChange={set("name")} autoComplete="name" />
           </label>
         )}
-        <label className="block text-sm">Email
+        <label className="block text-xs font-medium text-on-surface">Email
           <input className="input mt-1" type="email" required value={form.email} onChange={set("email")} autoComplete="email"
             placeholder={domains.length ? `you@${domains[0]}` : undefined} />
           {domains.length > 0 && <span className="text-xs text-slate-500">Use your {domains.map((d) => `@${d}`).join(" or ")} email address</span>}
         </label>
-        <label className="block text-sm">Password
+        <label className="block text-xs font-medium text-on-surface">Password
           <input className="input mt-1" type="password" required minLength={mode === "register" ? 8 : 1} value={form.password}
             onChange={set("password")} autoComplete={mode === "login" ? "current-password" : "new-password"} />
           {mode === "register" && <span className="text-xs text-slate-500">At least 8 characters</span>}
         </label>
-        {mode === "login" && <div className="-mt-2 text-right text-sm"><Link className="text-indigo-600" to="/forgot-password">Forgot your password?</Link></div>}
-        {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
+        {mode === "login" && <div className="-mt-2 text-right text-sm"><Link className="font-medium text-secondary hover:underline" to="/forgot-password">Forgot your password?</Link></div>}
+        {error && <p role="alert" className="rounded-md bg-error-container px-2 py-1.5 text-sm text-on-error-container">{error}</p>}
         <button className="btn-primary w-full" disabled={busy}>{busy ? "Please wait…" : mode === "login" ? "Sign in" : "Create account"}</button>
         <p className="text-center text-sm text-slate-500">
           {mode === "login"
-            ? <>New here? <Link className="text-indigo-600" to={invite ? `/register?invite=${invite}` : "/register"}>Create an account</Link></>
-            : <>Already have an account? <Link className="text-indigo-600" to="/login">Sign in</Link></>}
+            ? <>New here? <Link className="font-medium text-secondary hover:underline" to={invite ? `/register?invite=${invite}` : "/register"}>Create an account</Link></>
+            : <>Already have an account? <Link className="font-medium text-secondary hover:underline" to="/login">Sign in</Link></>}
         </p>
       </form>
     </div>

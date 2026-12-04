@@ -3,6 +3,7 @@ import { useParams } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { EmailMode } from "@team-pm/shared";
 import { api } from "../api";
+import { Avatar, PageHeader } from "../components/shared";
 import { useAuth } from "../auth";
 
 export const FEEDBACK_URL = "https://github.com/Prateekkhosla1996/TeamProjectManagement/issues/new";
@@ -23,7 +24,7 @@ export function EmailSettings() {
     onError: (e: Error) => setError(e.message),
   });
   return (
-    <fieldset className="space-y-3 rounded-lg bg-white p-4 ring-1 ring-slate-200" disabled={save.isPending}>
+    <fieldset className="space-y-3 rounded-panel border border-outline-variant bg-surface-container-lowest p-4 " disabled={save.isPending}>
       <legend className="sr-only">Email notifications</legend>
       <h2 className="font-medium">Email notifications</h2>
       <p className="text-sm text-slate-600">Sent to <strong>{user?.email}</strong>. Only updates after you turn this on are emailed.</p>
@@ -49,7 +50,7 @@ function HelpCard() {
   const guest = workspaces.find((w) => w.id === wid)?.role === "guest";
   const show = useMutation({ mutationFn: () => api.setOnboarding({ checklistHidden: false }), onSuccess: () => qc.invalidateQueries({ queryKey: ["me"] }) });
   return (
-    <div className="space-y-2 rounded-lg bg-white p-4 ring-1 ring-slate-200">
+    <div className="space-y-2 rounded-panel border border-outline-variant bg-surface-container-lowest p-4 ">
       <h2 className="font-medium">Help</h2>
       <p className="text-sm text-slate-600">New here, or need a reminder of how things fit together?</p>
       <div className="flex flex-wrap gap-2">
@@ -80,16 +81,16 @@ export default function AccountPage() {
   }
 
   return (
-    <div className="h-full overflow-y-auto p-3 sm:p-6">
-      <h1 className="mb-4 text-xl font-semibold">Account</h1>
-      <div className="max-w-md space-y-6">
-        <div className="rounded-lg bg-white p-4 ring-1 ring-slate-200">
-          <div className="font-medium">{user?.name}</div>
-          <div className="text-sm text-slate-500">{user?.email}</div>
+    <div className="h-full overflow-y-auto">
+      <PageHeader title="Account" />
+      <div className="max-w-md space-y-4 p-3 sm:p-5">
+        <div className="flex items-center gap-3 rounded-panel border border-outline-variant bg-surface-container-lowest p-4">
+          <Avatar name={user?.name ?? "?"} size="md" />
+          <div className="min-w-0"><div className="truncate text-sm font-medium">{user?.name}</div><div className="truncate text-xs text-on-surface-variant">{user?.email}</div></div>
         </div>
         <EmailSettings />
         <HelpCard />
-        <form onSubmit={submit} className="space-y-3 rounded-lg bg-white p-4 ring-1 ring-slate-200">
+        <form onSubmit={submit} className="space-y-3 rounded-panel border border-outline-variant bg-surface-container-lowest p-4 ">
           <h2 className="font-medium">Change password</h2>
           <label className="block text-sm">Current password
             <input className="input mt-1" type="password" required autoComplete="current-password" value={form.currentPassword}
@@ -104,7 +105,7 @@ export default function AccountPage() {
           <button className="btn-primary" disabled={busy}>Update password</button>
         </form>
         <div className="flex items-center gap-4 text-sm">
-          <a className="text-indigo-600 hover:underline" href={FEEDBACK_URL} target="_blank" rel="noreferrer noopener">Send feedback or report a bug</a>
+          <a className="font-medium text-secondary hover:underline" href={FEEDBACK_URL} target="_blank" rel="noreferrer noopener">Send feedback or report a bug</a>
           <button className="btn-ghost" onClick={signOut}>Sign out</button>
           <button className="btn-ghost" onClick={async () => { if (confirm("Sign out of every device, including this one?")) { try { await api.signOutEverywhere(); } finally { signOut(); } } }}>Sign out of all devices</button>
         </div>

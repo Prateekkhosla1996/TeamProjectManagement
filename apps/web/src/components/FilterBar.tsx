@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { PRIORITIES, type Member, type SavedView, type Status, type Tag, type ViewConfig } from "@team-pm/shared";
 import { EMPTY_FILTER, isFiltering } from "./filters";
+import { Icon } from "./shared";
 
 interface Props {
   filter: ViewConfig;
@@ -22,16 +23,16 @@ function toggle<T>(list: T[], v: T): T[] { return list.includes(v) ? list.filter
 function Menu({ label, count, children }: { label: string; count: number; children: React.ReactNode }) {
   return (
     <details className="sm:relative">
-      <summary className={`btn-ghost cursor-pointer list-none ${count ? "bg-indigo-50 text-indigo-700" : ""}`}>
-        {label}{count > 0 && <span className="ml-1 rounded-full bg-indigo-600 px-1.5 text-xs text-white">{count}</span>}
+      <summary className={`pill cursor-pointer list-none ${count ? "!border-secondary-container !bg-secondary-container !text-on-secondary-container" : ""}`}>
+        {label}{count > 0 && <span className="rounded-full bg-secondary px-1.5 text-[11px] text-on-secondary tabular-nums">{count}</span>}
       </summary>
-      <div className="absolute inset-x-3 z-30 mt-1 max-h-72 space-y-1 overflow-y-auto rounded-lg bg-white p-2 text-sm shadow-lg ring-1 ring-slate-200 sm:inset-x-auto sm:left-0 sm:min-w-44">{children}</div>
+      <div className="absolute inset-x-3 z-30 mt-1 max-h-72 space-y-1 overflow-y-auto rounded-panel border border-outline-variant bg-surface-container-lowest p-2 text-sm shadow-lg sm:inset-x-auto sm:left-0 sm:min-w-44">{children}</div>
     </details>
   );
 }
 
 const Check = ({ checked, onChange, children }: { checked: boolean; onChange: () => void; children: React.ReactNode }) => (
-  <label className="flex cursor-pointer items-center gap-2 rounded px-1 py-0.5 hover:bg-slate-50"><input type="checkbox" checked={checked} onChange={onChange} />{children}</label>
+  <label className="flex cursor-pointer items-center gap-2 rounded px-1 py-0.5 hover:bg-surface-container-low pointer-coarse:py-2"><input type="checkbox" className="accent-primary" checked={checked} onChange={onChange} />{children}</label>
 );
 
 export default function FilterBar({ filter, onChange, statuses, members, tags, onManageTags, views, currentUserId, isAdmin, canSave, onSave, onDeleteView }: Props) {
@@ -40,8 +41,9 @@ export default function FilterBar({ filter, onChange, statuses, members, tags, o
   const selected = views.find((v) => v.id === activeView);
 
   return (
-    <div className="relative flex flex-wrap items-center gap-2 border-b border-slate-200 bg-white px-3 py-2 sm:static sm:px-6" role="search" aria-label="Filter tasks">
-      <input className="input w-full sm:w-44" placeholder="Filter by title…" aria-label="Filter by title" value={filter.text} onChange={(e) => set({ text: e.target.value })} />
+    <div className="relative flex flex-wrap items-center gap-1.5 border-b border-outline-variant bg-surface px-3 py-1.5 sm:static sm:px-5" role="search" aria-label="Filter tasks">
+      <span className="relative flex w-full items-center sm:w-44"><Icon name="search" size={14} className="pointer-events-none absolute left-2.5 text-on-surface-variant" />
+      <input type="search" className="input !rounded-full !py-1 !pl-7 sm:!text-xs" placeholder="Filter by title…" aria-label="Filter by title" value={filter.text} onChange={(e) => set({ text: e.target.value })} /></span>
       <Menu label="Status" count={filter.statusIds.length}>
         {statuses.map((s) => <Check key={s.id} checked={filter.statusIds.includes(s.id)} onChange={() => set({ statusIds: toggle(filter.statusIds, s.id) })}>{s.name}</Check>)}
       </Menu>
@@ -60,28 +62,28 @@ export default function FilterBar({ filter, onChange, statuses, members, tags, o
           </Check>
         ))}
         {tags.length === 0 && <p className="px-1 text-xs text-slate-500">No tags yet.</p>}
-        {onManageTags && <button type="button" className="mt-1 w-full rounded px-1 py-1 text-left text-xs text-indigo-600 hover:bg-slate-50" onClick={onManageTags}>Manage tags…</button>}
+        {onManageTags && <button type="button" className="mt-1 w-full rounded px-1 py-1 text-left text-xs text-secondary hover:bg-surface-container-low" onClick={onManageTags}>Manage tags…</button>}
       </Menu>
-      <select className="input w-36" aria-label="Due date filter" value={filter.due} onChange={(e) => set({ due: e.target.value as ViewConfig["due"] })}>
-        <option value="">Any due date</option><option value="overdue">Overdue</option><option value="week">Next 7 days</option><option value="none">No due date</option>
+      <select className={`pill cursor-pointer outline-none ${filter.due ? "!border-secondary-container !bg-secondary-container !text-on-secondary-container" : ""}`} aria-label="Due date filter" value={filter.due} onChange={(e) => set({ due: e.target.value as ViewConfig["due"] })}>
+        <option value="">Due date</option><option value="overdue">Overdue</option><option value="week">Next 7 days</option><option value="none">No due date</option>
       </select>
-      {isFiltering(filter) && <button className="btn-ghost" onClick={() => { setActiveView(""); onChange(EMPTY_FILTER); }}>Clear</button>}
+      {isFiltering(filter) && <button className="pill !border-transparent !bg-transparent" onClick={() => { setActiveView(""); onChange(EMPTY_FILTER); }}><Icon name="close" size={14} />Clear</button>}
 
       <div className="ml-auto flex items-center gap-2">
-        <select className="input w-40" aria-label="Saved views" value={activeView}
+        <select className={`pill max-w-48 cursor-pointer outline-none ${activeView ? "!border-secondary-container !bg-secondary-container !text-on-secondary-container" : "!text-on-surface"}`} aria-label="Saved views" value={activeView}
           onChange={(e) => { const v = views.find((x) => x.id === e.target.value); setActiveView(e.target.value); onChange(v ? { ...EMPTY_FILTER, ...v.config } : EMPTY_FILTER); }}>
-          <option value="">Saved views…</option>
+          <option value="">Saved views</option>
           {views.map((v) => <option key={v.id} value={v.id}>{v.name}{v.shared ? " (shared)" : ""}</option>)}
         </select>
         {selected && (selected.ownerId === currentUserId || isAdmin) && (
-          <button className="btn-danger" onClick={() => confirm(`Delete view "${selected.name}"?`) && (onDeleteView(selected.id), setActiveView(""))}>Delete view</button>
+          <button className="pill !text-error" onClick={() => confirm(`Delete view "${selected.name}"?`) && (onDeleteView(selected.id), setActiveView(""))}>Delete view</button>
         )}
         {canSave && isFiltering(filter) && !selected && (
-          <button className="btn-ghost" onClick={() => {
+          <button className="pill" onClick={() => {
             const name = window.prompt("Name this view")?.trim();
             if (!name) return;
             onSave(name, window.confirm("Share this view with the whole team?\n\nOK = shared, Cancel = only me"));
-          }}>Save view</button>
+          }}><Icon name="bookmark" size={14} />Save view</button>
         )}
       </div>
     </div>

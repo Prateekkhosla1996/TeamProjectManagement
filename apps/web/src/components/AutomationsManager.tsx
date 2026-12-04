@@ -57,7 +57,7 @@ export default function AutomationsManager({ list, members, onClose, onChange }:
           ))}
         </ul>
 
-        <form className="mt-4 space-y-3 border-t border-slate-100 pt-4" onSubmit={(e) => {
+        <form className="mt-4 space-y-3 border-t border-outline-variant pt-4" onSubmit={(e) => {
           e.preventDefault();
           if (!name.trim()) return setError("Give the automation a name");
           run(() => api.createAutomation(list.list.id, {

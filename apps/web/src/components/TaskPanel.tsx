@@ -6,6 +6,7 @@ import { api } from "../api";
 import { useAuth } from "../auth";
 import Comments from "./Comments";
 import { TagField, TagsManager } from "./Tags";
+import { Icon } from "./shared";
 import { ActivitySection, AttachmentsSection, DependenciesSection, DocsSection, FieldsSection, ScheduleSection, TimeSection } from "./TaskExtras";
 
 interface Props {
@@ -32,6 +33,7 @@ export default function TaskPanel({ taskId, wid, statuses, canEdit, onClose, onC
   const [error, setError] = useState("");
   const [sub, setSub] = useState("");
   const [item, setItem] = useState("");
+  const [tab, setTab] = useState<"subtasks" | "checklist" | "time" | "files" | "fields">("subtasks");
   const [manageTags, setManageTags] = useState(false);
   const task = detail.data?.task;
 
@@ -60,29 +62,39 @@ export default function TaskPanel({ taskId, wid, statuses, canEdit, onClose, onC
   const delItem = useMutation({ mutationFn: (id: string) => api.deleteChecklist(id), onSuccess: done, onError: fail });
   const del = useMutation({ mutationFn: () => api.deleteTask(taskId), onSuccess: () => { onChange(); onClose(); }, onError: fail });
 
-  if (detail.isLoading || !task) return <aside className="fixed inset-0 z-30 w-full bg-white p-6 text-slate-500 lg:static lg:z-auto lg:w-[28rem] lg:shrink-0 lg:border-l lg:border-slate-200">Loading…</aside>;
+  if (detail.isLoading || !task) return <aside className="fixed inset-0 z-30 w-full bg-surface-container-lowest p-6 text-slate-500 lg:static lg:z-auto lg:w-[26rem] lg:shrink-0 lg:border-l lg:border-outline-variant">Loading…</aside>;
   const d = detail.data!;
   const ro = !canEdit;
   const toggleAssignee = (id: string) =>
     patch.mutate({ assigneeIds: task.assigneeIds.includes(id) ? task.assigneeIds.filter((x) => x !== id) : [...task.assigneeIds, id] });
   const checkDone = d.checklist.filter((c) => c.done).length;
 
+  const label = "mb-1 block text-label-sm text-on-surface-variant";
+  const TABS = [
+    { id: "subtasks", label: "Subtasks", count: d.subtasks.length ? `${task.subtaskDone}/${task.subtaskCount}` : "" },
+    { id: "checklist", label: "Checklist", count: d.checklist.length ? `${checkDone}/${d.checklist.length}` : "" },
+    { id: "time", label: "Time", count: "" },
+    { id: "files", label: "Files", count: d.attachments.length + d.docs.length ? String(d.attachments.length + d.docs.length) : "" },
+    { id: "fields", label: "Fields", count: "" },
+  ] as const;
+
   return (
-    <aside className="fixed inset-0 z-30 flex w-full flex-col overflow-y-auto bg-white lg:static lg:z-auto lg:w-[28rem] lg:shrink-0 lg:border-l lg:border-slate-200" aria-label="Task details">
-      <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3">
+    <aside className="fixed inset-0 z-30 flex w-full flex-col overflow-y-auto bg-surface-container-lowest lg:static lg:z-auto lg:w-[26rem] lg:shrink-0 lg:border-l lg:border-outline-variant" aria-label="Task details">
+      <div className="flex items-center justify-between gap-2 px-4 pt-3">
         {task.parentId
-          ? <button className="text-sm text-indigo-600 hover:underline" onClick={() => setParams({ task: task.parentId! })}>← Parent task</button>
-          : <span className="text-xs uppercase tracking-wide text-slate-500">Task</span>}
-        <button className="btn-ghost" onClick={onClose} aria-label="Close panel">✕</button>
+          ? <button className="inline-flex items-center gap-1 text-xs font-medium text-secondary hover:underline pointer-coarse:min-h-11" onClick={() => setParams({ task: task.parentId! })}><Icon name="arrow_back" size={14} />Parent task</button>
+          : <span className="truncate text-xs font-medium text-on-surface-variant">{listQ.data?.list.name ?? "Task"}</span>}
+        <button className="btn-ghost !px-2" onClick={onClose} aria-label="Close panel"><Icon name="close" size={18} /></button>
       </div>
 
-      <div className="space-y-5 p-5">
-        {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
-        <input className="w-full rounded border border-transparent px-1 py-1 text-lg font-semibold outline-none hover:border-slate-200 focus:border-indigo-500" value={title} readOnly={ro}
-          onChange={(e) => setTitle(e.target.value)} onBlur={() => title.trim() && title !== task.title && patch.mutate({ title: title.trim() })} aria-label="Title" />
+      <div className="flex flex-col gap-4 px-4 pb-6 pt-1">
+        {error && <p role="alert" className="rounded-md bg-error-container px-2 py-1.5 text-sm text-on-error-container">{error}</p>}
+        <textarea rows={1} className="field-sizing-content w-full resize-none rounded-md border border-transparent px-1 py-0.5 text-headline-md text-on-surface outline-none hover:border-outline-variant focus:border-secondary" value={title} readOnly={ro}
+          onChange={(e) => setTitle(e.target.value.replace(/\n/g, ""))} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur(); } }}
+          onBlur={() => title.trim() && title !== task.title && patch.mutate({ title: title.trim() })} aria-label="Title" />
 
-        <div className="grid grid-cols-[6rem_1fr] items-center gap-x-3 gap-y-3 text-sm">
-          <span className="text-slate-500">Status</span>
+        <div className="grid grid-cols-2 gap-3">
+          <label className="min-w-0"><span className={label}>Status</span>
           <select className="input" disabled={ro} value={task.statusId} onChange={(e) => {
             const toDone = statuses.find((s) => s.id === e.target.value)?.category === "done";
             const open = d.blockedBy.filter((b) => !b.done).length;
@@ -90,23 +102,27 @@ export default function TaskPanel({ taskId, wid, statuses, canEdit, onClose, onC
             patch.mutate({ statusId: e.target.value });
           }}>
             {statuses.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-          </select>
-          <span className="text-slate-500">Priority</span>
+          </select></label>
+          <label className="min-w-0"><span className={label}>Priority</span>
           <select className="input" disabled={ro} value={task.priority} onChange={(e) => patch.mutate({ priority: e.target.value })}>
             {PRIORITIES.map((p) => <option key={p} value={p}>{p[0].toUpperCase() + p.slice(1)}</option>)}
-          </select>
-          <span className="text-slate-500">Start date</span>
-          <input type="date" className="input" disabled={ro} value={task.startDate ?? ""} onChange={(e) => patch.mutate({ startDate: e.target.value || null })} />
-          <span className="text-slate-500">Due date</span>
-          <input type="date" className="input" disabled={ro} value={task.dueDate ?? ""} onChange={(e) => patch.mutate({ dueDate: e.target.value || null })} />
+          </select></label>
+          <label className="min-w-0"><span className={label}>Start date</span>
+          <input type="date" className="input tabular-nums" disabled={ro} value={task.startDate ?? ""} onChange={(e) => patch.mutate({ startDate: e.target.value || null })} /></label>
+          <label className="min-w-0"><span className={label}>Due date</span>
+          <input type="date" className="input tabular-nums" disabled={ro} value={task.dueDate ?? ""} onChange={(e) => patch.mutate({ dueDate: e.target.value || null })} /></label>
+        </div>
+        <div className="grid grid-cols-[6rem_1fr] items-center gap-x-3 gap-y-2 text-sm empty:hidden">
           <ScheduleSection task={task} canEdit={canEdit} patch={(b) => patch.mutate(b)} />
-          <span className="self-start pt-1 text-slate-500">Assignees</span>
+        </div>
+        <div>
+          <span className={label}>Assignees</span>
           <div className="flex flex-wrap gap-1.5">
             {members.data?.members.filter((m) => m.role !== "guest").map((m) => {
               const on = task.assigneeIds.includes(m.userId);
               return (
                 <button key={m.userId} disabled={ro} aria-pressed={on} onClick={() => toggleAssignee(m.userId)}
-                  className={`chip border ${on ? "border-indigo-500 bg-indigo-100 text-indigo-800" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>{m.name}</button>
+                  className={`chip border pointer-coarse:min-h-10 ${on ? "border-secondary-container bg-secondary-container text-on-secondary-container" : "border-outline-variant bg-surface-container-lowest text-on-surface-variant hover:bg-surface-container-low"}`}>{on && <Icon name="check_circle" size={12} className="mr-1" />}{m.name}</button>
               );
             })}
           </div>
@@ -115,56 +131,81 @@ export default function TaskPanel({ taskId, wid, statuses, canEdit, onClose, onC
         <TagField wid={wid} tagIds={task.tagIds} canEdit={canEdit} onSet={(ids) => patch.mutate({ tagIds: ids })} onManage={ro ? undefined : () => setManageTags(true)} />
 
         <div>
-          <label className="mb-1 block text-sm font-medium" htmlFor="desc">Description</label>
-          <textarea id="desc" className="input min-h-28" readOnly={ro} value={desc} placeholder="Add details…" onChange={(e) => setDesc(e.target.value)}
+          <label className={label} htmlFor="desc">Description</label>
+          <textarea id="desc" className="input min-h-28 !bg-surface-container-low focus:!bg-surface-container-lowest" readOnly={ro} value={desc} placeholder="Add details…" onChange={(e) => setDesc(e.target.value)}
             onBlur={() => desc !== task.description && patch.mutate({ description: desc })} />
         </div>
 
         <div>
-          <div className="mb-1 text-sm font-medium">Subtasks {d.subtasks.length > 0 && <span className="font-normal text-slate-500">{task.subtaskDone}/{task.subtaskCount}</span>}</div>
-          <ul className="space-y-1">
-            {d.subtasks.map((s) => (
-              <li key={s.id} className="flex items-center gap-2 text-sm">
-                <input type="checkbox" disabled={ro} checked={!!s.completedAt} aria-label={`Complete ${s.title}`}
-                  onChange={(e) => {
-                    const target = e.target.checked ? statuses.find((x) => x.category === "done") : statuses.find((x) => x.category === "todo") ?? statuses[0];
-                    if (target) api.patchTask(s.id, { statusId: target.id }).then(done).catch(fail);
-                  }} />
-                <button className={`truncate text-left hover:underline ${s.completedAt ? "text-slate-400 line-through" : ""}`} onClick={() => setParams({ task: s.id })}>{s.title}</button>
-              </li>
+          <div role="tablist" aria-label="Task detail sections" className="flex gap-3 overflow-x-auto border-b border-outline-variant">
+            {TABS.map((t) => (
+              <button key={t.id} role="tab" id={`tp-tab-${t.id}`} aria-controls={`tp-panel-${t.id}`} aria-selected={tab === t.id} tabIndex={tab === t.id ? 0 : -1}
+                onClick={() => setTab(t.id)}
+                onKeyDown={(e) => {
+                  if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+                  const i = TABS.findIndex((x) => x.id === tab);
+                  const next = TABS[(i + (e.key === "ArrowRight" ? 1 : TABS.length - 1)) % TABS.length].id;
+                  setTab(next); document.getElementById(`tp-tab-${next}`)?.focus();
+                }}
+                className={`-mb-px shrink-0 border-b-2 pb-1.5 text-xs font-medium transition-colors duration-100 pointer-coarse:min-h-11 ${tab === t.id ? "border-primary text-on-surface" : "border-transparent text-on-surface-variant hover:text-on-surface"}`}>
+                {t.label}{t.count && <span className="ml-1 font-mono text-[11px] text-on-surface-variant tabular-nums">{t.count}</span>}
+              </button>
             ))}
-          </ul>
-          {!ro && <form className="mt-2" onSubmit={(e) => { e.preventDefault(); sub.trim() && addSub.mutate(sub.trim()); }}>
-            <input className="input" placeholder="+ Add subtask" value={sub} onChange={(e) => setSub(e.target.value)} />
-          </form>}
+          </div>
+          {/* Every panel stays mounted (only hidden), so pasting a screenshot still attaches it from any tab. */}
+          <div role="tabpanel" id="tp-panel-subtasks" aria-labelledby="tp-tab-subtasks" hidden={tab !== "subtasks"} className="pt-3">
+            <ul className="space-y-1">
+              {d.subtasks.map((s) => (
+                <li key={s.id} className="flex items-center gap-2 rounded-md bg-surface-container-low px-2 py-1.5 text-sm">
+                  <input type="checkbox" className="accent-primary" disabled={ro} checked={!!s.completedAt} aria-label={`Complete ${s.title}`}
+                    onChange={(e) => {
+                      const target = e.target.checked ? statuses.find((x) => x.category === "done") : statuses.find((x) => x.category === "todo") ?? statuses[0];
+                      if (target) api.patchTask(s.id, { statusId: target.id }).then(done).catch(fail);
+                    }} />
+                  <button className={`truncate text-left hover:underline ${s.completedAt ? "text-on-surface-variant line-through" : ""}`} onClick={() => setParams({ task: s.id })}>{s.title}</button>
+                </li>
+              ))}
+            </ul>
+            {!d.subtasks.length && ro && <p className="text-sm text-slate-500">No subtasks.</p>}
+            {!ro && <form className="mt-2" onSubmit={(e) => { e.preventDefault(); sub.trim() && addSub.mutate(sub.trim()); }}>
+              <input className="input" placeholder="+ Add subtask" aria-label="Add subtask" value={sub} onChange={(e) => setSub(e.target.value)} />
+            </form>}
+          </div>
+          <div role="tabpanel" id="tp-panel-checklist" aria-labelledby="tp-tab-checklist" hidden={tab !== "checklist"} className="pt-3">
+            <ul className="space-y-1">
+              {d.checklist.map((c) => (
+                <li key={c.id} className="group flex items-center gap-2 rounded-md bg-surface-container-low px-2 py-1.5 text-sm">
+                  <input type="checkbox" className="accent-primary" disabled={ro} checked={c.done} onChange={(e) => patchItem.mutate({ id: c.id, b: { done: e.target.checked } })} aria-label={c.text} />
+                  <span className={`flex-1 ${c.done ? "text-on-surface-variant line-through" : ""}`}>{c.text}</span>
+                  {!ro && <button className="invisible text-slate-500 hover:text-error group-hover:visible focus:visible pointer-coarse:visible pointer-coarse:px-2" onClick={() => delItem.mutate(c.id)} aria-label={`Delete ${c.text}`}><Icon name="close" size={14} /></button>}
+                </li>
+              ))}
+            </ul>
+            {!d.checklist.length && ro && <p className="text-sm text-slate-500">No checklist items.</p>}
+            {!ro && <form className="mt-2" onSubmit={(e) => { e.preventDefault(); item.trim() && addItem.mutate(item.trim()); }}>
+              <input className="input" placeholder="+ Add checklist item" aria-label="Add checklist item" value={item} onChange={(e) => setItem(e.target.value)} />
+            </form>}
+          </div>
+          <div role="tabpanel" id="tp-panel-time" aria-labelledby="tp-tab-time" hidden={tab !== "time"} className="pt-3">
+            <TimeSection task={task} wid={wid} canEdit={canEdit} onChange={done} fail={fail} isAdmin={isAdmin} />
+          </div>
+          <div role="tabpanel" id="tp-panel-files" aria-labelledby="tp-tab-files" hidden={tab !== "files"} className="space-y-4 pt-3">
+            <AttachmentsSection taskId={taskId} files={d.attachments} canEdit={canEdit} isAdmin={isAdmin} onChange={done} fail={fail} />
+            <DocsSection taskId={taskId} wid={wid} linked={d.docs} canEdit={canEdit} onChange={done} fail={fail} />
+          </div>
+          <div role="tabpanel" id="tp-panel-fields" aria-labelledby="tp-tab-fields" hidden={tab !== "fields"} className="space-y-4 pt-3">
+            <FieldsSection taskId={taskId} fields={listQ.data?.fields ?? []} values={d.fieldValues} members={members.data?.members ?? []} canEdit={canEdit} onChange={done} fail={fail} />
+            <DependenciesSection taskId={taskId} detail={d} candidates={listQ.data?.tasks ?? []} canEdit={canEdit} onChange={done} fail={fail} openTask={(id) => setParams({ task: id })} />
+          </div>
         </div>
 
-        <div>
-          <div className="mb-1 text-sm font-medium">Checklist {d.checklist.length > 0 && <span className="font-normal text-slate-500">{checkDone}/{d.checklist.length}</span>}</div>
-          <ul className="space-y-1">
-            {d.checklist.map((c) => (
-              <li key={c.id} className="group flex items-center gap-2 text-sm">
-                <input type="checkbox" disabled={ro} checked={c.done} onChange={(e) => patchItem.mutate({ id: c.id, b: { done: e.target.checked } })} aria-label={c.text} />
-                <span className={`flex-1 ${c.done ? "text-slate-400 line-through" : ""}`}>{c.text}</span>
-                {!ro && <button className="invisible text-slate-400 hover:text-red-600 group-hover:visible pointer-coarse:visible pointer-coarse:px-2" onClick={() => delItem.mutate(c.id)} aria-label={`Delete ${c.text}`}>✕</button>}
-              </li>
-            ))}
-          </ul>
-          {!ro && <form className="mt-2" onSubmit={(e) => { e.preventDefault(); item.trim() && addItem.mutate(item.trim()); }}>
-            <input className="input" placeholder="+ Add checklist item" value={item} onChange={(e) => setItem(e.target.value)} />
-          </form>}
+        <div className="border-t border-outline-variant pt-4">
+          <Comments taskId={taskId} members={members.data?.members ?? []} canEdit={canEdit} isAdmin={isAdmin} />
         </div>
-
-        <FieldsSection taskId={taskId} fields={listQ.data?.fields ?? []} values={d.fieldValues} members={members.data?.members ?? []} canEdit={canEdit} onChange={done} fail={fail} />
-        <DependenciesSection taskId={taskId} detail={d} candidates={listQ.data?.tasks ?? []} canEdit={canEdit} onChange={done} fail={fail} openTask={(id) => setParams({ task: id })} />
-        <AttachmentsSection taskId={taskId} files={d.attachments} canEdit={canEdit} isAdmin={isAdmin} onChange={done} fail={fail} />
-        <DocsSection taskId={taskId} wid={wid} linked={d.docs} canEdit={canEdit} onChange={done} fail={fail} />
-        <TimeSection task={task} wid={wid} canEdit={canEdit} onChange={done} fail={fail} isAdmin={isAdmin} />
-        <Comments taskId={taskId} members={members.data?.members ?? []} canEdit={canEdit} isAdmin={isAdmin} />
 
         <ActivitySection taskId={taskId} statuses={statuses} members={members.data?.members ?? []} refreshKey={task.updatedAt + d.blockedBy.length + d.checklist.length} />
 
-        {!ro && <button className="btn-danger" onClick={() => confirm("Delete this task and its subtasks?") && del.mutate()}>Delete task</button>}
+        {!ro && <button className="btn-danger self-start" onClick={() => confirm("Delete this task and its subtasks?") && del.mutate()}><Icon name="delete" />Delete task</button>}
       </div>
       {manageTags && <TagsManager wid={wid} isAdmin={isAdmin} onClose={() => setManageTags(false)} onChange={done} />}
     </aside>

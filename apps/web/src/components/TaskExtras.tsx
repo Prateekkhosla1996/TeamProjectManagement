@@ -44,7 +44,7 @@ export function FieldsSection({ taskId, fields, values, members, canEdit, onChan
   const save = (f: CustomField, v: string | null) => run(() => api.setFieldValue(taskId, f.id, v), onChange, fail);
   return (
     <div>
-      <div className="mb-1 text-sm font-medium">Fields</div>
+      <div className="mb-1 text-label-sm text-on-surface-variant">Fields</div>
       <div className="grid grid-cols-[7rem_1fr] items-center gap-x-3 gap-y-2 text-sm">
         {fields.map((f) => {
           const v = values[f.id] ?? "";
@@ -100,7 +100,7 @@ export function DependenciesSection({ taskId, detail, candidates, canEdit, onCha
   );
   return (
     <div>
-      <div className="mb-1 text-sm font-medium">Dependencies</div>
+      <div className="mb-1 text-label-sm text-on-surface-variant">Dependencies</div>
       {detail.blockedBy.length > 0 && <>
         <div className="text-xs text-slate-500">Blocked by</div>
         <ul className="mb-2 space-y-1">{detail.blockedBy.map((b) => link(b, () => run(() => api.removeDependency(taskId, b.id), onChange, fail)))}</ul>
@@ -144,7 +144,7 @@ export function TimeSection({ task, wid, canEdit, onChange, fail, isAdmin }: { t
 
   return (
     <div>
-      <div className="mb-1 flex items-center justify-between text-sm font-medium">
+      <div className="mb-1 flex items-center justify-between text-label-sm text-on-surface-variant">
         <span>Time tracked <span className="font-normal text-slate-500">{formatDuration(total)}{est ? ` of ${formatDuration(est)}` : ""}</span></span>
         {canEdit && (runningHere
           ? <button className="btn-danger" onClick={() => run(() => api.stopTimer(running!.id), refresh, fail)}>Stop <Elapsed since={running!.startedAt} /></button>
@@ -191,7 +191,7 @@ export function DocsSection({ taskId, wid, linked, canEdit, onChange, fail }: {
   if (!linked.length && !(canEdit && options.length)) return null;
   return (
     <div>
-      <div className="mb-1 text-sm font-medium">Docs</div>
+      <div className="mb-1 text-label-sm text-on-surface-variant">Docs</div>
       <ul className="mb-2 space-y-1">
         {linked.map((d) => (
           <li key={d.id} className="flex items-center gap-2 text-sm">
@@ -270,7 +270,7 @@ export function AttachmentsSection({ taskId, files, canEdit, isAdmin, onChange, 
   if (!files.length && !canEdit) return null;
   return (
     <div>
-      <div className="mb-1 text-sm font-medium">Attachments {files.length > 0 && <span className="font-normal text-slate-500">{files.length}</span>}</div>
+      <div className="mb-1 text-label-sm text-on-surface-variant">Attachments {files.length > 0 && <span className="font-normal text-slate-500">{files.length}</span>}</div>
       <ul className="space-y-2">
         {files.map((f) => (
           <li key={f.id} className="group flex items-center gap-3 text-sm">
@@ -341,7 +341,7 @@ export function ActivitySection({ taskId, statuses, members, refreshKey }: { tas
   return (
     <details className="group">
       <summary className="cursor-pointer text-sm font-medium">Activity <span className="font-normal text-slate-500">{rows.length}</span></summary>
-      <ul className="mt-2 space-y-1.5 border-l-2 border-slate-100 pl-3 text-sm">
+      <ul className="mt-2 space-y-1.5 border-l-2 border-outline-variant pl-3 text-sm">
         {rows.map((r) => <li key={r.key}><strong className="font-medium">{r.who}</strong> {r.text} <span className="text-xs text-slate-400">{WHEN(r.at)}</span></li>)}
         {rows.length === 0 && <li className="text-slate-400">No activity yet.</li>}
       </ul>
