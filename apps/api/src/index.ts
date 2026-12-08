@@ -41,6 +41,8 @@ import {
   updateMemberSchema,
   personNameSchema,
   connectConsentSchema,
+  pushSubscriptionSchema,
+  pushRemoveSchema,
   mergePersonSchema,
   forgotSchema,
   resetSchema,
@@ -83,11 +85,19 @@ import { buildEmail, buildResetEmail, emailConfigured, sendEmail, type EmailItem
 import { RESET_TTL_MINUTES, newResetToken, plausibleToken, resetExpiry, sha256Hex } from "./reset";
 import { contentDisposition, fromChunks, isBlockedName, safeName, sniffKind, toChunks } from "./attachments";
 import { groupsFor, type LiveEvent } from "./live";
+import { pushConfigured, pushToUser, runPushReminders, sendPendingPushes, vapidFor } from "./pushJobs";
+import { pushEndpointAllowed } from "./push";
 import { OTP_MAX_ATTEMPTS, OTP_MAX_RESENDS, OTP_RESEND_GAP_SEC, buildCodeEmail, hashCode, maskEmail, newChallengeId, newCode, safeEqual } from "./otp";
 
 export interface Env {
   DB: D1Database;
   JWT_SECRET: string;
+  /** Push notifications: the VAPID key pair as a JSON Web Key (secret). Without it, push is switched off. */
+  VAPID_PRIVATE_JWK?: string;
+  /** "log" (local development only): record pushes in push_log instead of sending them. */
+  PUSH_PROVIDER?: string;
+  /** Time of day (UTC, "HH:MM") from which deadline reminders are pushed. Default "03:30" (9:00 in India). */
+  PUSH_REMINDER_UTC?: string;
   /** Claude connector: storage for OAuth clients, grants and tokens (hashed). Without it, connecting is switched off. */
   OAUTH_KV?: KVNamespace;
   /** Claude connector: the OAuth helpers, put here by the provider in worker.ts for every request it passes to the app. */
@@ -117,7 +127,7 @@ export interface Env {
   /** "0" turns the emailed sign-in / sign-up code off (an escape hatch if email breaks). Otherwise it is on whenever email is set up. */
   OTP_REQUIRED?: string;
 }
-type Vars = { userId: string; wsId?: string; spaceId?: string };
+type Vars = { userId: string; wsId?: string; spaceId?: string; notified?: boolean };
 type AppCtx = Context<{ Bindings: Env; Variables: Vars }>;
 
 const RANK: Record<Role, number> = { guest: 0, member: 1, admin: 2, owner: 3 };
@@ -160,6 +170,10 @@ app.use("/api/*", async (c, next) => {
   // After any successful write, email instant-mode people about the notifications it created (off the request path).
   if (c.req.method !== "GET" && c.res.status < 400 && emailConfigured(c.env)) {
     try { c.executionCtx.waitUntil(sendPendingEmails(c.env, "instant", new URL(c.req.url).origin).catch((e) => console.error("instant email failed:", (e as Error).message))); } catch { /* no execution context (tests) */ }
+  }
+  // Push new assignments and mentions to people's devices (off the request path). The 10-minute job catches anything missed.
+  if (c.req.method !== "GET" && c.res.status < 400 && c.get("notified") && pushConfigured(c.env)) {
+    try { c.executionCtx.waitUntil(sendPendingPushes(c.env).catch((e) => console.error("push failed:", (e as Error).message))); } catch { /* no execution context (tests) */ }
   }
   // Tell everyone in the workspace (off the request path) that something changed, so their screens refresh themselves.
   if (c.req.method !== "GET" && c.res.status < 400 && c.env.HUB && c.get("wsId")) {
@@ -260,6 +274,7 @@ function watchStmts(c: AppCtx, taskId: string, userIds: string[]) {
 
 /** In-app notifications for everyone except the person who caused the event. */
 function notifyStmts(c: AppCtx, wid: string, userIds: string[], type: NotificationType, taskId: string, commentId?: string) {
+  if (userIds.length) c.set("notified", true);
   // Name-only people have no account to read an inbox, so they are skipped.
   return [...new Set(userIds)].filter((u) => u !== c.get("userId")).map((u) =>
     c.env.DB.prepare(
@@ -614,6 +629,7 @@ app.post("/api/auth/reset", async (c: AppCtx) => {
     c.env.DB.prepare("DELETE FROM password_resets WHERE user_id = ?").bind(u.id),
   ]);
   await revokeAllConnections(c.env, u.id);
+  await c.env.DB.prepare("DELETE FROM push_subscriptions WHERE user_id = ?").bind(u.id).run();
   const fresh = await c.env.DB.prepare("SELECT session_epoch FROM users WHERE id = ?").bind(u.id).first<{ session_epoch: number }>();
   const token = await signJwt({ sub: u.id, dom: domainOf(u.email), se: fresh!.session_epoch }, c.env.JWT_SECRET);
   return c.json({ token, user: { id: u.id, email: u.email, name: u.name } });
@@ -827,6 +843,7 @@ app.post("/api/me/password", async (c: AppCtx) => {
   const epoch = u.session_epoch + 1;
   await c.env.DB.prepare("UPDATE users SET password_hash = ?, session_epoch = ? WHERE id = ?").bind(await hashPassword(b.newPassword), epoch, c.get("userId")).run();
   await revokeAllConnections(c.env, c.get("userId"));
+  await c.env.DB.prepare("DELETE FROM push_subscriptions WHERE user_id = ?").bind(c.get("userId")).run();
   return c.json({ ok: true, token: await signJwt({ sub: c.get("userId"), dom: domainOf(u.email), se: epoch }, c.env.JWT_SECRET) });
 });
 
@@ -834,6 +851,8 @@ app.post("/api/me/password", async (c: AppCtx) => {
 app.post("/api/me/sign-out-everywhere", async (c: AppCtx) => {
   await c.env.DB.prepare("UPDATE users SET session_epoch = session_epoch + 1 WHERE id = ?").bind(c.get("userId")).run();
   // Connected apps stop working at once (their session epoch no longer matches); take them off the list too.
+  // Devices stop receiving pushes too, since a push shows task titles on the lock screen.
+  await c.env.DB.prepare("DELETE FROM push_subscriptions WHERE user_id = ?").bind(c.get("userId")).run();
   await revokeAllConnections(c.env, c.get("userId"));
   return c.json({ ok: true });
 });
@@ -929,6 +948,66 @@ app.post("/api/oauth/consent", async (c: AppCtx) => {
     if (isAuthorizationError(e)) throw new HTTPException(400, { message: CONNECT_EXPIRED });
     throw e;
   }
+});
+
+// ---------- push notifications ----------
+const MAX_DEVICES = 10;
+
+// The public key browsers need to subscribe, or null when push is not set up on this server.
+app.get("/api/push/config", async (c: AppCtx) => {
+  const v = await vapidFor(c.env);
+  return c.json({ publicKey: v?.publicKey ?? null });
+});
+
+// This person's devices (no endpoints or keys: those stay on the server).
+app.get("/api/push/subscriptions", async (c: AppCtx) => {
+  const { results } = await c.env.DB.prepare("SELECT id, device, created_at, last_sent_at FROM push_subscriptions WHERE user_id = ? ORDER BY created_at DESC").bind(c.get("userId")).all<any>();
+  return c.json({ devices: results.map((r) => ({ id: r.id, device: r.device, createdAt: r.created_at, lastSentAt: r.last_sent_at })) });
+});
+
+app.post("/api/push/subscriptions", async (c: AppCtx) => {
+  if (!pushConfigured(c.env)) throw new HTTPException(503, { message: "Push notifications are not set up on this server." });
+  await rateLimit(c, `pushsub:${c.get("userId")}`, 30, 3600);
+  const b = await parse(c, pushSubscriptionSchema);
+  if (!pushEndpointAllowed(b.endpoint, c.env.PUSH_PROVIDER === "log")) throw new HTTPException(400, { message: "This browser's push service is not supported." });
+  const me = c.get("userId");
+  // A device belongs to whoever turned push on last: signing in as someone else on the same browser moves it to them.
+  await c.env.DB.batch([
+    c.env.DB.prepare(
+      `INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth, device) VALUES (?,?,?,?,?,?)
+       ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth, device = excluded.device, failures = 0, created_at = datetime('now')`,
+    ).bind(uid(), me, b.endpoint, b.keys.p256dh, b.keys.auth, (b.device ?? "").slice(0, 80)),
+    // Keep the newest devices only.
+    c.env.DB.prepare(`DELETE FROM push_subscriptions WHERE user_id = ?1 AND id NOT IN (SELECT id FROM push_subscriptions WHERE user_id = ?1 ORDER BY created_at DESC LIMIT ${MAX_DEVICES})`).bind(me),
+  ]);
+  return c.json({ ok: true }, 201);
+});
+
+// Turn push off for one device: by its endpoint (from that browser) or by id (from the device list).
+app.post("/api/push/subscriptions/remove", async (c: AppCtx) => {
+  const b = await parse(c, pushRemoveSchema);
+  await c.env.DB.prepare("DELETE FROM push_subscriptions WHERE user_id = ? AND (endpoint = ? OR id = ?)").bind(c.get("userId"), b.endpoint ?? "", b.id ?? "").run();
+  return c.json({ ok: true });
+});
+
+// "Send a test notification" on the Account page.
+app.post("/api/push/test", async (c: AppCtx) => {
+  if (!pushConfigured(c.env)) throw new HTTPException(503, { message: "Push notifications are not set up on this server." });
+  await rateLimit(c, `pushtest:${c.get("userId")}`, 10, 3600);
+  const r = await pushToUser(c.env, c.get("userId"), { title: "Team PM", body: "Push notifications work on this device.", url: "/", tag: "test" }, MAX_DEVICES, "high");
+  return c.json({ sent: r.sent, failed: r.failed });
+});
+
+// Local development only: what the "log" push provider recorded for the signed-in person.
+app.get("/api/dev/pushes", async (c: AppCtx) => {
+  if (c.env.DEV_ALLOW_IP_HEADER !== "1" || c.env.PUSH_PROVIDER !== "log") throw new HTTPException(404, { message: "Not found" });
+  const { results } = await c.env.DB.prepare("SELECT title, body, url, bytes, created_at FROM push_log WHERE user_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 50").bind(c.get("userId")).all();
+  return c.json({ pushes: results });
+});
+app.post("/api/dev/push-reminders", async (c: AppCtx) => {
+  if (c.env.DEV_ALLOW_IP_HEADER !== "1" || c.env.PUSH_PROVIDER !== "log") throw new HTTPException(404, { message: "Not found" });
+  const at = c.req.query("at");
+  return c.json({ requests: await runPushReminders(c.env, at ? new Date(at) : new Date()) });
 });
 
 // The apps this person has connected, so they can see and end them from the Account page.
@@ -2530,9 +2609,15 @@ export async function sendPendingEmails(env: Env, scope: "instant" | "digest", o
   return sent;
 }
 
+/** The once-a-day job (reminders into the Inbox, email digests). Must match the first entry under "crons" in wrangler.jsonc. */
+export const DAILY_CRON = "0 6 * * *";
+
 export default {
   fetch: app.fetch,
-  scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext) {
+  scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext) {
+    // Every 10 minutes: push anything not pushed yet, and the day's deadline reminders once their time has come.
+    ctx.waitUntil((async () => { await sendPendingPushes(env); await runPushReminders(env); })().catch((e) => console.error("push job failed:", (e as Error).message)));
+    if (event.cron !== DAILY_CRON) return;
     ctx.waitUntil(
       (async () => {
         await env.DB.prepare("DELETE FROM login_codes WHERE expires_at < ?").bind(new Date(Date.now() - 3600_000).toISOString()).run();

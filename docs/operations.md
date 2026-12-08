@@ -250,6 +250,31 @@ People can use Team PM from Claude. The Worker serves a remote MCP server at `/m
 
 **Security notes.** Clients register themselves (dynamic client registration) or identify themselves by a metadata document at an https URL (CIMD, which needs the `global_fetch_strictly_public` compatibility flag; it also keeps every outgoing fetch on the public internet). PKCE S256 is required, redirect URIs must be https or a local loopback, unregistered redirects are never followed, and a replayed code revokes what it issued. The approval page is bound to the browser that started it by a `__Host-` cookie and its one-time handle, shows where access will be sent and warns when that is a local app; an app's name is self-chosen unless it has a verified domain, and the page says so. `/mcp` refuses requests that carry a foreign `Origin` and ordinary app session tokens. Task text, descriptions and comments are returned to Claude as data, and the server tells Claude to treat them that way, but a teammate could still write text meant to steer an AI; "Read only" is the cautious choice. `npm run security` attacks the connector too, and `node apps/api/scripts/connector.mjs` (56 checks, local server) walks the whole flow as Claude would.
 
+## 3f. Push notifications
+
+Pushes go straight to people's phones and computers through the browsers' own push services (Google, Mozilla, Apple, Microsoft), using the Web Push standard. Nothing extra to sign up for and no cost. Email is a separate system and is not affected.
+
+**Switch it on (once).** Push needs one key pair. From `appsapi`, make it and store it as a secret in one step, so the key never shows on screen:
+
+```powershell
+node scripts/vapid-key.mjs | npx.cmd wrangler secret put VAPID_PRIVATE_JWK
+```
+
+Until the secret exists, the Account page says push is not set up, and nothing is sent. Make the key once: a new key turns push off on every device until each person turns it on again.
+
+**What is pushed.**
+- *Assigned to you*: as soon as someone assigns a task to you, when they create it or later (also by automations). Not when you assign yourself.
+- *You were mentioned*: when someone @mentions you in a comment.
+- *Due tomorrow*, *Due today*, *Overdue*: for open tasks assigned to you. The overdue reminder is sent once, the day after the due date. Each reminder goes out once per person, from `PUSH_REMINDER_UTC` (in `wrangler.jsonc`, default `03:30` UTC = 9:00 in India). Finished tasks, archived lists and name-only people get none.
+
+Pushes are sent right after the change; a job every 10 minutes (second entry under `crons`) picks up anything missed and sends the reminders. The once-a-day job (`0 6 * * *`) still does the Inbox reminders and email digests: keep it first in the list.
+
+**Safety.** Messages are encrypted for each device (RFC 8291) and signed with the key (VAPID, RFC 8292). The server only sends to the browsers' push services, never to an address a browser gives it otherwise. A notification shows the task title and who assigned it, so: signing out on a device turns push off there, and signing out of all devices, changing or resetting the password turns it off everywhere. Someone using a shared computer takes it over when they turn push on there. Devices that stop accepting pushes are removed by themselves.
+
+**Free-plan limits.** Each run sends at most 40 pushes (the free plan allows 50 outgoing requests per run); the rest go out on the next run, 10 minutes later. Each person can have up to 10 devices.
+
+**Testing.** Locally, `PUSH_PROVIDER=log` in `.dev.vars` encrypts each push for real and records it instead of sending it; `node apps/api/scripts/push.mjs` runs 49 checks. `apps/api/test/push.test.ts` decrypts our pushes with a separate implementation and verifies the signature.
+
 ## 4. Backups and recovery
 
 - **Export (do this weekly during beta):**

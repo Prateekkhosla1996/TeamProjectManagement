@@ -52,6 +52,14 @@ export const updateMemberSchema = z.object({ role: z.enum(ROLES) });
 export const personNameSchema = z.object({ name: z.string().trim().min(1).max(80) });
 /** The answer on the "Allow this app?" page of the Claude connector. */
 export const connectConsentSchema = z.object({ handle: z.string().min(1).max(200), allow: z.boolean(), write: z.boolean().optional() });
+/** A browser's push subscription (PushSubscription.toJSON()), plus a short device label. */
+const b64urlKey = (min: number, max: number) => z.string().regex(/^[A-Za-z0-9_-]+$/).min(min).max(max);
+export const pushSubscriptionSchema = z.object({
+  endpoint: z.string().url().max(1000),
+  keys: z.object({ p256dh: b64urlKey(86, 88), auth: b64urlKey(22, 24) }),
+  device: z.string().max(80).optional(),
+});
+export const pushRemoveSchema = z.object({ endpoint: z.string().max(1000).optional(), id: z.string().max(64).optional() });
 export const mergePersonSchema = z.object({ intoUserId: z.string().min(1).max(64) });
 
 export const nameSchema = z.object({

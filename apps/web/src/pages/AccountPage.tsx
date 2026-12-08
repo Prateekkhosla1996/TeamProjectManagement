@@ -3,6 +3,7 @@ import { useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { EmailMode } from "@team-pm/shared";
 import { api } from "../api";
+import { pushState, turnOff, turnOn } from "../push";
 import { Avatar, Icon, PageHeader, timeAgo } from "../components/shared";
 import { useAuth } from "../auth";
 
@@ -88,6 +89,7 @@ export default function AccountPage() {
           <Avatar name={user?.name ?? "?"} size="md" />
           <div className="min-w-0"><div className="truncate text-sm font-medium">{user?.name}</div><div className="truncate text-xs text-on-surface-variant">{user?.email}</div></div>
         </div>
+        <PushSettings />
         <EmailSettings />
         <HelpCard />
         <ConnectedApps />
@@ -146,6 +148,61 @@ function ConnectedApps() {
               </li>
             ))}
           </ul>)}
+    </section>
+  );
+}
+
+/** Push notifications on this device: assignments, mentions and deadline reminders. */
+function PushSettings() {
+  const qc = useQueryClient();
+  const state = useQuery({ queryKey: ["push-state"], queryFn: pushState, retry: false });
+  const devices = useQuery({ queryKey: ["push-devices"], queryFn: api.pushDevices, retry: false });
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const refresh = () => { qc.invalidateQueries({ queryKey: ["push-state"] }); qc.invalidateQueries({ queryKey: ["push-devices"] }); };
+  async function run(fn: () => Promise<unknown>, ok?: string) {
+    setBusy(true); setMsg(null);
+    try { await fn(); if (ok) setMsg({ ok: true, text: ok }); } catch (e) { setMsg({ ok: false, text: (e as Error).message }); } finally { setBusy(false); refresh(); }
+  }
+  const s = state.data;
+  return (
+    <section className="rounded-panel border border-outline-variant bg-surface-container-lowest p-4">
+      <h2 className="flex items-center gap-2 font-medium"><Icon name="notifications" />Push notifications</h2>
+      <p className="mt-1 text-sm text-on-surface-variant">
+        Get a notification on this device when a task is assigned to you or someone mentions you, and a reminder the day before a task is due, on the day, and if it becomes overdue.
+      </p>
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        {state.isLoading && <span className="text-sm text-on-surface-variant">Checking this device…</span>}
+        {s === "on" && <>
+          <span className="inline-flex items-center gap-1 text-sm font-medium text-green-700"><Icon name="check_circle" />On for this device</span>
+          <button className="btn-secondary" disabled={busy} onClick={() => run(async () => { const r = await api.pushTest(); if (!r.sent) throw new Error("The test could not be delivered. Turn push off and on again."); }, "Test sent. It should appear in a few seconds.")}>Send a test</button>
+          <button className="btn-ghost" disabled={busy} onClick={() => run(turnOff, "Push notifications are off for this device.")}>Turn off</button>
+        </>}
+        {s === "off" && <button className="btn-primary" disabled={busy} onClick={() => run(turnOn, "Push notifications are on for this device.")}><Icon name="notifications" />Turn on for this device</button>}
+        {s === "denied" && <p className="text-sm text-on-surface-variant">Notifications are blocked for this site. Allow them in your browser's site settings (the icon left of the address), then reload this page.</p>}
+        {s === "needs-install" && <p className="text-sm text-on-surface-variant">On iPhone and iPad, add Team PM to your Home Screen first: tap Share, then <strong className="font-medium text-on-surface">Add to Home Screen</strong>. Open it from there and turn push on here.</p>}
+        {s === "unsupported" && <p className="text-sm text-on-surface-variant">This browser does not support push notifications.</p>}
+        {s === "off-server" && <p className="text-sm text-on-surface-variant">Push notifications are not set up on this server yet.</p>}
+        {state.isError && <p className="text-sm text-on-surface-variant">{(state.error as Error).message}</p>}
+      </div>
+      {msg && <p role={msg.ok ? "status" : "alert"} className={`mt-2 text-sm ${msg.ok ? "text-green-700" : "text-red-600"}`}>{msg.text}</p>}
+      {!!devices.data?.devices.length && (
+        <>
+          <h3 className="mt-4 text-xs font-medium uppercase tracking-wide text-on-surface-variant">Your devices with push on</h3>
+          <ul className="mt-1 divide-y divide-outline-variant rounded-panel border border-outline-variant">
+            {devices.data.devices.map((d) => (
+              <li key={d.id} className="flex items-center gap-3 px-3 py-2 text-sm">
+                <Icon name="notifications" className="text-on-surface-variant" />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-medium text-on-surface">{d.device || "Device"}</span>
+                  <span className="block text-xs text-on-surface-variant">turned on {timeAgo(d.createdAt)}{d.lastSentAt ? ` · last notified ${timeAgo(d.lastSentAt)}` : ""}</span>
+                </span>
+                <button className="btn-ghost" disabled={busy} onClick={() => run(() => api.pushUnsubscribe({ id: d.id }))}>Remove</button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
     </section>
   );
 }

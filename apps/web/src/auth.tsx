@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useState, type React
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { EmailMode, OnboardingState, User, Workspace } from "@team-pm/shared";
 import { api, getToken, setToken } from "./api";
+import { refreshSubscription, stopOnThisDevice } from "./push";
 
 interface AuthState {
   user: User | null;
@@ -21,16 +22,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [token, setTok] = useState(getToken());
   const me = useQuery({ queryKey: ["me"], queryFn: api.me, enabled: !!token });
 
-  const signOut = useCallback(() => {
+  // The session ended (expired or ended elsewhere): forget it on this device. Push stays on, for when they sign back in.
+  const clear = useCallback(() => {
     setToken(null);
     setTok(null);
     qc.clear();
   }, [qc]);
+  // Signing out on purpose also stops push on this device, so their tasks no longer show up here.
+  const signOut = useCallback(() => {
+    void stopOnThisDevice();
+    clear();
+  }, [clear]);
 
   useEffect(() => {
-    window.addEventListener("teampm:signout", signOut);
-    return () => window.removeEventListener("teampm:signout", signOut);
-  }, [signOut]);
+    window.addEventListener("teampm:signout", clear);
+    return () => window.removeEventListener("teampm:signout", clear);
+  }, [clear]);
+
+  // When someone is signed in and this browser already has push on, make sure it is on for them.
+  const userId = me.data?.user?.id;
+  useEffect(() => { if (userId) void refreshSubscription(); }, [userId]);
 
   const signIn = useCallback(async (t: string) => {
     setToken(t);

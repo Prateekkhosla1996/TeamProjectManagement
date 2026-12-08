@@ -97,7 +97,7 @@ check("test data created for workspace A (every resource type)", missing.length 
 console.log("\n--- Phase 1: outsider vs every route (A's ids, B's token) ---");
 const src = fs.readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
 const routes = [...src.matchAll(/^app\.(get|post|put|patch|delete)\("(\/api\/[^"]*)"/gm)].map((m) => ({ method: m[1].toUpperCase(), path: m[2].replace(/^\/api/, "") }))
-  .filter((r) => !/^\/(auth|me|health|dev|oauth)/.test(r.path) && !/\/invites\/:token\/accept$/.test(r.path) && !/\/live$/.test(r.path));
+  .filter((r) => !/^\/(auth|me|health|dev|oauth|push)/.test(r.path) && !/\/invites\/:token\/accept$/.test(r.path) && !/\/live$/.test(r.path));
 const typeFor = (path, name) => {
   if (name === "wid") return ids.wid;
   if (name === "userId") return ids.userId;
