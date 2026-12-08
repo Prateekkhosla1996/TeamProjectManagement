@@ -50,6 +50,8 @@ export interface InviteInfo {
 export const updateMemberSchema = z.object({ role: z.enum(ROLES) });
 /** A name-only person: someone who can be assigned work but has no account. */
 export const personNameSchema = z.object({ name: z.string().trim().min(1).max(80) });
+/** The answer on the "Allow this app?" page of the Claude connector. */
+export const connectConsentSchema = z.object({ handle: z.string().min(1).max(200), allow: z.boolean(), write: z.boolean().optional() });
 export const mergePersonSchema = z.object({ intoUserId: z.string().min(1).max(64) });
 
 export const nameSchema = z.object({

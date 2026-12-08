@@ -6,6 +6,11 @@
   "durable_objects": { "bindings": [{ "name": "HUB", "class_name": "WorkspaceHub" }] },
   "migrations": [{ "tag": "v1-live-updates", "new_sqlite_classes": ["WorkspaceHub"] }],
   "compatibility_date": "2025-09-01",
+  // Lets the Claude connector fetch client metadata documents, and keeps every outgoing fetch on the public internet.
+  "compatibility_flags": ["global_fetch_strictly_public"],
+  // Claude connector: OAuth clients, grants and tokens (stored hashed) live in a free KV namespace.
+  // No id here: Wrangler creates the namespace on the first deploy and keeps using it.
+  "kv_namespaces": [{ "binding": "OAUTH_KV" }],
   "d1_databases": [
     {
       "binding": "DB",
@@ -36,6 +41,6 @@
   "assets": {
     "directory": "../web/dist",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*"]
+    "run_worker_first": ["/api/*", "/mcp", "/mcp/*", "/authorize", "/oauth/*", "/.well-known/*"]
   }
 }

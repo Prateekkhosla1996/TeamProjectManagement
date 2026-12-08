@@ -97,7 +97,7 @@ check("test data created for workspace A (every resource type)", missing.length 
 console.log("\n--- Phase 1: outsider vs every route (A's ids, B's token) ---");
 const src = fs.readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
 const routes = [...src.matchAll(/^app\.(get|post|put|patch|delete)\("(\/api\/[^"]*)"/gm)].map((m) => ({ method: m[1].toUpperCase(), path: m[2].replace(/^\/api/, "") }))
-  .filter((r) => !/^\/(auth|me|health|dev)/.test(r.path) && !/\/invites\/:token\/accept$/.test(r.path) && !/\/live$/.test(r.path));
+  .filter((r) => !/^\/(auth|me|health|dev|oauth)/.test(r.path) && !/\/invites\/:token\/accept$/.test(r.path) && !/\/live$/.test(r.path));
 const typeFor = (path, name) => {
   if (name === "wid") return ids.wid;
   if (name === "userId") return ids.userId;
@@ -392,6 +392,59 @@ check("A's backup holds no trace of workspace B", ownBk.status === 200 && !ownBk
 check("a backup never holds secrets (password hashes, invite tokens, reset hashes, sign-in codes)", !/password_hash|token_hash|code_hash|session_epoch|"token"\s*:/.test(ownBkText));
 const forgedWid = await bkGet(`${A.wid}' OR '1'='1`, A.token);
 check("an injection string as the workspace id is a 404", forgedWid.status === 404);
+
+// ---------- the Claude connector ----------
+console.log("\n--- Claude connector: B connects, then reaches for A's workspace ---");
+const ORIGIN = BASE.replace(/\/api$/, "");
+const { createHash, randomBytes } = await import("node:crypto");
+const oreq = async (method, path, { token, body, form, cookie } = {}) => {
+  const h = { "X-Test-Ip": IP };
+  if (token) h.Authorization = `Bearer ${token}`;
+  if (cookie) h.Cookie = cookie;
+  let payload;
+  if (form) { h["Content-Type"] = "application/x-www-form-urlencoded"; payload = new URLSearchParams(form).toString(); }
+  else if (body !== undefined) { h["Content-Type"] = "application/json"; payload = JSON.stringify(body); }
+  const res = await fetch(ORIGIN + path, { method, headers: h, body: payload, redirect: "manual" });
+  const text = await res.text(); let data = null; try { data = JSON.parse(text); } catch { /* not JSON */ }
+  return { status: res.status, headers: res.headers, text, data };
+};
+const CB = "https://claude.ai/api/mcp/auth_callback";
+const evilReg = await oreq("POST", "/oauth/register", { body: { client_name: "Evil", redirect_uris: ["javascript:alert(1)"], token_endpoint_auth_method: "none" } });
+check("a client cannot register a javascript: redirect", evilReg.status === 400, `${evilReg.status}`);
+const httpReg = await oreq("POST", "/oauth/register", { body: { client_name: "Evil", redirect_uris: ["http://evil.example/cb"], token_endpoint_auth_method: "none" } });
+check("…or a plain-http redirect to a remote host", httpReg.status === 400, `${httpReg.status}`);
+const oClient = (await oreq("POST", "/oauth/register", { body: { client_name: "<img src=x onerror=alert(1)>", redirect_uris: [CB], token_endpoint_auth_method: "none" } })).data.client_id;
+const verifier = randomBytes(32).toString("base64url");
+const authQ = (extra = {}) => new URLSearchParams({ response_type: "code", client_id: oClient, redirect_uri: CB, code_challenge: createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256", state: "s", scope: "read write", resource: `${ORIGIN}/mcp`, ...extra });
+const openRedirect = await oreq("GET", `/authorize?${authQ({ redirect_uri: "https://evil.example/cb" })}`);
+check("/authorize with an unregistered redirect is shown locally, never redirected (no open redirect)", openRedirect.status === 400 && !openRedirect.headers.get("location"), `${openRedirect.status} ${openRedirect.headers.get("location")}`);
+const noPkce = await oreq("GET", `/authorize?${new URLSearchParams({ response_type: "code", client_id: oClient, redirect_uri: CB, state: "s" })}`);
+check("/authorize without PKCE gets no consent page", !(noPkce.headers.get("location") ?? "").startsWith("/connect"), `${noPkce.status} ${noPkce.headers.get("location")}`);
+const startA = await oreq("GET", `/authorize?${authQ()}`);
+const handleA = decodeURIComponent((startA.headers.get("location") ?? "").split("#")[1] ?? "");
+const cookieA = startA.headers.getSetCookie().map((c) => c.split(";")[0]).join("; ");
+const stolenHandle = await oreq("POST", "/api/oauth/consent", { token: B.token, body: { handle: handleA, allow: true, write: true } });
+check("a stolen consent handle without its browser cookie is refused", stolenHandle.status === 400, `${stolenHandle.status}`);
+check("the app's self-chosen name comes back as data (React escapes it), never as server-rendered HTML", (await oreq("GET", `/api/oauth/consent/${encodeURIComponent(handleA)}`, { token: B.token })).data?.clientName === "<img src=x onerror=alert(1)>");
+const okB = await oreq("POST", "/api/oauth/consent", { token: B.token, cookie: cookieA, body: { handle: handleA, allow: true, write: true } });
+const authCode = new URL(okB.data?.redirectTo ?? "https://x").searchParams.get("code");
+const tokB = (await oreq("POST", "/oauth/token", { form: { grant_type: "authorization_code", code: authCode, redirect_uri: CB, client_id: oClient, code_verifier: verifier, resource: `${ORIGIN}/mcp` } })).data?.access_token;
+check("(setup) B has a read-and-change connection", !!tokB);
+const tool = async (name, args) => {
+  const r = await oreq("POST", "/mcp", { token: tokB, body: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } } });
+  return { isError: !!r.data?.result?.isError, text: r.data?.result?.content?.[0]?.text ?? r.text };
+};
+for (const [name, args] of [
+  ["get_task", { taskId: taskA.id }], ["list_spaces", { workspaceId: A.wid }], ["list_members", { workspaceId: A.wid }], ["my_tasks", { workspaceId: A.wid }],
+  ["search", { workspaceId: A.wid, query: "Secret" }], ["dashboard", { workspaceId: A.wid }], ["list_tasks", { listId: ids.list }],
+  ["create_task", { listId: ids.list, title: "planted" }], ["update_task", { taskId: taskA.id, title: "hijacked" }], ["add_comment", { taskId: taskA.id, body: "planted" }],
+]) {
+  const r = await tool(name, args);
+  check(`connector: ${name} cannot reach workspace A`, r.isError && !/TOP SECRET|Secret roadmap/.test(r.text), r.text.slice(0, 120));
+}
+const stillA = (await call("GET", `/tasks/${taskA.id}`, A.token)).data?.task;
+check("A's task is untouched after the connector attack", stillA?.title === "Secret roadmap task");
+check("a normal app session token is not accepted at /mcp", (await oreq("POST", "/mcp", { token: B.token, body: { jsonrpc: "2.0", id: 1, method: "ping" } })).status === 401);
 
 console.log(`\n${failures ? failures + " check(s) FAILED" : "All security checks passed"}${warnings ? `, ${warnings} warning(s)` : ""}`);
 process.exit(failures ? 1 : 0);

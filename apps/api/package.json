@@ -13,6 +13,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@cloudflare/workers-oauth-provider": "1.4.1",
     "@team-pm/shared": "*",
     "hono": "^4.6.0",
     "zod": "^4.6.7"

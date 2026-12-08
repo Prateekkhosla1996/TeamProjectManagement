@@ -234,6 +234,22 @@ Checked and found sound: every route has a permission check for the right worksp
 - The session token lives in the browser's local storage, as is usual for an app like this. The Content-Security-Policy (scripts from this site only) is what protects it.
 - Ordinary writes by signed-in people (creating tasks, comments) are not rate limited; uploads, imports, sign-in, reset and email are. A malicious insider could use up the free database quota.
 
+## 3e. Claude connector (MCP)
+
+People can use Team PM from Claude. The Worker serves a remote MCP server at `/mcp`, protected by OAuth 2.1 through Cloudflare's `@cloudflare/workers-oauth-provider` library (`apps/api/src/worker.ts` and `apps/api/src/mcp.ts`).
+
+**Connecting (each person).** In Claude: Settings, Connectors, **Add custom connector**, address `https://team-pm.team-pm-api.workers.dev/mcp` (also shown, with a Copy button, under Account, Connected apps). Claude opens Team PM; the person signs in as usual (company address and emailed code included), sees which app is asking and where access goes, and picks **Read only** or **Read and change**. On Team and Enterprise plans an owner of the Claude organisation may have to add the connector first. In Claude Code: `claude mcp add --transport http team-pm https://team-pm.team-pm-api.workers.dev/mcp`, then `/mcp` to sign in.
+
+**What it can do.** Read: list workspaces, spaces and lists, members, my tasks, search, list tasks, get a task with its comments, the dashboard. Change (only with "Read and change"): create a task, update a task (title, description, status by name, priority, dates, assignees), add a comment. It cannot delete anything, change settings, members, roles or automations, or upload files.
+
+**Same rules as the app.** Every tool calls the normal API as the person who connected, with a two-minute session token minted inside the Worker. Roles, guest scoping, archived work, validation, rate limits, the activity log and live updates all apply, and changes are recorded as that person. The connector adds its own limit of 600 tool calls an hour per person.
+
+**Ending a connection.** Account, Connected apps, **Disconnect** stops it at once. "Sign out of all devices", changing a password and resetting it also end every connection (the grant carries the person's session epoch, checked on every call, and the grants are revoked). Connecting the same app again replaces the earlier connection. Access tokens last an hour and are refreshed by the client; a connection unused for 30 days ends, and every connection ends after 90 days. Removing someone from a workspace removes the connector's access to it with theirs.
+
+**Storage.** Clients, grants and tokens live in a free KV namespace bound as `OAUTH_KV`; tokens and codes are stored only as hashes. The first deploy creates the namespace (`wrangler.jsonc` lists the binding without an id). The daily cron job also deletes expired entries. Without the binding, `/authorize` and Connected apps answer 503 and the rest of the app works as before.
+
+**Security notes.** Clients register themselves (dynamic client registration) or identify themselves by a metadata document at an https URL (CIMD, which needs the `global_fetch_strictly_public` compatibility flag; it also keeps every outgoing fetch on the public internet). PKCE S256 is required, redirect URIs must be https or a local loopback, unregistered redirects are never followed, and a replayed code revokes what it issued. The approval page is bound to the browser that started it by a `__Host-` cookie and its one-time handle, shows where access will be sent and warns when that is a local app; an app's name is self-chosen unless it has a verified domain, and the page says so. `/mcp` refuses requests that carry a foreign `Origin` and ordinary app session tokens. Task text, descriptions and comments are returned to Claude as data, and the server tells Claude to treat them that way, but a teammate could still write text meant to steer an AI; "Read only" is the cautious choice. `npm run security` attacks the connector too, and `node apps/api/scripts/connector.mjs` (56 checks, local server) walks the whole flow as Claude would.
+
 ## 4. Backups and recovery
 
 - **Export (do this weekly during beta):**

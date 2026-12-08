@@ -1,9 +1,9 @@
 import { useState, type FormEvent } from "react";
 import { useParams } from "react-router-dom";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { EmailMode } from "@team-pm/shared";
 import { api } from "../api";
-import { Avatar, PageHeader } from "../components/shared";
+import { Avatar, Icon, PageHeader, timeAgo } from "../components/shared";
 import { useAuth } from "../auth";
 
 export const FEEDBACK_URL = "https://github.com/Prateekkhosla1996/TeamProjectManagement/issues/new";
@@ -90,6 +90,7 @@ export default function AccountPage() {
         </div>
         <EmailSettings />
         <HelpCard />
+        <ConnectedApps />
         <form onSubmit={submit} className="space-y-3 rounded-panel border border-outline-variant bg-surface-container-lowest p-4 ">
           <h2 className="font-medium">Change password</h2>
           <label className="block text-sm">Current password
@@ -111,5 +112,40 @@ export default function AccountPage() {
         </div>
       </div>
     </div>
+  );
+}
+
+/** Apps connected through the Claude connector (OAuth), with a way to end each one. */
+function ConnectedApps() {
+  const qc = useQueryClient();
+  const q = useQuery({ queryKey: ["connections"], queryFn: api.connections, retry: false });
+  const end = useMutation({ mutationFn: api.disconnect, onSuccess: () => qc.invalidateQueries({ queryKey: ["connections"] }) });
+  const mcpUrl = `${location.origin}/mcp`;
+  return (
+    <section className="rounded-panel border border-outline-variant bg-surface-container-lowest p-4">
+      <h2 className="font-medium">Connected apps</h2>
+      <p className="mt-1 text-sm text-on-surface-variant">
+        Use Team PM from Claude: in Claude, open Settings, Connectors, choose <strong className="font-medium text-on-surface">Add custom connector</strong> and paste this address, then sign in here and choose what it may do.
+      </p>
+      <div className="mt-2 flex gap-2">
+        <input className="input font-mono text-xs" readOnly value={mcpUrl} onFocus={(e) => e.target.select()} aria-label="Connector address" />
+        <button className="btn-secondary" onClick={() => navigator.clipboard.writeText(mcpUrl)}><Icon name="content_copy" />Copy</button>
+      </div>
+      {q.isError && <p className="mt-3 text-sm text-on-surface-variant">{(q.error as Error).message}</p>}
+      {q.data && (q.data.connections.length === 0
+        ? <p className="mt-3 text-sm text-on-surface-variant">No apps are connected.</p>
+        : <ul className="mt-3 divide-y divide-outline-variant rounded-panel border border-outline-variant">
+            {q.data.connections.map((c) => (
+              <li key={c.id} className="flex items-center gap-3 px-3 py-2 text-sm">
+                <Icon name="link" className="text-on-surface-variant" />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-medium text-on-surface">{c.name}</span>
+                  <span className="block text-xs text-on-surface-variant">{c.canChange ? "Read and change" : "Read only"} · connected {timeAgo(c.connectedAt)}</span>
+                </span>
+                <button className="btn-ghost" disabled={end.isPending} onClick={() => confirm(`Disconnect ${c.name}? It will stop working at once.`) && end.mutate(c.id)}><Icon name="link_off" />Disconnect</button>
+              </li>
+            ))}
+          </ul>)}
+    </section>
   );
 }

@@ -20,6 +20,8 @@ Look and feel: the interface follows the "Relay PM" design from the team's Googl
 
 Design add-ons from the same Stitch project: Board cards show tracked time, and a hint under the board explains dragging. The Table view has a Tracked column. Calendar weeks start on Monday. On phones each list row has a short line showing status, priority, due date and subtasks. Timeline bars carry a "status · date" label, and the week zoom has week headers. The Inbox has All, Unread and Mentions tabs, the sender's avatar, a quote of the comment and the space / list it came from. My Tasks shows each task's list, a Completed section (last 7 days) and an Add task box that assigns the new task to you. The Dashboard adds an "Overdue and due soon" panel, the change against the previous 7 days, hours tracked this week and hours per person. The Docs list shows when each doc was last updated and by whom.
 
+Claude connector: people can use Team PM from Claude (ask "what's overdue for me?", "create a task in Q4 Platform Launch for Maya, due Friday", "move the SSO task to Done"). In Claude, add a custom connector with the address `https://team-pm.team-pm-api.workers.dev/mcp` (shown under Account, Connected apps), sign in to Team PM when asked, and choose **Read only** or **Read and change**. Claude acts as you, with exactly your permissions; it can read workspaces, lists, tasks, comments, members and the dashboard, and with "Read and change" create and update tasks and comment, but never delete or change settings. Disconnect it any time from Account; signing out of all devices or changing your password disconnects it too. See [docs/operations.md](docs/operations.md#3e-claude-connector-mcp).
+
 Names without an account: to assign work to someone who is not on the platform (a contractor, or a teammate who has not joined yet), click **New name** under Assignees in a task's panel, or add the name on the Members page. Any member can add or rename a name. These people can be assigned, filtered and imported by name like anyone else, but they cannot sign in, have no role, and get no notifications, reminders or email; they cannot be @mentioned. When the person joins, an admin uses **Merge into…** on the Members page to move their tasks (and any automation that assigns them) to the real account; removing a name takes it off every task. Up to 200 per workspace.
 
 Emailed sign-in code: sign-in and sign-up finish with a 6-digit code sent to the person's email (10 minutes, one use, five tries). An account is only created once the code is entered, which also proves the address is real. It is on whenever email is set up; `OTP_REQUIRED=0` turns it off if email breaks.
@@ -82,6 +84,7 @@ Checks:
 npm run typecheck
 npm test                          # unit tests (crypto)
 node apps/api/scripts/smoke.mjs   # 472 API checks; needs `npm run dev:api` running
+node apps/api/scripts/connector.mjs   # 56 checks of the Claude connector, playing Claude; needs `npm run dev:api` running
 node apps/api/scripts/smtp-test.mjs          # 20 checks of the SMTP sender against a fake mail server (see the file header for how to start the API)
 node apps/api/scripts/restrict.mjs prepare   # then restart the API with the domain rule and run `verify` (14 checks; see the file header)
 ```
