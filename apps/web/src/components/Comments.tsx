@@ -31,7 +31,7 @@ export default function Comments({ taskId, members, canEdit, isAdmin }: { taskId
     const m = /(^|\s)@([\w .'-]{0,30})$/.exec(text.slice(0, caret));
     return m ? { query: m[2].toLowerCase(), start: caret - m[2].length - 1 } : null;
   }, [text, caret]);
-  const options = trigger ? members.filter((m) => m.role !== "guest" && m.name.toLowerCase().includes(trigger.query)).slice(0, 5) : [];
+  const options = trigger ? members.filter((m) => m.role !== "guest" && !m.placeholder && m.name.toLowerCase().includes(trigger.query)).slice(0, 5) : [];
 
   const pick = (m: Member) => {
     if (!trigger) return;

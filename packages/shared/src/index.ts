@@ -48,6 +48,9 @@ export interface InviteInfo {
   token?: string;
 }
 export const updateMemberSchema = z.object({ role: z.enum(ROLES) });
+/** A name-only person: someone who can be assigned work but has no account. */
+export const personNameSchema = z.object({ name: z.string().trim().min(1).max(80) });
+export const mergePersonSchema = z.object({ intoUserId: z.string().min(1).max(64) });
 
 export const nameSchema = z.object({
   name: z.string().trim().min(1).max(100),
@@ -250,7 +253,8 @@ export interface MeResponse {
   onboarding: OnboardingState;
 }
 export interface Workspace { id: string; name: string; role: Role }
-export interface Member { userId: string; name: string; email: string; role: Role }
+/** placeholder: a name-only person (no account, cannot sign in, gets no notifications); email is then "". */
+export interface Member { userId: string; name: string; email: string; role: Role; placeholder?: boolean }
 export interface Status { id: string; listId: string; name: string; category: StatusCategory; color: string; position: number }
 export interface ListInfo { id: string; spaceId: string; name: string; position: number; archived?: boolean }
 export interface ArchivedData {

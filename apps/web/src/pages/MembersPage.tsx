@@ -67,10 +67,18 @@ export default function MembersPage() {
   };
   const setRole = useMutation({ mutationFn: (v: { id: string; role: string }) => api.setMemberRole(wid, v.id, v.role), onSuccess: reload, onError: (e: Error) => setError(e.message) });
   const remove = useMutation({ mutationFn: (id: string) => api.removeMember(wid, id), onSuccess: reload, onError: (e: Error) => setError(e.message) });
+  const accounts = members.data?.members.filter((m) => !m.placeholder) ?? [];
+  const names = members.data?.members.filter((m) => m.placeholder) ?? [];
+  const canAddNames = myRole !== undefined && myRole !== "guest";
+  const [newName, setNewName] = useState("");
+  const ok = () => { setError(""); reload(); };
+  const addName = useMutation({ mutationFn: (n: string) => api.addPerson(wid, n), onSuccess: () => { setNewName(""); ok(); }, onError: (e: Error) => setError(e.message) });
+  const rename = useMutation({ mutationFn: (v: { id: string; name: string }) => api.renamePerson(wid, v.id, v.name), onSuccess: ok, onError: (e: Error) => setError(e.message) });
+  const merge = useMutation({ mutationFn: (v: { id: string; into: string }) => api.mergePerson(wid, v.id, v.into), onSuccess: ok, onError: (e: Error) => setError(e.message) });
 
   return (
     <div className="h-full overflow-y-auto">
-      <PageHeader title="Members" badge={members.data ? `${members.data.members.length} active` : undefined} />
+      <PageHeader title="Members" badge={members.data ? `${accounts.length} active` : undefined} />
       <div className="flex max-w-3xl flex-col gap-4 p-3 sm:p-5">
       {error && <p role="alert" className="rounded-md bg-error-container px-3 py-2 text-sm text-on-error-container">{error}</p>}
       {resetFor && (
@@ -85,7 +93,7 @@ export default function MembersPage() {
         </div>
       )}
       <section aria-label="Workspace members" className="overflow-hidden rounded-panel border border-outline-variant bg-surface-container-lowest">
-        {members.data?.members.map((m) => (
+        {accounts.map((m) => (
           <Fragment key={m.userId}>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-outline-variant px-3 py-3 last:border-0 sm:px-4">
             <Avatar name={m.name} size="md" />
@@ -129,6 +137,37 @@ export default function MembersPage() {
           </Fragment>
         ))}
       </section>
+      {(names.length > 0 || canAddNames) && (
+        <section aria-labelledby="names-heading" className="rounded-panel border border-outline-variant bg-surface-container-lowest">
+          <div className="border-b border-outline-variant p-4">
+            <h2 id="names-heading" className="text-title-md text-on-surface">Names without an account</h2>
+            <p className="mt-1 text-sm text-on-surface-variant">People you can assign work to before they join (or who never will). They can't sign in and get no notifications or email. When someone joins, merge their name into their account to hand over their tasks.</p>
+            {canAddNames && (
+              <form className="mt-3 flex gap-2" onSubmit={(e) => { e.preventDefault(); if (newName.trim()) addName.mutate(newName.trim()); }}>
+                <input className="input" maxLength={80} placeholder="Name, e.g. Alex (contractor)" aria-label="New name" value={newName} onChange={(e) => setNewName(e.target.value)} />
+                <button className="btn-primary" disabled={!newName.trim() || addName.isPending}><Icon name="add" />Add name</button>
+              </form>
+            )}
+          </div>
+          {names.map((m) => (
+            <div key={m.userId} className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-outline-variant px-3 py-3 last:border-0 sm:px-4">
+              <Avatar name={m.name} size="md" />
+              <div className="min-w-0 flex-1"><div className="truncate text-sm font-medium text-on-surface">{m.name}</div><div className="text-xs text-on-surface-variant">Name only</div></div>
+              {canAddNames && <button className="btn-ghost" aria-label={`Rename ${m.name}`} onClick={() => { const n = prompt(`Rename ${m.name} to:`, m.name)?.trim(); if (n && n !== m.name) rename.mutate({ id: m.userId, name: n }); }}>Rename</button>}
+              {isAdmin && (
+                <select className="input !w-auto" value="" aria-label={`Merge ${m.name} into a member`} onChange={(e) => {
+                  const into = accounts.find((a) => a.userId === e.target.value);
+                  if (into && confirm(`Merge "${m.name}" into ${into.name}?\n\nEverything assigned to ${m.name} moves to ${into.name}, and the name is removed. This cannot be undone.`)) merge.mutate({ id: m.userId, into: into.userId });
+                }}>
+                  <option value="">Merge into…</option>
+                  {accounts.filter((a) => a.role !== "guest").map((a) => <option key={a.userId} value={a.userId}>{a.name}</option>)}
+                </select>
+              )}
+              {isAdmin && <button className="btn-danger" onClick={() => confirm(`Remove ${m.name}? They are taken off every task they are assigned to.`) && remove.mutate(m.userId)}>Remove</button>}
+            </div>
+          ))}
+        </section>
+      )}
       {isAdmin && (
         <section aria-labelledby="invite-heading" className="rounded-panel border border-outline-variant bg-surface-container-lowest p-4">
           <h2 id="invite-heading" className="mb-3 text-title-md text-on-surface">Invite a teammate</h2>

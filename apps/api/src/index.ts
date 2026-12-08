@@ -39,6 +39,8 @@ import {
   patchTaskSchema,
   registerSchema,
   updateMemberSchema,
+  personNameSchema,
+  mergePersonSchema,
   forgotSchema,
   resetSchema,
   domainPolicyMessage,
@@ -68,6 +70,7 @@ import {
   type BackupSection,
   type OtpChallenge,
   type ImportResult,
+  type Member,
   type InviteInfo,
   type EmailMode,
   type Role,
@@ -250,9 +253,12 @@ function watchStmts(c: AppCtx, taskId: string, userIds: string[]) {
 
 /** In-app notifications for everyone except the person who caused the event. */
 function notifyStmts(c: AppCtx, wid: string, userIds: string[], type: NotificationType, taskId: string, commentId?: string) {
+  // Name-only people have no account to read an inbox, so they are skipped.
   return [...new Set(userIds)].filter((u) => u !== c.get("userId")).map((u) =>
-    c.env.DB.prepare("INSERT INTO notifications (id, user_id, workspace_id, type, task_id, comment_id, actor_id) VALUES (?,?,?,?,?,?,?)")
-      .bind(uid(), u, wid, type, taskId, commentId ?? null, c.get("userId")),
+    c.env.DB.prepare(
+      `INSERT INTO notifications (id, user_id, workspace_id, type, task_id, comment_id, actor_id)
+       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7 WHERE EXISTS (SELECT 1 FROM users WHERE id = ?2 AND placeholder = 0)`,
+    ).bind(uid(), u, wid, type, taskId, commentId ?? null, c.get("userId")),
   );
 }
 
@@ -828,7 +834,9 @@ app.post("/api/workspaces/:wid/members/:userId/reset-link", async (c: AppCtx) =>
   const role = await need(c, wid, "admin");
   await rateLimit(c, `resetlink:${c.get("userId")}`, 20, 3600);
   if (target === c.get("userId")) throw new HTTPException(400, { message: "Use Account, Change password for your own password." });
-  const m = await one<{ role: Role }>(c, "SELECT role FROM memberships WHERE workspace_id = ? AND user_id = ?", wid, target);
+  const m = await one<{ role: Role; placeholder: number }>(c, "SELECT m.role, u.placeholder FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = ? AND m.user_id = ?", wid, target);
+  // A reset link would turn a name into a sign-in; a real person joins through an invite and is then merged instead.
+  if (m.placeholder) throw new HTTPException(400, { message: "This name has no account. Invite the person, then merge the name into their account." });
   if (RANK[m.role] >= RANK.admin && role !== "owner") throw new HTTPException(403, { message: "Only the owner can reset an admin's or owner's password." });
   const token = await issueResetToken(c.env, target, c.get("userId"));
   await logActivity(c, wid, "member", target, "reset_link_created").run();
@@ -856,17 +864,96 @@ app.get("/api/workspaces/:wid/members", async (c: AppCtx) => {
   const wid = param(c, "wid");
   const role = await need(c, wid);
   const { results } = await c.env.DB.prepare(
-    "SELECT u.id AS userId, u.name, u.email, m.role FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = ? ORDER BY u.name",
+    "SELECT u.id AS userId, u.name, u.email, m.role, u.placeholder FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = ? ORDER BY u.name",
   ).bind(wid).all<any>();
   // Guests can see names (to read assignees) but not other people's email addresses.
-  return c.json({ members: role === "guest" ? results.map((m) => ({ ...m, email: m.userId === c.get("userId") ? m.email : "" })) : results });
+  const members: Member[] = results.map((m) => ({
+    userId: m.userId, name: m.name, role: m.role, placeholder: !!m.placeholder,
+    email: m.placeholder || (role === "guest" && m.userId !== c.get("userId")) ? "" : m.email,
+  }));
+  return c.json({ members });
+});
+
+// ---------- name-only people (assignees without an account) ----------
+const MAX_PLACEHOLDERS = 200;
+
+async function placeholderIn(c: AppCtx, wid: string, userId: string) {
+  const p = await c.env.DB.prepare(
+    "SELECT u.id, u.name FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = ? AND m.user_id = ? AND u.placeholder = 1",
+  ).bind(wid, userId).first<{ id: string; name: string }>();
+  if (!p) throw new HTTPException(404, { message: "No such name-only person" });
+  return p;
+}
+
+async function nameTaken(c: AppCtx, wid: string, name: string, except = "") {
+  const r = await c.env.DB.prepare(
+    "SELECT 1 AS x FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = ? AND lower(u.name) = lower(?) AND u.id != ?",
+  ).bind(wid, name, except).first();
+  if (r) throw new HTTPException(409, { message: `Someone called "${name}" is already in this workspace.` });
+}
+
+// Any member can add a name so work can be assigned to someone who has no account yet.
+app.post("/api/workspaces/:wid/people", async (c: AppCtx) => {
+  const wid = param(c, "wid");
+  await need(c, wid, "member");
+  await rateLimit(c, `people:${c.get("userId")}`, 60, 3600);
+  const { name } = await parse(c, personNameSchema);
+  await nameTaken(c, wid, name);
+  const count = await one<{ n: number }>(c,
+    "SELECT count(*) AS n FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = ? AND u.placeholder = 1", wid);
+  if (count.n >= MAX_PLACEHOLDERS) throw new HTTPException(400, { message: `A workspace can have up to ${MAX_PLACEHOLDERS} name-only people.` });
+  const id = uid();
+  // "placeholder:<id>" is not an email address, so it can never be typed into sign-in, sign-up or password reset,
+  // and "!" is not a password hash, so it never verifies.
+  await c.env.DB.batch([
+    c.env.DB.prepare("INSERT INTO users (id, email, name, password_hash, placeholder) VALUES (?,?,?,?,1)").bind(id, `placeholder:${id}`, name, "!"),
+    c.env.DB.prepare("INSERT INTO memberships (workspace_id, user_id, role) VALUES (?,?,'member')").bind(wid, id),
+    logActivity(c, wid, "member", id, "placeholder_added", { name }),
+  ]);
+  const member: Member = { userId: id, name, email: "", role: "member", placeholder: true };
+  return c.json(member, 201);
+});
+
+app.patch("/api/workspaces/:wid/people/:userId", async (c: AppCtx) => {
+  const wid = param(c, "wid"), target = param(c, "userId");
+  await need(c, wid, "member");
+  const p = await placeholderIn(c, wid, target);
+  const { name } = await parse(c, personNameSchema);
+  await nameTaken(c, wid, name, target);
+  await c.env.DB.batch([
+    c.env.DB.prepare("UPDATE users SET name = ? WHERE id = ? AND placeholder = 1").bind(name, target),
+    logActivity(c, wid, "member", target, "placeholder_renamed", { from: p.name, to: name }),
+  ]);
+  return c.json({ ok: true });
+});
+
+// When the person joins for real, an admin hands everything assigned to the name over to their account.
+app.post("/api/workspaces/:wid/people/:userId/merge", async (c: AppCtx) => {
+  const wid = param(c, "wid"), target = param(c, "userId");
+  await need(c, wid, "admin");
+  const p = await placeholderIn(c, wid, target);
+  const { intoUserId } = await parse(c, mergePersonSchema);
+  const into = await c.env.DB.prepare(
+    "SELECT u.id FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = ? AND m.user_id = ? AND u.placeholder = 0 AND m.role != 'guest'",
+  ).bind(wid, intoUserId).first();
+  if (!into) throw new HTTPException(400, { message: "Choose a member or admin with an account." });
+  const mine = "SELECT id FROM tasks WHERE workspace_id = ?3";
+  await c.env.DB.batch([
+    c.env.DB.prepare(`INSERT OR IGNORE INTO task_assignees (task_id, user_id) SELECT task_id, ?2 FROM task_assignees WHERE user_id = ?1 AND task_id IN (${mine})`).bind(target, intoUserId, wid),
+    c.env.DB.prepare(`INSERT OR IGNORE INTO task_watchers (task_id, user_id) SELECT task_id, ?2 FROM task_watchers WHERE user_id = ?1 AND task_id IN (${mine})`).bind(target, intoUserId, wid),
+    c.env.DB.prepare("UPDATE automations SET action_value = ?2 WHERE action_type = 'assign_user' AND action_value = ?1 AND workspace_id = ?3").bind(target, intoUserId, wid),
+    c.env.DB.prepare("DELETE FROM users WHERE id = ? AND placeholder = 1").bind(target),
+    logActivity(c, wid, "member", target, "placeholder_merged", { name: p.name, into: intoUserId }),
+  ]);
+  return c.json({ ok: true });
 });
 
 app.patch("/api/workspaces/:wid/members/:userId", async (c: AppCtx) => {
   const wid = param(c, "wid"), target = param(c, "userId");
   const role = await need(c, wid, "admin");
   const { role: newRole } = await parse(c, updateMemberSchema);
-  const current = await one<{ role: Role }>(c, "SELECT role FROM memberships WHERE workspace_id = ? AND user_id = ?", wid, target);
+  const current = await one<{ role: Role; placeholder: number }>(c, "SELECT m.role, u.placeholder FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = ? AND m.user_id = ?", wid, target);
+  if (current.placeholder) throw new HTTPException(400, { message: "A name without an account has no role." });
   if (current.role === "owner" || newRole === "owner") throw new HTTPException(400, { message: "Ownership cannot be changed here" });
   if (role !== "owner" && RANK[newRole] >= RANK.admin) throw new HTTPException(403, { message: "Only the owner can grant admin" });
   // Peers cannot demote or lock out each other: changing an admin is the owner's call.
@@ -887,6 +974,8 @@ app.delete("/api/workspaces/:wid/members/:userId", async (c: AppCtx) => {
   await c.env.DB.batch([
     c.env.DB.prepare("DELETE FROM task_assignees WHERE user_id = ? AND task_id IN (SELECT id FROM tasks WHERE workspace_id = ?)").bind(target, wid),
     c.env.DB.prepare("DELETE FROM memberships WHERE workspace_id = ? AND user_id = ?").bind(wid, target),
+    // A name-only person belongs to this workspace alone, so removing them removes them entirely.
+    c.env.DB.prepare("DELETE FROM users WHERE id = ? AND placeholder = 1").bind(target),
     logActivity(c, wid, "member", target, "removed"),
   ]);
   return c.json({ ok: true });
@@ -2252,7 +2341,8 @@ export async function runReminders(env: Env) {
   const base = `INSERT OR IGNORE INTO notifications (id, user_id, workspace_id, type, task_id, actor_id, dedupe_key)
     SELECT lower(hex(randomblob(16))), ta.user_id, t.workspace_id, ?, t.id, NULL, ? || ':' || t.id || ':' || ta.user_id
     FROM tasks t JOIN task_assignees ta ON ta.task_id = t.id JOIN statuses s ON s.id = t.status_id AND s.category != 'done'
-    JOIN lists rl ON rl.id = t.list_id AND rl.archived_at IS NULL`; // archived work should not send reminders
+    JOIN lists rl ON rl.id = t.list_id AND rl.archived_at IS NULL
+    JOIN users ru ON ru.id = ta.user_id AND ru.placeholder = 0`; // archived work and name-only people get no reminders
   await env.DB.batch([
     env.DB.prepare(`${base} WHERE t.due_date >= ? AND t.due_date <= ?`).bind("due_soon", "due_soon", today, tomorrow),
     env.DB.prepare(`${base} WHERE t.due_date < ?`).bind("overdue", "overdue", today),

@@ -35,6 +35,7 @@ export default function TaskPanel({ taskId, wid, statuses, canEdit, onClose, onC
   const [item, setItem] = useState("");
   const [tab, setTab] = useState<"subtasks" | "checklist" | "time" | "files" | "fields">("subtasks");
   const [manageTags, setManageTags] = useState(false);
+  const [newName, setNewName] = useState<string | null>(null);
   const task = detail.data?.task;
 
   // Adopt changes from teammates, but never overwrite words this person is in the middle of typing.
@@ -61,6 +62,17 @@ export default function TaskPanel({ taskId, wid, statuses, canEdit, onClose, onC
   const patchItem = useMutation({ mutationFn: (v: { id: string; b: object }) => api.patchChecklist(v.id, v.b), onSuccess: done, onError: fail });
   const delItem = useMutation({ mutationFn: (id: string) => api.deleteChecklist(id), onSuccess: done, onError: fail });
   const del = useMutation({ mutationFn: () => api.deleteTask(taskId), onSuccess: () => { onChange(); onClose(); }, onError: fail });
+  // A new assignee name: reuse anyone already called that, otherwise add a name-only person, then assign them.
+  const addName = useMutation({
+    mutationFn: async (name: string) => {
+      const existing = members.data?.members.find((m) => m.role !== "guest" && m.name.trim().toLowerCase() === name.toLowerCase());
+      const id = existing?.userId ?? (await api.addPerson(wid, name)).userId;
+      const ids = task!.assigneeIds.includes(id) ? task!.assigneeIds : [...task!.assigneeIds, id];
+      await api.patchTask(taskId, { assigneeIds: ids });
+    },
+    onSuccess: () => { setNewName(null); qc.invalidateQueries({ queryKey: ["members", wid] }); done(); },
+    onError: fail,
+  });
 
   if (detail.isLoading || !task) return <aside className="fixed inset-0 z-30 w-full bg-surface-container-lowest p-6 text-slate-500 lg:static lg:z-auto lg:w-[26rem] lg:shrink-0 lg:border-l lg:border-outline-variant">Loading…</aside>;
   const d = detail.data!;
@@ -122,10 +134,21 @@ export default function TaskPanel({ taskId, wid, statuses, canEdit, onClose, onC
               const on = task.assigneeIds.includes(m.userId);
               return (
                 <button key={m.userId} disabled={ro} aria-pressed={on} onClick={() => toggleAssignee(m.userId)}
-                  className={`chip border pointer-coarse:min-h-10 ${on ? "border-secondary-container bg-secondary-container text-on-secondary-container" : "border-outline-variant bg-surface-container-lowest text-on-surface-variant hover:bg-surface-container-low"}`}>{on && <Icon name="check_circle" size={12} className="mr-1" />}{m.name}</button>
+                  title={m.placeholder ? `${m.name} (name only, no account)` : undefined}
+                  className={`chip border pointer-coarse:min-h-10 ${m.placeholder ? "border-dashed" : ""} ${on ? "border-secondary-container bg-secondary-container text-on-secondary-container" : "border-outline-variant bg-surface-container-lowest text-on-surface-variant hover:bg-surface-container-low"}`}>{on && <Icon name="check_circle" size={12} className="mr-1" />}{m.name}</button>
               );
             })}
+            {!ro && myRole !== "guest" && (newName === null
+              ? <button className="chip border border-dashed border-outline-variant text-on-surface-variant hover:bg-surface-container-low pointer-coarse:min-h-10" onClick={() => setNewName("")}
+                  title="Assign someone who does not have an account"><Icon name="add" size={12} className="mr-0.5" />New name</button>
+              : <form className="flex items-center gap-1" onSubmit={(e) => { e.preventDefault(); if (newName.trim()) addName.mutate(newName.trim()); }}>
+                  <input autoFocus className="input !h-7 !w-36 !py-0 text-xs" maxLength={80} placeholder="Name" aria-label="New assignee name" value={newName}
+                    onChange={(e) => setNewName(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); setNewName(null); } }} />
+                  <button className="btn-primary !h-7 !px-2 text-xs" disabled={!newName.trim() || addName.isPending}>Add</button>
+                  <button type="button" className="btn-ghost !h-7 !px-1.5" aria-label="Cancel" onClick={() => setNewName(null)}><Icon name="close" size={14} /></button>
+                </form>)}
           </div>
+          {newName !== null && <p className="mt-1 text-xs text-on-surface-variant">For someone without an account. They can't sign in or get notifications; an admin can merge the name into their account when they join.</p>}
         </div>
 
         <TagField wid={wid} tagIds={task.tagIds} canEdit={canEdit} onSet={(ids) => patch.mutate({ tagIds: ids })} onManage={ro ? undefined : () => setManageTags(true)} />
