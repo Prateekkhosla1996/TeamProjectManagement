@@ -115,7 +115,9 @@ export const TOOLS: Tool[] = [
     inputSchema: obj({ workspaceId: id("workspace") }, ["workspaceId"]),
     run: async (a, api) => {
       const r = await api("GET", `/workspaces/${seg(a.workspaceId, "workspace")}/my-tasks`);
-      const withList = (t: any) => ({ ...taskOut(t), list: r.listNames?.[t.listId] ?? t.listId, listId: t.listId });
+      const statusNames = new Map<string, string>(Object.entries(r.statusNames ?? {}));
+      const people = await peopleOf(api, String(a.workspaceId));
+      const withList = (t: any) => ({ ...taskOut(t, statusNames, people), list: r.listNames?.[t.listId] ?? t.listId, listId: t.listId });
       return { open: r.tasks.map(withList), completedLast7Days: r.completed.map(withList) };
     },
   },
@@ -192,16 +194,19 @@ export const TOOLS: Tool[] = [
   },
   {
     name: "update_task", title: "Update a task", write: true,
-    description: "Change a task's title, description, status, priority, dates or assignees. Only the fields you pass change.",
+    description: "Change a task's title, description, status, priority, dates or assignees, or move it to another list (listId, from list_spaces; it can be in another space). Only the fields you pass change.",
     inputSchema: obj({
       taskId: id("task"), title: str("New title", { minLength: 1, maxLength: 300 }), description: str("New description (replaces the old one)", { maxLength: 20000 }),
-      status: str("Status name, e.g. Done"), priority: PRIORITY, dueDate: DATE, startDate: DATE, assigneeIds: ASSIGNEES,
+      status: str("Status name, e.g. Done. When moving, a status of the new list."), priority: PRIORITY, dueDate: DATE, startDate: DATE, assigneeIds: ASSIGNEES,
+      listId: str("Move the task to this list (a list id from list_spaces)", { minLength: 1, maxLength: 64 }),
     }, ["taskId"]),
     run: async (a, api) => {
       const tid = seg(a.taskId, "task");
       const cur = (await api("GET", `/tasks/${tid}`)).task;
-      const l = await workspaceOfList(api, cur.listId);
       const body: Record<string, unknown> = {};
+      if (a.listId !== undefined && a.listId !== cur.listId) body.listId = seg(a.listId, "list");
+      // Statuses are looked up in the list the task ends up in.
+      const l = await workspaceOfList(api, (body.listId as string) ?? cur.listId);
       for (const k of ["title", "description", "priority", "dueDate", "startDate", "assigneeIds"]) if (a[k] !== undefined) body[k] = a[k];
       if (a.status) body.statusId = statusIdFor(l.statuses, a.status);
       if (!Object.keys(body).length) throw new ToolError("Nothing to change: pass at least one field.");

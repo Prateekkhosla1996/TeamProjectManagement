@@ -6,6 +6,7 @@ import { Elapsed } from "../components/TaskExtras";
 import { useLiveUpdates } from "../live";
 import { useIsPhone } from "../hooks";
 import ItemMenu from "../components/ItemMenu";
+import MoveDialog from "../components/MoveDialog";
 import { NavLink, Outlet, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
@@ -109,6 +110,7 @@ export default function Layout() {
       onKeyDown={(e) => { if (e.key === "Enter") commitRename(kind, id, original); if (e.key === "Escape") setRenaming(null); }}
       onBlur={() => commitRename(kind, id, original)} />
   );
+  const [movingList, setMovingList] = useState<{ id: string; name: string; spaceId: string } | null>(null);
   const archiveList = (l: { id: string; name: string }) => {
     if (confirm(`Archive the list "${l.name}"?\n\nIts tasks are hidden from everyone but nothing is deleted. An admin can restore it from Archived.`)) {
       archive.mutate({ kind: "list", id: l.id, leaving: location.pathname.includes(`/l/${l.id}`) });
@@ -134,6 +136,12 @@ export default function Layout() {
   const liveLabel = live === "live" ? "Live" : live === "connecting" ? "Connecting…" : "Reconnecting…";
 
   return (
+    <>
+    {movingList && (
+      <MoveDialog wid={wid} kind="list" what={`the list “${movingList.name}”`} currentId={movingList.spaceId}
+        onClose={() => setMovingList(null)}
+        onMove={async (to) => { await api.patchList(movingList.id, { spaceId: to }); await afterChange(); setCollapsed((c) => ({ ...c, [to]: false })); }} />
+    )}
     <div className="flex h-dvh flex-col bg-surface md:flex-row">
       <header className="flex items-center gap-1 border-b border-outline-variant bg-surface-container-lowest px-2 py-1.5 md:hidden">
         <button className="btn-ghost !px-3" aria-label="Open menu" aria-expanded={drawer} onClick={() => setDrawer(true)}><Icon name="menu" size={20} /></button>
@@ -210,7 +218,7 @@ export default function Layout() {
                   ) : (
                     <>
                       <NavLink to={`/w/${wid}/l/${l.id}`} className={(a) => link(a) + " min-w-0 flex-1"}><span className="truncate">{l.name}</span></NavLink>
-                      {canEdit && <ItemMenu label={l.name} onRename={() => setRenaming({ id: l.id, draft: l.name })} onArchive={isAdmin ? () => archiveList(l) : undefined} />}
+                      {canEdit && <ItemMenu label={l.name} onRename={() => setRenaming({ id: l.id, draft: l.name })} onMove={() => setMovingList({ id: l.id, name: l.name, spaceId: s.id })} onArchive={isAdmin ? () => archiveList(l) : undefined} />}
                     </>
                   )}
                 </div>
@@ -259,5 +267,6 @@ export default function Layout() {
       )}
       {searching && <SearchModal wid={wid} onClose={() => setSearching(false)} />}
     </div>
+    </>
   );
 }

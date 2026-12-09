@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { PRIORITIES, type Status } from "@team-pm/shared";
 import { api } from "../api";
@@ -7,6 +7,7 @@ import { useAuth } from "../auth";
 import Comments from "./Comments";
 import { TagField, TagsManager } from "./Tags";
 import { Icon } from "./shared";
+import MoveDialog from "./MoveDialog";
 import { ActivitySection, AttachmentsSection, DependenciesSection, DocsSection, FieldsSection, ScheduleSection, TimeSection } from "./TaskExtras";
 
 interface Props {
@@ -36,6 +37,10 @@ export default function TaskPanel({ taskId, wid, statuses, canEdit, onClose, onC
   const [tab, setTab] = useState<"subtasks" | "checklist" | "time" | "files" | "fields">("subtasks");
   const [manageTags, setManageTags] = useState(false);
   const [newName, setNewName] = useState<string | null>(null);
+  const [moving, setMoving] = useState(false);
+  const navigate = useNavigate();
+  const location = useLocation();
+  const tree = useQuery({ queryKey: ["tree", wid], queryFn: () => api.tree(wid) });
   const task = detail.data?.task;
 
   // Adopt changes from teammates, but never overwrite words this person is in the middle of typing.
@@ -82,6 +87,8 @@ export default function TaskPanel({ taskId, wid, statuses, canEdit, onClose, onC
   const checkDone = d.checklist.filter((c) => c.done).length;
 
   const label = "mb-1 block text-label-sm text-on-surface-variant";
+  const space = tree.data?.spaces.find((s) => s.lists.some((l) => l.id === task.listId));
+  const where = space ? `${space.name} / ${space.lists.find((l) => l.id === task.listId)!.name}` : null;
   const TABS = [
     { id: "subtasks", label: "Subtasks", count: d.subtasks.length ? `${task.subtaskDone}/${task.subtaskCount}` : "" },
     { id: "checklist", label: "Checklist", count: d.checklist.length ? `${checkDone}/${d.checklist.length}` : "" },
@@ -95,8 +102,29 @@ export default function TaskPanel({ taskId, wid, statuses, canEdit, onClose, onC
       <div className="flex items-center justify-between gap-2 px-4 pt-3">
         {task.parentId
           ? <button className="inline-flex items-center gap-1 text-xs font-medium text-secondary hover:underline pointer-coarse:min-h-11" onClick={() => setParams({ task: task.parentId! })}><Icon name="arrow_back" size={14} />Parent task</button>
-          : <span className="truncate text-xs font-medium text-on-surface-variant">{listQ.data?.list.name ?? "Task"}</span>}
-        <button className="btn-ghost !px-2" onClick={onClose} aria-label="Close panel"><Icon name="close" size={18} /></button>
+          : <span className="min-w-0 truncate text-xs font-medium text-on-surface-variant">{where ?? listQ.data?.list.name ?? "Task"}</span>}
+        <span className="flex shrink-0 items-center">
+          {!ro && <button className="btn-ghost !px-2" onClick={() => setMoving(true)} aria-label="Move to another list" title="Move to another list or space"><Icon name="drive_file_move" size={18} /><span className="hidden sm:inline">Move</span></button>}
+          <button className="btn-ghost !px-2" onClick={onClose} aria-label="Close panel"><Icon name="close" size={18} /></button>
+        </span>
+        {moving && (
+          <MoveDialog wid={wid} kind="task" what={`“${task.title}”`} currentId={task.listId}
+            note={[
+              task.parentId ? "This is a subtask: it will become a task of its own in the new list." : "",
+              task.subtaskCount ? `Its ${task.subtaskCount} subtask(s) move with it.` : "",
+              Object.keys(d.fieldValues).length ? "Custom field values stay behind, since fields belong to a list." : "",
+              "If the new list has no status with the same name, the task gets that list's first status.",
+            ].filter(Boolean).join(" ")}
+            onClose={() => setMoving(false)}
+            onMove={async (to) => {
+              await api.patchTask(taskId, { listId: to });
+              qc.invalidateQueries({ queryKey: ["list"] });
+              qc.invalidateQueries({ queryKey: ["task", taskId] });
+              onChange();
+              // On a list page, follow the task to its new list; elsewhere (My Tasks) it stays where it is.
+              if (location.pathname.includes("/l/")) navigate(`/w/${wid}/l/${to}?task=${taskId}`);
+            }} />
+        )}
       </div>
 
       <div className="flex flex-col gap-4 px-4 pb-6 pt-1">

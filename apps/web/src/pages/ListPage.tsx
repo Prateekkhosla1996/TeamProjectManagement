@@ -8,6 +8,7 @@ import TimelineView from "../components/TimelineView";
 import TableView from "../components/TableView";
 import { TagsManager } from "../components/Tags";
 import ImportDialog from "../components/ImportDialog";
+import MoveDialog from "../components/MoveDialog";
 import { useTags } from "../hooks";
 import { downloadBlob, listFileName, listToCsv } from "../exportCsv";
 import FieldsManager from "../components/FieldsManager";
@@ -35,6 +36,7 @@ type GroupBy = "status" | "assignee" | "priority";
 export default function ListPage() {
   const { wid = "", lid = "" } = useParams();
   const [params, setParams] = useSearchParams();
+  const [bulkMove, setBulkMove] = useState(false);
   const role = useRole();
   const isAdmin = role === "owner" || role === "admin";
   const qc = useQueryClient();
@@ -255,6 +257,7 @@ export default function ListPage() {
               </select>
             )}
             <input type="date" className="rounded bg-white/15 px-2 py-1" aria-label="Set due date" onChange={(e) => e.target.value && bulk({ dueDate: e.target.value })} />
+            <button className="inline-flex items-center gap-1 rounded bg-white/15 px-2 py-1 hover:bg-white/25" onClick={() => setBulkMove(true)}><Icon name="drive_file_move" size={16} />Move…</button>
             <button className="rounded bg-white/15 px-2 py-1 hover:bg-white/25" onClick={() => confirm(`Delete ${selected.size} task(s)?`) && bulk("delete")}>Delete</button>
             <button className="ml-auto underline" onClick={() => setSelected(new Set())}>Clear</button>
           </div>
@@ -303,6 +306,17 @@ export default function ListPage() {
         )}
       </section>
 
+      {bulkMove && (
+        <MoveDialog wid={wid} kind="task" what={`${selected.size} task(s)`} currentId={lid}
+          note="Subtasks move with their tasks. Custom field values stay behind, since fields belong to a list."
+          onClose={() => setBulkMove(false)}
+          onMove={async (to) => {
+            await Promise.all([...selected].map((id) => api.patchTask(id, { listId: to })));
+            setSelected(new Set());
+            if (taskId && selected.has(taskId)) openTask(null);
+            reload();
+          }} />
+      )}
       {taskId && <TaskPanel key={taskId} taskId={taskId} wid={wid} statuses={d.statuses} canEdit={canEdit} onClose={() => openTask(null)} onChange={reload} />}
       {showAutomations && <AutomationsManager list={d} members={members.data?.members ?? []} onClose={() => setShowAutomations(false)} onChange={reload} />}
       {showFields && <FieldsManager list={d} onClose={() => setShowFields(false)} onChange={reload} />}

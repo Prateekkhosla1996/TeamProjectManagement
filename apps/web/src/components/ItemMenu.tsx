@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Icon } from "./shared";
 
 /** A small "..." menu for a sidebar item. Closes on Escape, on an outside click, and after choosing something. */
-export default function ItemMenu({ label, onRename, onArchive }: { label: string; onRename?: () => void; onArchive?: () => void }) {
+export default function ItemMenu({ label, onRename, onMove, onArchive }: { label: string; onRename?: () => void; onMove?: () => void; onArchive?: () => void }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
 
@@ -15,7 +15,7 @@ export default function ItemMenu({ label, onRename, onArchive }: { label: string
     return () => { document.removeEventListener("mousedown", away); document.removeEventListener("keydown", esc, true); };
   }, [open]);
 
-  if (!onRename && !onArchive) return null;
+  if (!onRename && !onMove && !onArchive) return null;
   const pick = (fn?: () => void) => () => { setOpen(false); fn?.(); };
   return (
     <div ref={box} className="relative">
@@ -25,6 +25,7 @@ export default function ItemMenu({ label, onRename, onArchive }: { label: string
       {open && (
         <div role="menu" aria-label={`Options for ${label}`} className="absolute right-0 z-40 mt-1 w-40 overflow-hidden rounded-panel border border-outline-variant bg-surface-container-lowest py-1 text-sm shadow-lg">
           {onRename && <button role="menuitem" className="block w-full px-3 py-1.5 text-left hover:bg-slate-100 pointer-coarse:py-3" onClick={pick(onRename)}>Rename</button>}
+          {onMove && <button role="menuitem" className="block w-full px-3 py-1.5 text-left hover:bg-slate-100 pointer-coarse:py-3" onClick={pick(onMove)}>Move to space…</button>}
           {onArchive && <button role="menuitem" className="block w-full px-3 py-1.5 text-left text-red-700 hover:bg-red-50 pointer-coarse:py-3" onClick={pick(onArchive)}>Archive</button>}
         </div>
       )}

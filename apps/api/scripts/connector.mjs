@@ -155,12 +155,17 @@ check("update_task moves it by status name (any case) and assigns it", !upd.isEr
 const badStatus = await call(rw, "update_task", { taskId: tid, status: "Nope" });
 check("an unknown status lists the real ones", badStatus.isError && badStatus.text.includes(doneName), badStatus.text);
 check("update_task with nothing to change is refused", (await call(rw, "update_task", { taskId: tid })).isError);
+const sp2 = (await http("POST", `/api/workspaces/${wid}/spaces`, { token: session, body: { name: "Moved to" } })).data;
+const list2 = (await http("POST", `/api/spaces/${sp2.id}/lists`, { token: session, body: { name: "Destination" } })).data.id;
+const mv = await call(rw, "update_task", { taskId: tid, listId: list2, status: doneName.toLowerCase() });
+check("update_task moves a task to a list in another space, with a status of that list", !mv.isError && (await http("GET", `/api/tasks/${tid}`, { token: session })).data.task.listId === list2 && mv.out.updated.status === doneName, mv.text.slice(0, 300));
 const com = await call(rw, "add_comment", { taskId: tid, body: "Hello from Claude" });
 check("add_comment comments", !com.isError && com.out.commented === true, com.text);
 const got = await call(rw, "get_task", { taskId: tid });
 check("get_task shows the description and the comment", !got.isError && got.out.description === "Made by the connector test" && got.out.comments.some((c) => c.body === "Hello from Claude" && c.by === "Connie Tester"), got.text.slice(0, 400));
 const mine = await call(rw, "my_tasks", { workspaceId: wid });
 check("my_tasks finds it among things finished this week", !mine.isError && mine.out.completedLast7Days.some((t) => t.id === tid), mine.text.slice(0, 300));
+check("my_tasks shows status and assignee names, not ids", JSON.stringify(mine.out ?? {}).includes(`"status":"${doneName}"`) && JSON.stringify(mine.out ?? {}).includes("Connie Tester"), (mine.text ?? "").slice(0, 300));
 const found = await call(rw, "search", { workspaceId: wid, query: `Claude ${RUN}` });
 check("search finds it", !found.isError && found.out.results.some((r) => r.taskId === tid), found.text.slice(0, 300));
 check("dashboard answers", !(await call(rw, "dashboard", { workspaceId: wid })).isError);

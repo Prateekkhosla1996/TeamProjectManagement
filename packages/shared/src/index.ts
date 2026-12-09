@@ -67,6 +67,8 @@ export const nameSchema = z.object({
   color: z.string().max(20).optional(),
 });
 export const patchNameSchema = nameSchema.partial().extend({ archived: z.boolean().optional(), position: z.number().optional() });
+/** A list can also move to another space in the same workspace. */
+export const patchListSchema = patchNameSchema.extend({ spaceId: z.string().max(64).optional() });
 
 export const createStatusSchema = z.object({
   name: z.string().trim().min(1).max(50),

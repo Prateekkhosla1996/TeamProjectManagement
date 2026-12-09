@@ -42,6 +42,7 @@ import {
   personNameSchema,
   connectConsentSchema,
   pushSubscriptionSchema,
+  patchListSchema,
   pushRemoveSchema,
   mergePersonSchema,
   forgotSchema,
@@ -1312,10 +1313,23 @@ app.post("/api/spaces/:id/lists", async (c: AppCtx) => {
 
 app.patch("/api/lists/:id", async (c: AppCtx) => {
   const l = await one<any>(c, "SELECT * FROM lists WHERE id = ?", param(c, "id"));
-  const b = await parse(c, patchNameSchema);
+  const b = await parse(c, patchListSchema);
   await need(c, l.workspace_id, b.archived === undefined ? "member" : "admin");
   let archivedAt: string | null = l.archived_at;
   const log: D1PreparedStatement[] = [];
+  // Moving the list to another space: its tasks, statuses, fields, views and automations all go with it.
+  let spaceId: string = l.space_id;
+  let position: number = b.position ?? l.position;
+  if (b.spaceId && b.spaceId !== l.space_id) {
+    const to = await c.env.DB.prepare("SELECT id, name, workspace_id, archived_at FROM spaces WHERE id = ?").bind(b.spaceId).first<any>();
+    if (!to || to.workspace_id !== l.workspace_id) throw new HTTPException(404, { message: "Space not found" });
+    if (to.archived_at) throw new HTTPException(409, { message: "That space is archived. Restore it before moving lists into it." });
+    if (l.archived_at) throw new HTTPException(409, { message: "Restore this list before moving it." });
+    const from = await c.env.DB.prepare("SELECT name FROM spaces WHERE id = ?").bind(l.space_id).first<{ name: string }>();
+    spaceId = to.id;
+    if (b.position === undefined) position = (await c.env.DB.prepare("SELECT COALESCE(MAX(position),0)+1000 AS p FROM lists WHERE space_id = ?").bind(to.id).first<{ p: number }>())!.p;
+    log.push(logActivity(c, l.workspace_id, "list", l.id, "moved", { name: l.name, fromSpace: from?.name ?? "", toSpace: to.name }));
+  }
   if (b.archived === true && !l.archived_at) {
     archivedAt = now();
     log.push(logActivity(c, l.workspace_id, "list", l.id, "archived", { name: l.name }));
@@ -1327,7 +1341,7 @@ app.patch("/api/lists/:id", async (c: AppCtx) => {
   }
   if (b.name !== undefined && b.name !== l.name) log.push(logActivity(c, l.workspace_id, "list", l.id, "renamed", { from: l.name, to: b.name }));
   await c.env.DB.batch([
-    c.env.DB.prepare("UPDATE lists SET name = ?, position = ?, archived_at = ? WHERE id = ?").bind(b.name ?? l.name, b.position ?? l.position, archivedAt, l.id),
+    c.env.DB.prepare("UPDATE lists SET name = ?, position = ?, archived_at = ?, space_id = ? WHERE id = ?").bind(b.name ?? l.name, position, archivedAt, spaceId, l.id),
     ...log,
   ]);
   return c.json({ ok: true });
@@ -1663,6 +1677,8 @@ app.patch("/api/tasks/:id", async (c: AppCtx) => {
   const stmts: D1PreparedStatement[] = [];
   let listId = t.list_id;
   let statusId = b.statusId ?? t.status_id;
+  let parentId: string | null = t.parent_id;
+  let moved: { fromList: string; toList: string } | null = null;
 
   // Moving to another list: map status by name, else first status; carry subtasks along.
   if (b.listId && b.listId !== t.list_id) {
@@ -1670,6 +1686,10 @@ app.patch("/api/tasks/:id", async (c: AppCtx) => {
     if (target.workspace_id !== t.workspace_id) throw new HTTPException(400, { message: "Cannot move tasks between workspaces" });
     if (target.archived_at) throw new HTTPException(409, { message: "That list is archived. Restore it before moving tasks into it." });
     listId = target.id;
+    const from = await c.env.DB.prepare("SELECT name FROM lists WHERE id = ?").bind(t.list_id).first<{ name: string }>();
+    moved = { fromList: from?.name ?? "", toList: target.name };
+    // A subtask moved on its own becomes an ordinary task in its new list (subtasks are only shown under their parent).
+    parentId = null;
     const mapStatusId = async (oldStatusId: string) => {
       const m = await c.env.DB.prepare(
         "SELECT n.id FROM statuses o JOIN statuses n ON n.list_id = ? AND n.name = o.name WHERE o.id = ?",
@@ -1678,7 +1698,12 @@ app.patch("/api/tasks/:id", async (c: AppCtx) => {
       const f = await c.env.DB.prepare("SELECT id FROM statuses WHERE list_id = ? ORDER BY position LIMIT 1").bind(listId).first<{ id: string }>();
       return f!.id;
     };
-    statusId = await mapStatusId(t.status_id);
+    // A status chosen in the same request must belong to the new list; otherwise keep the status with the same name.
+    if (b.statusId) {
+      const ok = await c.env.DB.prepare("SELECT id FROM statuses WHERE id = ? AND list_id = ?").bind(b.statusId, listId).first();
+      if (!ok) throw new HTTPException(400, { message: "Invalid status for the new list" });
+      statusId = b.statusId;
+    } else statusId = await mapStatusId(t.status_id);
     const { results: kids } = await c.env.DB.prepare("SELECT id, status_id FROM tasks WHERE parent_id = ?").bind(t.id).all<any>();
     for (const k of kids) {
       stmts.push(c.env.DB.prepare("UPDATE tasks SET list_id = ?, status_id = ? WHERE id = ?").bind(listId, await mapStatusId(k.status_id), k.id));
@@ -1720,13 +1745,13 @@ app.patch("/api/tasks/:id", async (c: AppCtx) => {
   stmts.push(
     c.env.DB.prepare(
       `UPDATE tasks SET title = ?, description = ?, status_id = ?, list_id = ?, priority = ?, start_date = ?, due_date = ?,
-         position = ?, completed_at = ?, updated_at = ?, estimate_min = ?, recurrence = ? WHERE id = ?`,
+         position = ?, completed_at = ?, updated_at = ?, estimate_min = ?, recurrence = ?, parent_id = ? WHERE id = ?`,
     ).bind(
       b.title ?? t.title, b.description ?? t.description, statusId, listId, b.priority ?? t.priority,
       startDate, dueDate, b.position ?? t.position, completedAt, now(),
-      b.estimateMin === undefined ? t.estimate_min : b.estimateMin, recurrence, t.id,
+      b.estimateMin === undefined ? t.estimate_min : b.estimateMin, recurrence, parentId, t.id,
     ),
-    logActivity(c, t.workspace_id, "task", t.id, "updated", b),
+    logActivity(c, t.workspace_id, "task", t.id, "updated", moved ? { ...b, ...moved } : b),
   );
 
   // Completing a recurring task schedules the next occurrence (only on the not-done -> done transition).
@@ -1794,7 +1819,14 @@ app.get("/api/workspaces/:wid/my-tasks", async (c: AppCtx) => {
     const { results: ls } = await c.env.DB.prepare(`SELECT id, name FROM lists WHERE workspace_id = ? AND id IN (${ids.map(() => "?").join(",")})`).bind(wid, ...ids).all<{ id: string; name: string }>();
     for (const l of ls) listNames[l.id] = l.name;
   }
-  return c.json({ tasks, completed, listNames });
+  // Status names too, so callers without the lists loaded (the Claude connector) can show them.
+  const sids = [...new Set([...tasks, ...completed].map((x) => x.statusId))];
+  const statusNames: Record<string, string> = {};
+  if (sids.length) {
+    const { results: ss } = await c.env.DB.prepare(`SELECT s.id, s.name FROM statuses s JOIN lists l ON l.id = s.list_id WHERE l.workspace_id = ? AND s.id IN (${sids.map(() => "?").join(",")})`).bind(wid, ...sids).all<{ id: string; name: string }>();
+    for (const x of ss) statusNames[x.id] = x.name;
+  }
+  return c.json({ tasks, completed, listNames, statusNames });
 });
 
 // ---------- checklist ----------

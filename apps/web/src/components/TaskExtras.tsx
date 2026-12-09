@@ -328,7 +328,7 @@ export function describeEvent(action: string, detail: Record<string, unknown> | 
   if (detail.startDate !== undefined) out.push(detail.startDate ? `set the start date to ${detail.startDate}` : "cleared the start date");
   if (Array.isArray(detail.assigneeIds)) out.push(detail.assigneeIds.length ? `assigned ${(detail.assigneeIds as string[]).map((id) => names.get(id) ?? "someone").join(", ")}` : "removed all assignees");
   if (detail.description !== undefined) out.push("edited the description");
-  if (detail.listId !== undefined) out.push("moved it to another list");
+  if (detail.listId !== undefined) out.push(detail.toList ? `moved it from “${detail.fromList}” to “${detail.toList}”` : "moved it to another list");
   if (detail.recurrence !== undefined) out.push(detail.recurrence ? `made it repeat ${detail.recurrence}` : "stopped it repeating");
   if (detail.estimateMin !== undefined) out.push(detail.estimateMin ? `set the estimate to ${formatDuration(Number(detail.estimateMin) * 60)}` : "cleared the estimate");
   return out;
