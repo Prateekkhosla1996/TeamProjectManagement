@@ -7,6 +7,7 @@ import {
   MAX_AUTOMATIONS_PER_LIST,
   MAX_TEMPLATE_TASKS,
   PRIORITIES,
+  nextOccurrence,
   createAutomationSchema,
   createDocSchema,
   fromTemplateSchema,
@@ -325,7 +326,7 @@ interface TaskRow {
   priority: string; start_date: string | null; due_date: string | null; position: number;
   created_at: string; updated_at: string; completed_at: string | null;
   assignees: string | null; tags: string | null; sub_count: number; sub_done: number;
-  estimate_min: number | null; recurrence: Recurrence | null; blocked_count: number; tracked_sec: number; space_id: string; attachment_count: number;
+  estimate_min: number | null; recurrence: Recurrence | null; repeat_weekdays: string | null; repeat_monthday: number | null; blocked_count: number; tracked_sec: number; space_id: string; attachment_count: number;
 }
 const TASK_SELECT = `
   SELECT t.*,
@@ -346,23 +347,18 @@ const mapTask = (r: TaskRow) => ({
   tagIds: r.tags ? r.tags.split(",") : [],
   createdAt: r.created_at, updatedAt: r.updated_at, completedAt: r.completed_at,
   subtaskCount: r.sub_count, subtaskDone: r.sub_done,
-  estimateMin: r.estimate_min, recurrence: r.recurrence, blockedCount: r.blocked_count, trackedSec: r.tracked_sec, attachmentCount: r.attachment_count,
+  estimateMin: r.estimate_min, recurrence: r.recurrence,
+  repeatWeekdays: r.recurrence === "weekly" && r.repeat_weekdays ? r.repeat_weekdays.split(",").map(Number) : null,
+  repeatMonthDay: r.recurrence === "monthly" ? r.repeat_monthday ?? null : null,
+  blockedCount: r.blocked_count, trackedSec: r.tracked_sec, attachmentCount: r.attachment_count,
 });
 
-/** Next occurrence of a YYYY-MM-DD date for a recurring task (monthly clamps to month end). */
+/** Next occurrence of a YYYY-MM-DD date for a recurring task with no chosen days (monthly clamps to month end). */
 export function addInterval(date: string, rec: Recurrence): string {
-  const d = new Date(date + "T00:00:00Z");
-  if (rec === "daily") d.setUTCDate(d.getUTCDate() + 1);
-  else if (rec === "weekly") d.setUTCDate(d.getUTCDate() + 7);
-  else {
-    const day = d.getUTCDate();
-    const lastOfNext = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 2, 0)).getUTCDate();
-    d.setUTCDate(1);
-    d.setUTCMonth(d.getUTCMonth() + 1);
-    d.setUTCDate(Math.min(day, lastOfNext));
-  }
-  return d.toISOString().slice(0, 10);
+  return nextOccurrence(date, rec);
 }
+const daysBetween = (a: string, b: string) => Math.round((Date.parse(b + "T00:00:00Z") - Date.parse(a + "T00:00:00Z")) / 864e5);
+const shiftDate = (date: string, days: number) => new Date(Date.parse(date + "T00:00:00Z") + days * 864e5).toISOString().slice(0, 10);
 const mapStatus = (r: any) => ({ id: r.id, listId: r.list_id, name: r.name, category: r.category, color: r.color, position: r.position });
 const ATTACHMENT_SELECT = "SELECT a.*, u.name AS uploader_name FROM attachments a JOIN users u ON u.id = a.uploader_id";
 const mapAttachment = (r: any) => ({
@@ -1741,15 +1737,23 @@ app.patch("/api/tasks/:id", async (c: AppCtx) => {
   const startDate = b.startDate === undefined ? t.start_date : b.startDate;
   const recurrence = b.recurrence === undefined ? t.recurrence : b.recurrence;
   if (recurrence && !dueDate) throw new HTTPException(400, { message: "A recurring task needs a due date" });
+  // The chosen days only apply to their kind of repeat: weekdays to weekly, a day of the month to monthly.
+  let weekdays: string | null = b.repeatWeekdays === undefined ? t.repeat_weekdays : b.repeatWeekdays ? [...new Set(b.repeatWeekdays)].sort().join(",") : null;
+  let monthDay: number | null = b.repeatMonthDay === undefined ? t.repeat_monthday : b.repeatMonthDay;
+  if (recurrence !== "weekly") weekdays = null;
+  if (recurrence !== "monthly") monthDay = null;
+  if (b.repeatWeekdays && recurrence !== "weekly") throw new HTTPException(400, { message: "Weekdays can only be chosen for a weekly repeat" });
+  if (b.repeatMonthDay && recurrence !== "monthly") throw new HTTPException(400, { message: "A day of the month can only be chosen for a monthly repeat" });
+  const rule = { weekdays: weekdays ? weekdays.split(",").map(Number) : null, monthDay };
 
   stmts.push(
     c.env.DB.prepare(
       `UPDATE tasks SET title = ?, description = ?, status_id = ?, list_id = ?, priority = ?, start_date = ?, due_date = ?,
-         position = ?, completed_at = ?, updated_at = ?, estimate_min = ?, recurrence = ?, parent_id = ? WHERE id = ?`,
+         position = ?, completed_at = ?, updated_at = ?, estimate_min = ?, recurrence = ?, parent_id = ?, repeat_weekdays = ?, repeat_monthday = ? WHERE id = ?`,
     ).bind(
       b.title ?? t.title, b.description ?? t.description, statusId, listId, b.priority ?? t.priority,
       startDate, dueDate, b.position ?? t.position, completedAt, now(),
-      b.estimateMin === undefined ? t.estimate_min : b.estimateMin, recurrence, parentId, t.id,
+      b.estimateMin === undefined ? t.estimate_min : b.estimateMin, recurrence, parentId, weekdays, monthDay, t.id,
     ),
     logActivity(c, t.workspace_id, "task", t.id, "updated", moved ? { ...b, ...moved } : b),
   );
@@ -1758,16 +1762,18 @@ app.patch("/api/tasks/:id", async (c: AppCtx) => {
   let spawnedId: string | null = null;
   if (cat?.category === "done" && !t.completed_at && recurrence && dueDate && !t.parent_id) {
     spawnedId = uid();
+    const nextDue = nextOccurrence(dueDate, recurrence, rule);
     const first = await c.env.DB.prepare("SELECT id FROM statuses WHERE list_id = ? ORDER BY position LIMIT 1").bind(listId).first<{ id: string }>();
     const pos = await c.env.DB.prepare("SELECT COALESCE(MAX(position),0)+1000 AS p FROM tasks WHERE list_id = ?").bind(listId).first<{ p: number }>();
     stmts.push(
       c.env.DB.prepare(
-        `INSERT INTO tasks (id, workspace_id, list_id, title, description, status_id, priority, start_date, due_date, position, created_by, estimate_min, recurrence)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        `INSERT INTO tasks (id, workspace_id, list_id, title, description, status_id, priority, start_date, due_date, position, created_by, estimate_min, recurrence, repeat_weekdays, repeat_monthday)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       ).bind(
         spawnedId, t.workspace_id, listId, b.title ?? t.title, b.description ?? t.description, first!.id, b.priority ?? t.priority,
-        startDate ? addInterval(startDate, recurrence) : null, addInterval(dueDate, recurrence), pos!.p, c.get("userId"),
-        b.estimateMin === undefined ? t.estimate_min : b.estimateMin, recurrence,
+        // The start date keeps the same distance from the due date.
+        startDate ? shiftDate(startDate, daysBetween(dueDate, nextDue)) : null, nextDue, pos!.p, c.get("userId"),
+        b.estimateMin === undefined ? t.estimate_min : b.estimateMin, recurrence, weekdays, monthDay,
       ),
       c.env.DB.prepare("INSERT INTO task_assignees (task_id, user_id) SELECT ?, user_id FROM task_assignees WHERE task_id = ?").bind(spawnedId, t.id),
       c.env.DB.prepare("INSERT INTO task_watchers (task_id, user_id) SELECT ?, user_id FROM task_watchers WHERE task_id = ?").bind(spawnedId, t.id),

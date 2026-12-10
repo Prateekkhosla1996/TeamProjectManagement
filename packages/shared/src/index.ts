@@ -8,6 +8,53 @@ export type Priority = (typeof PRIORITIES)[number];
 
 export const RECURRENCES = ["daily", "weekly", "monthly"] as const;
 export type Recurrence = (typeof RECURRENCES)[number];
+/** Weekdays as numbers, 0 = Sunday … 6 = Saturday. */
+export const WEEKDAY_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
+/** -1 stands for "the last day of the month". */
+export const LAST_DAY_OF_MONTH = -1;
+const ordinal = (n: number) => `${n}${n % 10 === 1 && n !== 11 ? "st" : n % 10 === 2 && n !== 12 ? "nd" : n % 10 === 3 && n !== 13 ? "rd" : "th"}`;
+export const monthDayLabel = (d: number) => (d === LAST_DAY_OF_MONTH ? "the last day" : `the ${ordinal(d)}`);
+/** "daily", "weekly on Mon, Wed", "monthly on the 15th", "monthly on the last day". */
+export function describeRepeat(t: { recurrence: Recurrence | null; repeatWeekdays?: number[] | null; repeatMonthDay?: number | null }): string {
+  if (!t.recurrence) return "";
+  if (t.recurrence === "weekly" && t.repeatWeekdays?.length) return `weekly on ${[...t.repeatWeekdays].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7)).map((d) => WEEKDAY_SHORT[d]).join(", ")}`;
+  if (t.recurrence === "monthly" && t.repeatMonthDay) return `monthly on ${monthDayLabel(t.repeatMonthDay)}`;
+  return t.recurrence;
+}
+/**
+ * The next due date of a repeating task after `date` (YYYY-MM-DD):
+ *  - daily: the next day;
+ *  - weekly: the next of the chosen weekdays (or a week later if none were chosen);
+ *  - monthly: the chosen day of next month, moved to the month's last day when the month is shorter (or, if no day
+ *    was chosen, the same day as `date` next month, clamped the same way).
+ */
+export function nextOccurrence(date: string, rec: Recurrence, rule: { weekdays?: number[] | null; monthDay?: number | null } = {}): string {
+  const d = new Date(date + "T00:00:00Z");
+  if (rec === "daily") d.setUTCDate(d.getUTCDate() + 1);
+  else if (rec === "weekly") {
+    const days = new Set((rule.weekdays ?? []).filter((x) => x >= 0 && x <= 6));
+    if (!days.size) d.setUTCDate(d.getUTCDate() + 7);
+    else do d.setUTCDate(d.getUTCDate() + 1); while (!days.has(d.getUTCDay()));
+  } else {
+    const want = rule.monthDay ?? d.getUTCDate();
+    const y = d.getUTCFullYear(), m = d.getUTCMonth() + 1;
+    const last = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+    return new Date(Date.UTC(y, m, want === LAST_DAY_OF_MONTH ? last : Math.min(want, last))).toISOString().slice(0, 10);
+  }
+  return d.toISOString().slice(0, 10);
+}
+/** The first date on or after `from` that fits the rule (used to line the due date up with newly chosen days). */
+export function firstOccurrenceFrom(from: string, rec: Recurrence, rule: { weekdays?: number[] | null; monthDay?: number | null } = {}): string {
+  const d = new Date(from + "T00:00:00Z");
+  if (rec === "weekly" && rule.weekdays?.length) { while (!rule.weekdays.includes(d.getUTCDay())) d.setUTCDate(d.getUTCDate() + 1); return d.toISOString().slice(0, 10); }
+  if (rec === "monthly" && rule.monthDay) {
+    const y = d.getUTCFullYear(), m = d.getUTCMonth();
+    const last = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+    const day = rule.monthDay === LAST_DAY_OF_MONTH ? last : Math.min(rule.monthDay, last);
+    return day >= d.getUTCDate() ? new Date(Date.UTC(y, m, day)).toISOString().slice(0, 10) : nextOccurrence(new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 10), "monthly", rule);
+  }
+  return from;
+}
 
 export const STATUS_CATEGORIES = ["todo", "active", "done"] as const;
 export type StatusCategory = (typeof STATUS_CATEGORIES)[number];
@@ -108,6 +155,10 @@ export const patchTaskSchema = z.object({
   position: z.number().optional(),
   estimateMin: z.number().int().min(0).max(100_000).nullable().optional(),
   recurrence: z.enum(RECURRENCES).nullable().optional(),
+  /** Weekly tasks: the days to repeat on (0 = Sunday … 6 = Saturday). */
+  repeatWeekdays: z.array(z.number().int().min(0).max(6)).min(1).max(7).nullable().optional(),
+  /** Monthly tasks: the day of the month (1-31), or -1 for the last day. */
+  repeatMonthDay: z.number().int().min(-1).max(31).refine((n) => n !== 0, "Choose a day from 1 to 31, or the last day").nullable().optional(),
 });
 
 // ---------- v1.1: custom fields, dependencies, time, views ----------
@@ -295,6 +346,10 @@ export interface Task {
   subtaskDone: number;
   estimateMin: number | null;
   recurrence: Recurrence | null;
+  /** Weekly tasks: the days they repeat on (0 = Sunday … 6 = Saturday), or null for "a week after the due date". */
+  repeatWeekdays: number[] | null;
+  /** Monthly tasks: the day of the month they repeat on (-1 = last day), or null for "the due date's day". */
+  repeatMonthDay: number | null;
   /** Number of blocking tasks that are not done yet. */
   blockedCount: number;
   trackedSec: number;

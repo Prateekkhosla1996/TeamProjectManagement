@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { MAX_ATTACHMENTS_PER_TASK, MAX_ATTACHMENT_BYTES, RECURRENCES, formatDuration, parseDuration, type Attachment, type CustomField, type Member, type Status, type Task, type TaskDetail } from "@team-pm/shared";
+import { LAST_DAY_OF_MONTH, MAX_ATTACHMENTS_PER_TASK, MAX_ATTACHMENT_BYTES, RECURRENCES, WEEKDAY_SHORT, describeRepeat, firstOccurrenceFrom, formatDuration, monthDayLabel, nextOccurrence, type Recurrence, parseDuration, type Attachment, type CustomField, type Member, type Status, type Task, type TaskDetail } from "@team-pm/shared";
 import { api } from "../api";
 import { useAuth } from "../auth";
 
@@ -13,15 +13,8 @@ export function ScheduleSection({ task, canEdit, patch }: { task: Task; canEdit:
   useEffect(() => setEst(task.estimateMin ? formatDuration(task.estimateMin * 60) : ""), [task.estimateMin]);
   return (
     <>
-      <span className="text-slate-500">Repeats</span>
-      <div>
-        <select className="input" disabled={!canEdit} value={task.recurrence ?? ""} aria-label="Repeat"
-          onChange={(e) => patch({ recurrence: e.target.value || null })}>
-          <option value="">Does not repeat</option>
-          {RECURRENCES.map((r) => <option key={r} value={r}>{r[0].toUpperCase() + r.slice(1)}</option>)}
-        </select>
-        {!task.dueDate && <p className="mt-1 text-xs text-slate-500">Set a due date to repeat this task.</p>}
-      </div>
+      <span className="self-start pt-2 text-slate-500">Repeats</span>
+      <RepeatPicker task={task} canEdit={canEdit} patch={patch} />
       <span className="text-slate-500">Estimate</span>
       <input className="input" disabled={!canEdit} placeholder="e.g. 2h 30m" value={est} aria-label="Time estimate"
         onChange={(e) => setEst(e.target.value)}
@@ -33,6 +26,91 @@ export function ScheduleSection({ task, canEdit, patch }: { task: Task; canEdit:
           if (m !== task.estimateMin) patch({ estimateMin: m });
         }} />
     </>
+  );
+}
+
+// ---------- repeat: how often, and on which days ----------
+const localToday = () => new Date().toLocaleDateString("en-CA"); // YYYY-MM-DD in the viewer's time zone
+const weekdayOf = (iso: string) => new Date(iso + "T00:00:00Z").getUTCDay();
+const dayOf = (iso: string) => new Date(iso + "T00:00:00Z").getUTCDate();
+const nice = (iso: string) => new Date(iso + "T00:00:00Z").toLocaleDateString([], { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
+const WEEK_ORDER = [1, 2, 3, 4, 5, 6, 0]; // Monday first
+const WEEKDAY_FULL = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+function RepeatPicker({ task, canEdit, patch }: { task: Task; canEdit: boolean; patch: (b: object) => void }) {
+  const rec = task.recurrence;
+  const base = task.dueDate ?? localToday();
+  // Choosing how often fills in sensible days at once (the due date's weekday or day of the month), and sets a due
+  // date when there is none, since a repeating task needs one.
+  const chooseKind = (v: string) => {
+    if (!v) return patch({ recurrence: null });
+    const kind = v as Recurrence;
+    patch({
+      recurrence: kind,
+      ...(task.dueDate ? {} : { dueDate: base }),
+      ...(kind === "weekly" ? { repeatWeekdays: task.repeatWeekdays?.length ? task.repeatWeekdays : [weekdayOf(base)] } : {}),
+      ...(kind === "monthly" ? { repeatMonthDay: task.repeatMonthDay ?? dayOf(base) } : {}),
+    });
+  };
+  // Changing the days also moves the due date to the first matching day from today, if it no longer fits.
+  const alignDue = (rule: { weekdays?: number[]; monthDay?: number }) => {
+    const fits = task.dueDate && firstOccurrenceFrom(task.dueDate, rec!, rule) === task.dueDate;
+    return fits ? {} : { dueDate: firstOccurrenceFrom(localToday(), rec!, rule) };
+  };
+  const toggleDay = (d: number) => {
+    const cur = task.repeatWeekdays ?? [];
+    const next = cur.includes(d) ? cur.filter((x) => x !== d) : [...cur, d];
+    if (!next.length) return; // at least one day
+    patch({ repeatWeekdays: next, ...alignDue({ weekdays: next }) });
+  };
+  const pickMonthDay = (d: number) => d !== task.repeatMonthDay && patch({ repeatMonthDay: d, ...alignDue({ monthDay: d }) });
+  const following = rec && task.dueDate ? nextOccurrence(task.dueDate, rec, { weekdays: task.repeatWeekdays, monthDay: task.repeatMonthDay }) : null;
+  const cell = (on: boolean) => `grid place-items-center rounded-md text-xs tabular-nums transition-colors disabled:cursor-default ${on ? "bg-primary font-semibold text-on-primary" : "text-on-surface hover:bg-surface-container-high"}`;
+
+  return (
+    <div className="min-w-0 space-y-2">
+      <select className="input" disabled={!canEdit} value={rec ?? ""} aria-label="Repeat" onChange={(e) => chooseKind(e.target.value)}>
+        <option value="">Does not repeat</option>
+        {RECURRENCES.map((r) => <option key={r} value={r}>{r[0].toUpperCase() + r.slice(1)}</option>)}
+      </select>
+
+      {rec === "weekly" && (
+        <div role="group" aria-label="Repeat on these days" className="flex flex-wrap gap-1">
+          {WEEK_ORDER.map((d) => {
+            const on = !!task.repeatWeekdays?.includes(d);
+            return (
+              <button key={d} type="button" disabled={!canEdit} aria-pressed={on} aria-label={WEEKDAY_FULL[d]} title={WEEKDAY_FULL[d]}
+                className={`${cell(on)} h-8 min-w-10 flex-1 border ${on ? "border-primary" : "border-outline-variant"} pointer-coarse:h-11`}
+                onClick={() => toggleDay(d)}>{WEEKDAY_SHORT[d]}</button>
+            );
+          })}
+        </div>
+      )}
+
+      {rec === "monthly" && (
+        <div className="rounded-lg border border-outline-variant p-2">
+          <p className="mb-1.5 text-xs text-on-surface-variant">Day of every month</p>
+          <div role="radiogroup" aria-label="Day of the month" className="grid grid-cols-7 gap-1">
+            {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => (
+              <button key={d} type="button" role="radio" aria-checked={task.repeatMonthDay === d} disabled={!canEdit}
+                aria-label={`The ${d}${d === 1 || d === 21 || d === 31 ? "st" : d === 2 || d === 22 ? "nd" : d === 3 || d === 23 ? "rd" : "th"}`}
+                className={`${cell(task.repeatMonthDay === d)} h-8 pointer-coarse:h-10`} onClick={() => pickMonthDay(d)}>{d}</button>
+            ))}
+            <button type="button" role="radio" aria-checked={task.repeatMonthDay === LAST_DAY_OF_MONTH} disabled={!canEdit}
+              className={`${cell(task.repeatMonthDay === LAST_DAY_OF_MONTH)} col-span-4 h-8 pointer-coarse:h-10`} onClick={() => pickMonthDay(LAST_DAY_OF_MONTH)}>Last day</button>
+          </div>
+          {!!task.repeatMonthDay && task.repeatMonthDay > 28 && (
+            <p className="mt-1.5 text-xs text-on-surface-variant">In months without the {monthDayLabel(task.repeatMonthDay).replace("the ", "")}, it falls on the last day of the month.</p>
+          )}
+        </div>
+      )}
+
+      {rec && task.dueDate && (
+        <p className="text-xs text-on-surface-variant">
+          Repeats {describeRepeat(task)}. This one is due {nice(task.dueDate)}{following ? <>; when it's done, the next is due {nice(following)}.</> : "."}
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -329,7 +407,9 @@ export function describeEvent(action: string, detail: Record<string, unknown> | 
   if (Array.isArray(detail.assigneeIds)) out.push(detail.assigneeIds.length ? `assigned ${(detail.assigneeIds as string[]).map((id) => names.get(id) ?? "someone").join(", ")}` : "removed all assignees");
   if (detail.description !== undefined) out.push("edited the description");
   if (detail.listId !== undefined) out.push(detail.toList ? `moved it from “${detail.fromList}” to “${detail.toList}”` : "moved it to another list");
-  if (detail.recurrence !== undefined) out.push(detail.recurrence ? `made it repeat ${detail.recurrence}` : "stopped it repeating");
+  if (detail.recurrence !== undefined) out.push(detail.recurrence ? `made it repeat ${describeRepeat({ recurrence: detail.recurrence as Recurrence, repeatWeekdays: detail.repeatWeekdays as number[] | undefined, repeatMonthDay: detail.repeatMonthDay as number | undefined })}` : "stopped it repeating");
+  else if (Array.isArray(detail.repeatWeekdays)) out.push(`set it to repeat on ${describeRepeat({ recurrence: "weekly", repeatWeekdays: detail.repeatWeekdays as number[] }).replace("weekly on ", "")}`);
+  else if (typeof detail.repeatMonthDay === "number") out.push(`set it to repeat monthly on ${monthDayLabel(detail.repeatMonthDay)}`);
   if (detail.estimateMin !== undefined) out.push(detail.estimateMin ? `set the estimate to ${formatDuration(Number(detail.estimateMin) * 60)}` : "cleared the estimate");
   return out;
 }

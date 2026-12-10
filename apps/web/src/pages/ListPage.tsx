@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { PRIORITIES, type ListDetail, type Priority, type Task, type ViewConfig } from "@team-pm/shared";
+import { PRIORITIES, type ListDetail, type Priority, type Task, type ViewConfig, describeRepeat } from "@team-pm/shared";
 import AutomationsManager from "../components/AutomationsManager";
 import CalendarView from "../components/CalendarView";
 import TimelineView from "../components/TimelineView";
@@ -351,7 +351,7 @@ function TaskRow(p: {
         {t.subtaskCount > 0 && <span className="ml-2 hidden font-mono sm:inline text-[11px] text-slate-500 tabular-nums">{t.subtaskDone}/{t.subtaskCount}</span>}
         {t.blockedCount > 0 && <span className="chip ml-2 bg-error-container text-on-error-container" title="Waiting on other tasks">Blocked</span>}
         {t.attachmentCount > 0 && <span className="ml-2 text-xs text-slate-500" title={`${t.attachmentCount} attachment(s)`} aria-label={`${t.attachmentCount} attachments`}>{"\u{1F4CE}"} {t.attachmentCount}</span>}
-        {t.recurrence && <span className="ml-2 text-xs text-slate-500" title={`Repeats ${t.recurrence}`}>↻</span>}
+        {t.recurrence && <span className="ml-2 text-xs text-slate-500" title={`Repeats ${describeRepeat(t)}`}>↻</span>}
       </button>
       {/* Phones: one quiet line of facts under the title (status is changed from the task panel or Board). */}
       <button type="button" tabIndex={-1} aria-hidden="true" onClick={p.onOpen} className="flex basis-full items-center gap-2 pl-6 text-left text-xs text-on-surface-variant sm:hidden">
