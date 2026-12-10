@@ -1,4 +1,4 @@
-import type { OtpChallenge, InviteInfo, ImportResult, ImportRow, ArchivedData, Attachment, EmailMode, MeResponse, MyTasksResponse, OnboardingProgress, OnboardingState, ActivityItem, DashboardData, DocFull, DocSummary, TemplateInfo, TimeEntry, ViewConfig, Comment, ListDetail, Member, NotificationItem, SearchResult, SpaceNode, Tag, Task, TaskDetail, User, Workspace } from "@team-pm/shared";
+import type { OtpChallenge, InviteInfo, ImportResult, ImportRow, ArchivedData, Attachment, EmailMode, MeResponse, MyTasksResponse, OnboardingProgress, OnboardingState, ActivityItem, DashboardData, DocFull, DocSummary, TemplateInfo, TimeEntry, ViewConfig, Comment, ListDetail, Member, NotificationItem, SearchResult, SpaceNode, Tag, Task, TaskDetail, User, Workspace, AddMemberResult, InvitePreview } from "@team-pm/shared";
 
 const TOKEN_KEY = "teampm.token";
 export const getToken = () => localStorage.getItem(TOKEN_KEY);
@@ -100,6 +100,8 @@ export const api = {
   addPerson:(wid: string, name: string) => req<Member>("POST", `/workspaces/${wid}/people`, { name }),
   renamePerson: (wid: string, uid: string, name: string) => req("PATCH", `/workspaces/${wid}/people/${uid}`, { name }),
   mergePerson: (wid: string, uid: string, intoUserId: string) => req("POST", `/workspaces/${wid}/people/${uid}/merge`, { intoUserId }),
+  addMember: (wid: string, body: { email: string; name?: string; role: string }) => req<AddMemberResult>("POST", `/workspaces/${wid}/members/add`, body),
+  invitePreview: (token: string) => req<InvitePreview>("GET", `/auth/invite/${encodeURIComponent(token)}`),
   createInvite: (wid: string, role: string, singleUse = false) => req<{ token: string }>("POST", `/workspaces/${wid}/invites`, { role, singleUse }),
   invites: (wid: string) => req<{ invites: InviteInfo[] }>("GET", `/workspaces/${wid}/invites`),
   revokeInvite: (wid: string, id: number) => req("DELETE", `/workspaces/${wid}/invites/${id}`),

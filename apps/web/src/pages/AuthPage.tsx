@@ -17,6 +17,13 @@ export default function AuthPage({ mode }: { mode: "login" | "register" }) {
 
   const cfg = useQuery({ queryKey: ["auth-config"], queryFn: api.authConfig, staleTime: 5 * 60_000 });
   const domains = cfg.data?.allowedDomains ?? [];
+  // An emailed invite knows who it was sent to: show whose workspace it is and fill in their details.
+  const preview = useQuery({ queryKey: ["invite-preview", invite], queryFn: () => api.invitePreview(invite!), enabled: mode === "register" && !!invite, retry: false });
+  const lockedEmail = preview.data?.email ?? null;
+  useEffect(() => {
+    const d = preview.data;
+    if (d) setForm((f) => ({ ...f, email: d.email ?? f.email, name: f.name || d.name || "" }));
+  }, [preview.data]);
 
   // Set once the server has emailed a code; the screen then asks for it instead of the form.
   const [step, setStep] = useState<OtpChallenge | null>(null);
@@ -115,16 +122,20 @@ export default function AuthPage({ mode }: { mode: "login" | "register" }) {
     <div className="flex min-h-dvh flex-col items-center justify-center gap-6 p-4 sm:p-6"><Brand />
       <form onSubmit={submit} className="card w-full max-w-sm space-y-4 p-6">
         {cfg.data?.otp && <span className="block text-label-sm uppercase tracking-wider text-secondary">Step 1 of 2</span>}
-        <h1 className="!mt-1 text-headline-lg text-on-surface">{mode === "login" ? "Sign in" : invite ? "Join your team" : "Create your workspace"}</h1>
+        <h1 className="!mt-1 text-headline-lg text-on-surface">{mode === "login" ? "Sign in" : invite ? (preview.data ? `Join ${preview.data.workspaceName}` : "Join your team") : "Create your workspace"}</h1>
+        {preview.data && (
+          <p className="text-sm text-on-surface-variant">{preview.data.invitedBy} added you as {preview.data.role === "admin" ? "an admin" : `a ${preview.data.role}`}. Set a password to finish creating your account.</p>
+        )}
+        {preview.isError && <p role="alert" className="rounded-md bg-error-container px-2 py-1.5 text-sm text-on-error-container">{(preview.error as Error).message}. Ask whoever invited you for a new one.</p>}
         {mode === "register" && (
           <label className="block text-xs font-medium text-on-surface">Name
             <input className="input mt-1" required value={form.name} onChange={set("name")} autoComplete="name" />
           </label>
         )}
         <label className="block text-xs font-medium text-on-surface">Email
-          <input className="input mt-1" type="email" required value={form.email} onChange={set("email")} autoComplete="email"
-            placeholder={domains.length ? `you@${domains[0]}` : undefined} />
-          {domains.length > 0 && <span className="text-xs text-slate-500">Use your {domains.map((d) => `@${d}`).join(" or ")} email address</span>}
+          <input className="input mt-1 read-only:bg-surface-container-low read-only:text-on-surface-variant" type="email" required value={form.email} onChange={set("email")} autoComplete="email"
+            readOnly={mode === "register" && !!lockedEmail} placeholder={domains.length ? `you@${domains[0]}` : undefined} />
+          {mode === "register" && lockedEmail ? <span className="text-xs text-slate-500">This invite is for this address.</span> : domains.length > 0 && <span className="text-xs text-slate-500">Use your {domains.map((d) => `@${d}`).join(" or ")} email address</span>}
         </label>
         <label className="block text-xs font-medium text-on-surface">Password
           <input className="input mt-1" type="password" required minLength={mode === "register" ? 8 : 1} value={form.password}

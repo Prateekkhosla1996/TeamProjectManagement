@@ -108,6 +108,31 @@ export function buildResetEmail(o: { recipientName: string; link: string; minute
   return { subject: "Reset your Team PM password", text, html };
 }
 
+/** The "you've been added" message. It is transactional, so it is sent whether or not the person opted in to notifications.
+ *  `hasAccount` people are already in and just need to sign in; everyone else creates their account from the link. */
+export function buildInviteEmail(o: { recipientName: string | null; inviterName: string; workspaceName: string; role: string; link: string; hasAccount: boolean; days: number }): { subject: string; text: string; html: string } {
+  const hi = o.recipientName ? `Hi ${clean(o.recipientName, 60)},` : "Hi,";
+  const inviter = clean(o.inviterName, 60), ws = clean(o.workspaceName, 80);
+  const role = o.role === "admin" ? "an admin" : o.role === "guest" ? "a guest" : "a member";
+  const lead = `${inviter} has added you to ${ws} on Team PM as ${role}.`;
+  const what = o.role === "guest"
+    ? "You can see and comment on the work shared with you."
+    : "You can now see your tasks, update them, and work with the team.";
+  const action = o.hasAccount ? `Open ${ws}` : "Join and set up your account";
+  const after = o.hasAccount
+    ? "Sign in with your usual email and password."
+    : `Open the link to create your account with this email address. The link expires in ${o.days} days and works only for this address.`;
+  const text = [hi, "", lead, what, "", `${action}:`, o.link, "", after, "", "If you were not expecting this, you can ignore this email."].join("\n");
+  const html = `<!doctype html><html><body style="font-family:system-ui,-apple-system,Segoe UI,sans-serif;color:#1e293b;max-width:560px;margin:0 auto;padding:16px">
+<p>${escapeHtml(hi)}</p>
+<p><strong>${escapeHtml(inviter)}</strong> has added you to <strong>${escapeHtml(ws)}</strong> on Team PM as ${role}. ${escapeHtml(what)}</p>
+<p><a href="${escapeHtml(o.link)}" style="display:inline-block;background:#973319;color:#fff;padding:10px 16px;border-radius:6px;text-decoration:none">${escapeHtml(action)}</a></p>
+<p style="color:#64748b;font-size:13px">${escapeHtml(after)} If the button does not work, copy this address into your browser:<br>${escapeHtml(o.link)}</p>
+<p style="color:#64748b;font-size:13px">If you were not expecting this, you can ignore this email.</p>
+</body></html>`;
+  return { subject: `${inviter} added you to ${ws} on Team PM`, text, html };
+}
+
 /** Send one email. Throws on failure so the caller can retry later. */
 export async function sendEmail(env: EmailEnv, msg: OutgoingEmail): Promise<void> {
   const provider = env.EMAIL_PROVIDER;

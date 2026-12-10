@@ -27,6 +27,7 @@ import {
   type Recurrence,
   checklistItemSchema,
   createCommentSchema,
+  addMemberSchema,
   createInviteSchema,
   createStatusSchema,
   patchCommentSchema,
@@ -76,14 +77,16 @@ import {
   type OtpChallenge,
   type ImportResult,
   type Member,
+  type AddMemberResult,
   type InviteInfo,
+  type InvitePreview,
   type EmailMode,
   type Role,
 } from "@team-pm/shared";
 // Types only: the library imports "cloudflare:workers", which the unit tests (plain Node) cannot load.
 import type { OAuthHelpers } from "@cloudflare/workers-oauth-provider";
 import { hashPassword, signJwt, verifyJwt, verifyPassword } from "./crypto";
-import { buildEmail, buildResetEmail, emailConfigured, sendEmail, type EmailItem } from "./email";
+import { buildEmail, buildInviteEmail, buildResetEmail, emailConfigured, sendEmail, type EmailItem } from "./email";
 import { RESET_TTL_MINUTES, newResetToken, plausibleToken, resetExpiry, sha256Hex } from "./reset";
 import { contentDisposition, fromChunks, isBlockedName, safeName, sniffKind, toChunks } from "./attachments";
 import { groupsFor, type LiveEvent } from "./live";
@@ -414,10 +417,16 @@ function otpRequired(c: AppCtx): boolean {
 
 /** Uses up one use of an invite in a single step, so two people cannot both take the last use of a single-use link.
  *  Returns null when the link is unknown, expired, revoked or used up. */
-async function claimInvite(env: Env, token: string): Promise<{ workspace_id: string; role: Role } | null> {
+async function claimInvite(env: Env, token: string, email: string): Promise<{ workspace_id: string; role: Role } | null> {
+  // An invite sent to one address can only be used by an account with that address.
   return env.DB.prepare(
-    "UPDATE invites SET uses = uses + 1 WHERE token = ?1 AND expires_at > ?2 AND (max_uses IS NULL OR uses < max_uses) RETURNING workspace_id, role",
-  ).bind(token, now()).first<{ workspace_id: string; role: Role }>();
+    "UPDATE invites SET uses = uses + 1 WHERE token = ?1 AND expires_at > ?2 AND (max_uses IS NULL OR uses < max_uses) AND (email IS NULL OR email = ?3) RETURNING workspace_id, role",
+  ).bind(token, now(), email.toLowerCase()).first<{ workspace_id: string; role: Role }>();
+}
+/** Why an invite cannot be used by this address, if it was sent to a different one. */
+async function inviteEmailMismatch(env: Env, token: string, email: string): Promise<string | null> {
+  const r = await env.DB.prepare("SELECT email FROM invites WHERE token = ?").bind(token).first<{ email: string | null }>();
+  return r?.email && r.email !== email.toLowerCase() ? "This invite was sent to a different email address. Use the address it was sent to, or ask for a new invite." : null;
 }
 
 app.post("/api/auth/register", async (c: AppCtx) => {
@@ -436,6 +445,8 @@ app.post("/api/auth/register", async (c: AppCtx) => {
   if (otpRequired(c)) {
     // Fail early (without using the link up) if the invite is already dead, then wait for the emailed code.
     if (body.inviteToken) {
+      const mismatch = await inviteEmailMismatch(c.env, body.inviteToken, body.email);
+      if (mismatch) throw new HTTPException(403, { message: mismatch });
       const live = await c.env.DB.prepare("SELECT 1 AS x FROM invites WHERE token = ? AND expires_at > ? AND (max_uses IS NULL OR uses < max_uses)").bind(body.inviteToken, now()).first();
       if (!live) throw new HTTPException(400, { message: INVITE_DEAD });
     }
@@ -456,7 +467,9 @@ async function createAccount(c: AppCtx, a: { email: string; name: string; passwo
   const stmts = [c.env.DB.prepare("INSERT INTO users (id, email, name, password_hash) VALUES (?,?,?,?)").bind(userId, body.email, body.name, a.passwordHash)];
 
   if (body.inviteToken) {
-    const inv = await claimInvite(c.env, body.inviteToken);
+    const mismatch = await inviteEmailMismatch(c.env, body.inviteToken, body.email);
+    if (mismatch) throw new HTTPException(403, { message: mismatch });
+    const inv = await claimInvite(c.env, body.inviteToken, body.email);
     if (!inv) throw new HTTPException(400, { message: INVITE_DEAD });
     stmts.push(c.env.DB.prepare("INSERT INTO memberships (workspace_id, user_id, role) VALUES (?,?,?)").bind(inv.workspace_id, userId, inv.role));
   } else {
@@ -1203,6 +1216,78 @@ app.post("/api/workspaces/:wid/invites", async (c: AppCtx) => {
 });
 
 const MAX_OPEN_INVITES = 50;
+const EMAIL_INVITE_DAYS = 7;
+const appUrlOf = (c: AppCtx) => (c.env.APP_URL ?? new URL(c.req.url).origin).replace(/\/$/, "");
+
+// Add someone by email. The owner can add admins, members and guests; an admin can add members and guests.
+// Someone who already has an account is added at once; anyone else gets a single-use invite that only works for their
+// address. Either way they are emailed. If the email cannot be sent, the link comes back so it can be shared by hand.
+app.post("/api/workspaces/:wid/members/add", async (c: AppCtx) => {
+  const wid = param(c, "wid");
+  const viewerRole = await need(c, wid, "admin");
+  await rateLimit(c, `addmember:${c.get("userId")}`, 60, 3600);
+  const { email, name, role } = await parse(c, addMemberSchema);
+  if (role === "admin" && viewerRole !== "owner") throw new HTTPException(403, { message: "Only the owner can add an admin" });
+  requireAllowedDomain(c.env, email);
+  const ws = await one<{ name: string }>(c, "SELECT name FROM workspaces WHERE id = ?", wid);
+  const inviter = await one<{ name: string }>(c, "SELECT name FROM users WHERE id = ?", c.get("userId"));
+  const existing = await c.env.DB.prepare("SELECT id, name FROM users WHERE email = ? AND placeholder = 0").bind(email).first<{ id: string; name: string }>();
+  const appUrl = appUrlOf(c);
+  let status: AddMemberResult["status"], link: string, recipientName: string | null;
+
+  if (existing) {
+    const already = await c.env.DB.prepare("SELECT role FROM memberships WHERE workspace_id = ? AND user_id = ?").bind(wid, existing.id).first<{ role: Role }>();
+    if (already) throw new HTTPException(409, { message: `${existing.name} is already in this workspace (as ${already.role}).` });
+    await c.env.DB.batch([
+      c.env.DB.prepare("INSERT INTO memberships (workspace_id, user_id, role) VALUES (?,?,?)").bind(wid, existing.id, role),
+      // Any invites still waiting for this address are no longer needed.
+      c.env.DB.prepare("DELETE FROM invites WHERE workspace_id = ? AND email = ?").bind(wid, email),
+      logActivity(c, wid, "member", existing.id, "added", { role, email }),
+    ]);
+    status = "added"; link = `${appUrl}/w/${wid}/my`; recipientName = existing.name;
+  } else {
+    const open = await one<{ n: number }>(c, "SELECT count(*) AS n FROM invites WHERE workspace_id = ? AND expires_at > ? AND (email IS NULL OR email != ?)", wid, now(), email);
+    if (open.n >= MAX_OPEN_INVITES) throw new HTTPException(400, { message: `There are already ${MAX_OPEN_INVITES} open invites. Revoke some you no longer need.` });
+    const token = uid().replace(/-/g, "") + uid().replace(/-/g, "").slice(0, 8);
+    const expires = new Date(Date.now() + EMAIL_INVITE_DAYS * 864e5).toISOString();
+    await c.env.DB.batch([
+      // Sending again replaces the earlier invite to the same address, so only the newest link works.
+      c.env.DB.prepare("DELETE FROM invites WHERE workspace_id = ? AND email = ?").bind(wid, email),
+      c.env.DB.prepare("INSERT INTO invites (token, workspace_id, role, created_by, expires_at, max_uses, email, name) VALUES (?,?,?,?,?,1,?,?)")
+        .bind(token, wid, role, c.get("userId"), expires, email, name || null),
+      logActivity(c, wid, "invite", token.slice(0, 8), "emailed", { role, email }),
+    ]);
+    status = "invited"; link = `${appUrl}/invite/${token}`; recipientName = name || null;
+  }
+
+  let emailed = false, emailError: string | undefined;
+  if (!emailConfigured(c.env)) emailError = "Email is not set up on this server.";
+  else {
+    try {
+      const mail = buildInviteEmail({ recipientName, inviterName: inviter.name, workspaceName: ws.name, role, link, hasAccount: status === "added", days: EMAIL_INVITE_DAYS });
+      await sendEmail(c.env, { to: email, toName: recipientName ?? undefined, ...mail });
+      emailed = true;
+    } catch (e) {
+      console.error("invite email failed", (e as Error).message);
+      emailError = "The email could not be sent.";
+    }
+  }
+  const out: AddMemberResult = { status, email, role, emailed, ...(emailError ? { emailError } : {}), link };
+  return c.json(out, 201);
+});
+
+// What the sign-up page shows about an invite: whose workspace, which role, and the address it was sent to.
+// Only someone holding the link's secret can ask.
+app.get("/api/auth/invite/:token", async (c: AppCtx) => {
+  await rateLimit(c, `invitepreview:${clientIp(c)}`, 60, 3600);
+  const r = await c.env.DB.prepare(
+    `SELECT i.role, i.email, i.name, w.name AS workspace_name, u.name AS inviter FROM invites i JOIN workspaces w ON w.id = i.workspace_id
+     LEFT JOIN users u ON u.id = i.created_by WHERE i.token = ? AND i.expires_at > ? AND (i.max_uses IS NULL OR i.uses < i.max_uses)`,
+  ).bind(param(c, "token"), now()).first<any>();
+  if (!r) throw new HTTPException(404, { message: INVITE_DEAD });
+  const out: InvitePreview = { workspaceName: r.workspace_name, role: r.role, invitedBy: r.inviter ?? "A teammate", email: r.email, name: r.name };
+  return c.json(out);
+});
 
 // The open invite links, so an admin can see what is out there and take a link back.
 // A link's secret is shown only to the person who made it; everyone else sees that it exists and can revoke it.
@@ -1210,7 +1295,7 @@ app.get("/api/workspaces/:wid/invites", async (c: AppCtx) => {
   const wid = param(c, "wid");
   await need(c, wid, "admin");
   const { results } = await c.env.DB.prepare(
-    `SELECT i.rowid AS id, i.token, i.role, i.created_by, i.created_at, i.expires_at, i.uses, i.max_uses, u.name AS created_by_name
+    `SELECT i.rowid AS id, i.token, i.role, i.created_by, i.created_at, i.expires_at, i.uses, i.max_uses, i.email, i.name, u.name AS created_by_name
      FROM invites i LEFT JOIN users u ON u.id = i.created_by
      WHERE i.workspace_id = ? AND i.expires_at > ? AND (i.max_uses IS NULL OR i.uses < i.max_uses)
      ORDER BY i.created_at DESC, i.rowid DESC LIMIT 100`,
@@ -1218,7 +1303,7 @@ app.get("/api/workspaces/:wid/invites", async (c: AppCtx) => {
   const me = c.get("userId");
   const invites: InviteInfo[] = results.map((r) => ({
     id: r.id, role: r.role, createdByName: r.created_by_name ?? "Former member", createdAt: r.created_at, expiresAt: r.expires_at,
-    uses: r.uses, maxUses: r.max_uses, mine: r.created_by === me, ...(r.created_by === me ? { token: r.token } : {}),
+    uses: r.uses, maxUses: r.max_uses, mine: r.created_by === me, email: r.email ?? null, name: r.name ?? null, ...(r.created_by === me ? { token: r.token } : {}),
   }));
   return c.json({ invites });
 });
@@ -1248,7 +1333,10 @@ app.post("/api/invites/:token/accept", async (c: AppCtx) => {
     const already = await c.env.DB.prepare("SELECT 1 AS x FROM memberships WHERE workspace_id = ? AND user_id = ?").bind(inv.workspace_id, c.get("userId")).first();
     if (already) return c.json({ workspaceId: inv.workspace_id });
   }
-  const claimed = await claimInvite(c.env, token);
+  const me = await one<{ email: string }>(c, "SELECT email FROM users WHERE id = ?", c.get("userId"));
+  const mismatch = await inviteEmailMismatch(c.env, token, me.email);
+  if (mismatch) throw new HTTPException(403, { message: mismatch });
+  const claimed = await claimInvite(c.env, token, me.email);
   if (!claimed) throw new HTTPException(400, { message: "This invite link is invalid, has expired, was revoked or has already been used" });
   await c.env.DB.prepare("INSERT OR IGNORE INTO memberships (workspace_id, user_id, role) VALUES (?,?,?)")
     .bind(claimed.workspace_id, c.get("userId"), claimed.role).run();

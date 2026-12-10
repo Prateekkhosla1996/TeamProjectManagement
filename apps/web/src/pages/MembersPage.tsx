@@ -1,6 +1,7 @@
 import { Fragment, useState } from "react";
 import { useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { AddMemberResult } from "@team-pm/shared";
 import { api } from "../api";
 import { Avatar, Icon, PageHeader } from "../components/shared";
 import { useAuth } from "../auth";
@@ -50,6 +51,16 @@ export default function MembersPage() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ["guest-access", wid] }), onError: (e: Error) => setError(e.message),
   });
 
+  // Add someone by email: they get an invite email (or are added at once if they already have an account).
+  const [addEmail, setAddEmail] = useState("");
+  const [addWho, setAddWho] = useState("");
+  const [addRole, setAddRole] = useState("member");
+  const [added, setAdded] = useState<AddMemberResult | null>(null);
+  const add = useMutation({
+    mutationFn: (b: { email: string; name?: string; role: string }) => api.addMember(wid, b),
+    onSuccess: (r) => { setError(""); setAdded(r); setAddEmail(""); setAddWho(""); reload(); qc.invalidateQueries({ queryKey: ["invites", wid] }); },
+    onError: (e: Error) => { setAdded(null); setError(e.message); },
+  });
   const invites = useQuery({ queryKey: ["invites", wid], queryFn: () => api.invites(wid), enabled: isAdmin });
   const invite = useMutation({
     mutationFn: () => api.createInvite(wid, inviteRole, singleUse),
@@ -91,6 +102,38 @@ export default function MembersPage() {
             <button className="btn-ghost" onClick={() => setResetFor(null)}>Done</button>
           </div>
         </div>
+      )}
+      {isAdmin && (
+        <section aria-labelledby="add-heading" className="rounded-panel border border-outline-variant bg-surface-container-lowest p-4">
+          <h2 id="add-heading" className="text-title-md text-on-surface">Add a member</h2>
+          <p className="mt-1 text-sm text-on-surface-variant">They get an email saying they've been added, with a link to join. Someone who already has an account is added straight away.</p>
+          <form className="mt-3 flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); if (addEmail.trim()) add.mutate({ email: addEmail.trim(), name: addWho.trim() || undefined, role: addRole }); }}>
+            <label className="min-w-56 flex-[2]"><span className="mb-1 block text-label-sm text-on-surface-variant">Email</span>
+              <input className="input" type="email" required maxLength={200} placeholder="name@company.com" value={addEmail} onChange={(e) => setAddEmail(e.target.value)} /></label>
+            <label className="min-w-40 flex-1"><span className="mb-1 block text-label-sm text-on-surface-variant">Name (optional)</span>
+              <input className="input" maxLength={80} placeholder="Used in the email" value={addWho} onChange={(e) => setAddWho(e.target.value)} /></label>
+            <label className="w-full sm:w-36"><span className="mb-1 block text-label-sm text-on-surface-variant">Role</span>
+              <select className="input" value={addRole} onChange={(e) => setAddRole(e.target.value)}>
+                {myRole === "owner" && <option value="admin">Admin</option>}<option value="member">Member</option><option value="guest">Guest</option>
+              </select></label>
+            <button className="btn-primary" disabled={!addEmail.trim() || add.isPending}><Icon name="send" />{add.isPending ? "Sending…" : "Add and send invite"}</button>
+          </form>
+          <p className="mt-2 text-xs text-on-surface-variant">{myRole === "owner" ? "As the owner you can add admins, members and guests." : "Admins can add members and guests. Only the owner can add admins."} Email invites work only for the address they were sent to and expire after 7 days.</p>
+          {added && (
+            <div role="status" className={`mt-3 rounded-md p-3 text-sm ${added.emailed ? "bg-success-container text-on-success-container" : "bg-warning-container text-on-warning-container"}`}>
+              {added.status === "added"
+                ? <>{added.email} already had an account and is now a {added.role} here.{added.emailed ? " We emailed them to let them know." : ""}</>
+                : added.emailed ? <>Invite sent to {added.email} as {added.role === "admin" ? "an admin" : `a ${added.role}`}. They'll appear in the list once they join.</>
+                : <>Invite created for {added.email}, but {added.emailError ? added.emailError.charAt(0).toLowerCase() + added.emailError.slice(1, -1) : "the email was not sent"}. Send them this link privately:</>}
+              {!added.emailed && added.status === "invited" && (
+                <div className="mt-2 flex gap-2">
+                  <input className="input" readOnly value={added.link} onFocus={(e) => e.target.select()} aria-label={`Invite link for ${added.email}`} />
+                  <button className="btn-secondary" onClick={() => navigator.clipboard.writeText(added.link)}><Icon name="content_copy" />Copy</button>
+                </div>
+              )}
+            </div>
+          )}
+        </section>
       )}
       <section aria-label="Workspace members" className="overflow-hidden rounded-panel border border-outline-variant bg-surface-container-lowest">
         {accounts.map((m) => (
@@ -170,7 +213,8 @@ export default function MembersPage() {
       )}
       {isAdmin && (
         <section aria-labelledby="invite-heading" className="rounded-panel border border-outline-variant bg-surface-container-lowest p-4">
-          <h2 id="invite-heading" className="mb-3 text-title-md text-on-surface">Invite a teammate</h2>
+          <h2 id="invite-heading" className="text-title-md text-on-surface">Share an invite link</h2>
+          <p className="mb-3 mt-1 text-sm text-on-surface-variant">Or make a link anyone with it can use, for example to post in a team chat.</p>
           <div className="flex flex-wrap gap-2">
             <select className="input !w-auto" value={inviteRole} onChange={(e) => setInviteRole(e.target.value)} aria-label="Invite role">
               {myRole === "owner" && <option value="admin">Admin</option>}<option value="member">Member</option><option value="guest">Guest</option>
@@ -186,9 +230,9 @@ export default function MembersPage() {
           )}
           <p className="mt-2 text-xs text-slate-500">Member and guest links expire after 7 days, admin links after 1 day. Share them privately, and revoke any you no longer need.</p>
 
-          <h3 className="mb-2 mt-5 text-xs font-medium text-on-surface">Open invite links{invites.data ? ` (${invites.data.invites.length})` : ""}</h3>
+          <h3 className="mb-2 mt-5 text-xs font-medium text-on-surface">Pending invites{invites.data ? ` (${invites.data.invites.length})` : ""}</h3>
           {invites.isLoading && <p className="text-sm text-slate-500">Loading…</p>}
-          {invites.data?.invites.length === 0 && <p className="rounded-md bg-surface-container-low p-3 text-sm text-on-surface-variant">No open invite links. Links that expired, were used up or were revoked are not shown.</p>}
+          {invites.data?.invites.length === 0 && <p className="rounded-md bg-surface-container-low p-3 text-sm text-on-surface-variant">No pending invites. Invites that expired, were used up or were revoked are not shown.</p>}
           <ul className="divide-y divide-outline-variant overflow-hidden rounded-md border border-outline-variant empty:hidden">
             {invites.data?.invites.map((i) => {
               const canRevoke = myRole === "owner" || i.role !== "admin" || i.mine;
@@ -196,9 +240,11 @@ export default function MembersPage() {
                 <li key={i.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-sm">
                   <span className="chip bg-secondary-container capitalize text-on-secondary-container">{i.role}</span>
                   <span className="min-w-0 flex-1 text-slate-600">
-                    {i.maxUses === 1 ? "Single use" : i.uses > 0 ? `Used ${i.uses} time${i.uses === 1 ? "" : "s"}` : "Not used yet"}
+                    {i.email ? <span className="font-medium text-on-surface">{i.name ? `${i.name} · ` : ""}{i.email}</span> : i.maxUses === 1 ? "Single use" : i.uses > 0 ? `Used ${i.uses} time${i.uses === 1 ? "" : "s"}` : "Not used yet"}
                     <span className="text-slate-400"> · by {i.mine ? "you" : i.createdByName} · {expiresIn(i.expiresAt)}</span>
                   </span>
+                  {i.email && canRevoke && <button className="btn-ghost" disabled={add.isPending} aria-label={`Send the invite to ${i.email} again`}
+                    onClick={() => add.mutate({ email: i.email!, name: i.name ?? undefined, role: i.role })}>Resend</button>}
                   {i.token && <button className="btn-ghost" onClick={() => copyInvite(i.id, i.token!)} aria-label={`Copy the ${i.role} invite link`}>{copied === i.id ? "Copied" : "Copy link"}</button>}
                   {canRevoke
                     ? <button className="btn-danger" disabled={revoke.isPending} aria-label={`Revoke the ${i.role} invite link`}

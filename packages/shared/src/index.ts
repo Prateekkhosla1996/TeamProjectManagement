@@ -88,9 +88,30 @@ export const MAX_LIST_TASKS = 2000;
 export const loginSchema = z.object({ email, password: z.string().min(1).max(200) });
 
 export const createInviteSchema = z.object({ role: z.enum(["admin", "member", "guest"]).default("member"), singleUse: z.boolean().default(false) });
+/** Add someone by email: they get an emailed invite (or, if they already have an account, are added at once). */
+export const addMemberSchema = z.object({
+  email,
+  name: z.string().trim().max(80).optional(),
+  role: z.enum(["admin", "member", "guest"]).default("member"),
+});
+export interface AddMemberResult {
+  /** "added": they already had an account and are now in; "invited": an invite went to their email. */
+  status: "added" | "invited";
+  email: string;
+  role: "admin" | "member" | "guest";
+  /** Whether the email went out. If not, `link` can be shared by hand. */
+  emailed: boolean;
+  emailError?: string;
+  link: string;
+}
+/** What the sign-up page can show about an invite (only to someone holding its link). */
+export interface InvitePreview { workspaceName: string; role: "admin" | "member" | "guest"; invitedBy: string; email: string | null; name: string | null }
 export interface InviteInfo {
   id: number; role: "admin" | "member" | "guest"; createdByName: string; createdAt: string; expiresAt: string;
   uses: number; maxUses: number | null; mine: boolean;
+  /** Set when the invite was sent to one email address; only that address can use it. */
+  email?: string | null;
+  name?: string | null;
   /** Only the person who made a link can see it again, so one admin cannot pick up another admin's admin link. */
   token?: string;
 }
