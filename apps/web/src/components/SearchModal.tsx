@@ -19,8 +19,8 @@ export default function SearchModal({ wid, onClose }: { wid: string; onClose: ()
   const go = (i: number) => { const r = results[i]; if (r) { onClose(); nav(`/w/${wid}/l/${r.listId}?task=${r.taskId}`); } };
 
   return (
-    <div className="fixed inset-0 z-50 grid place-items-start justify-center bg-black/30 p-4 pt-24" role="dialog" aria-modal="true" aria-label="Search" onMouseDown={onClose}>
-      <div className="w-full max-w-xl overflow-hidden rounded-xl bg-white shadow-xl" onMouseDown={(e) => e.stopPropagation()}>
+    <div className="fixed inset-0 z-50 grid place-items-start justify-center bg-[rgb(31_35_40/0.22)] backdrop-blur-[2px] p-4 pt-24" role="dialog" aria-modal="true" aria-label="Search" onMouseDown={onClose}>
+      <div className="w-full max-w-xl overflow-hidden rounded-2xl bg-white fade-in shadow-xl" onMouseDown={(e) => e.stopPropagation()}>
         <input ref={input} className="w-full border-b border-slate-200 px-4 py-3 text-base outline-none" placeholder="Search tasks and comments…" value={q} aria-label="Search"
           onChange={(e) => setQ(e.target.value)}
           onKeyDown={(e) => {

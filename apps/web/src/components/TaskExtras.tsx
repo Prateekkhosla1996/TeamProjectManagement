@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { LAST_DAY_OF_MONTH, MAX_ATTACHMENTS_PER_TASK, MAX_ATTACHMENT_BYTES, RECURRENCES, WEEKDAY_SHORT, describeRepeat, firstOccurrenceFrom, formatDuration, monthDayLabel, nextOccurrence, type Recurrence, parseDuration, type Attachment, type CustomField, type Member, type Status, type Task, type TaskDetail } from "@team-pm/shared";
 import { api } from "../api";
+import { Icon } from "./shared";
 import { useAuth } from "../auth";
 
 type Fail = (e: Error) => void;
@@ -13,9 +14,9 @@ export function ScheduleSection({ task, canEdit, patch }: { task: Task; canEdit:
   useEffect(() => setEst(task.estimateMin ? formatDuration(task.estimateMin * 60) : ""), [task.estimateMin]);
   return (
     <>
-      <span className="self-start pt-2 text-slate-500">Repeats</span>
+      <span className="flex items-center gap-1 self-start pt-2 text-slate-500"><Icon name="repeat" size={14} className="text-slate-400" />Repeats</span>
       <RepeatPicker task={task} canEdit={canEdit} patch={patch} />
-      <span className="text-slate-500">Estimate</span>
+      <span className="flex items-center gap-1 text-slate-500"><Icon name="schedule" size={14} className="text-slate-400" />Estimate</span>
       <input className="input" disabled={!canEdit} placeholder="e.g. 2h 30m" value={est} aria-label="Time estimate"
         onChange={(e) => setEst(e.target.value)}
         onBlur={() => {
@@ -420,7 +421,7 @@ export function ActivitySection({ taskId, statuses, members, refreshKey }: { tas
   const rows = (q.data?.events ?? []).flatMap((e) => describeEvent(e.action, e.detail, statuses, names).map((text, i) => ({ key: `${e.id}-${i}`, who: e.actorName, text, at: e.createdAt })));
   return (
     <details className="group">
-      <summary className="cursor-pointer text-sm font-medium">Activity <span className="font-normal text-slate-500">{rows.length}</span></summary>
+      <summary className="flex cursor-pointer items-center gap-1.5 text-sm font-medium"><Icon name="history" size={15} className="text-slate-400" />Activity <span className="font-normal text-slate-500">{rows.length}</span></summary>
       <ul className="mt-2 space-y-1.5 border-l-2 border-outline-variant pl-3 text-sm">
         {rows.map((r) => <li key={r.key}><strong className="font-medium">{r.who}</strong> {r.text} <span className="text-xs text-slate-400">{WHEN(r.at)}</span></li>)}
         {rows.length === 0 && <li className="text-slate-400">No activity yet.</li>}

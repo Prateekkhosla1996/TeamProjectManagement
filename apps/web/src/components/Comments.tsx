@@ -87,7 +87,7 @@ export default function Comments({ taskId, members, canEdit, isAdmin }: { taskId
               else if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); text.trim() && add.mutate(); }
             }} />
           {options.length > 0 && (
-            <ul className="absolute z-20 mt-1 w-64 overflow-hidden rounded-panel border border-outline-variant bg-surface-container-lowest text-sm shadow-lg" role="listbox" aria-label="Mention suggestions">
+            <ul className="absolute z-20 mt-1 w-64 overflow-hidden card text-sm shadow-lg" role="listbox" aria-label="Mention suggestions">
               {options.map((m) => (
                 <li key={m.userId} role="option" aria-selected="false">
                   <button type="button" className="block w-full px-3 py-1.5 text-left hover:bg-indigo-50" onMouseDown={(e) => { e.preventDefault(); pick(m); }}>{m.name}</button>

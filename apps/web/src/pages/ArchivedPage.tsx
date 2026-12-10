@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
-import { useRole, PageHeader } from "../components/shared";
+import { useRole, PageHeader, EmptyState } from "../components/shared";
 
 const when = (iso: string) => new Date(iso).toLocaleDateString(undefined, { dateStyle: "medium" });
 
@@ -24,17 +24,17 @@ export default function ArchivedPage() {
 
   return (
     <div className="h-full overflow-y-auto">
-      <PageHeader title="Archived" />
+      <PageHeader title="Archived" icon="inventory_2" />
       <div className="p-3 sm:p-5">
       <p className="mb-4 max-w-2xl text-sm text-on-surface-variant">Archived spaces and lists are hidden from everyone, including search, My Tasks, the dashboard and reminders. Nothing is deleted, and restoring brings everything back as it was.</p>
       {error && <p role="alert" className="mb-3 text-sm text-red-600">{error}</p>}
       {q.isLoading && <p className="text-slate-500">Loading…</p>}
-      {empty && <p className="max-w-2xl rounded-panel border border-outline-variant bg-surface-container-lowest p-6 text-center text-slate-500 ">Nothing is archived. Use the “…” menu next to a space or list in the sidebar to archive it.</p>}
+      {empty && <div className="max-w-2xl"><EmptyState icon="inventory_2" title="Nothing is archived" hint="Use the “…” menu next to a space or list in the sidebar to archive it." /></div>}
 
       {!!q.data?.spaces.length && (
         <section className="mb-6 max-w-2xl" aria-label="Archived spaces">
           <h2 className="mb-2 text-sm font-semibold">Spaces</h2>
-          <ul className="overflow-hidden rounded-panel border border-outline-variant bg-surface-container-lowest ">
+          <ul className="overflow-hidden card ">
             {q.data.spaces.map((s) => (
               <li key={s.id} className="flex items-center gap-3 border-b border-outline-variant px-4 py-3 last:border-0">
                 <span className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: s.color }} aria-hidden="true" />
@@ -49,7 +49,7 @@ export default function ArchivedPage() {
       {!!q.data?.lists.length && (
         <section className="max-w-2xl" aria-label="Archived lists">
           <h2 className="mb-2 text-sm font-semibold">Lists</h2>
-          <ul className="overflow-hidden rounded-panel border border-outline-variant bg-surface-container-lowest ">
+          <ul className="overflow-hidden card ">
             {q.data.lists.map((l) => (
               <li key={l.id} className="flex items-center gap-3 border-b border-outline-variant px-4 py-3 last:border-0">
                 <div className="min-w-0 flex-1"><div className="truncate font-medium">{l.name}</div><div className="text-xs text-slate-500">In {l.spaceName} · archived {when(l.archivedAt)}</div></div>

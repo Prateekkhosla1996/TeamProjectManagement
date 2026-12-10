@@ -92,7 +92,7 @@ export default function TimelineView({ tasks, deps, statuses, canEdit, activeId,
         {unscheduled > 0 && <span className="text-slate-500">{unscheduled} task{unscheduled === 1 ? "" : "s"} without dates not shown</span>}
         {canEdit && <span className="ml-auto text-xs text-slate-500">Drag a bar to move a task. Arrows show what blocks what.</span>}
       </div>
-      <div className="flex overflow-hidden rounded-panel border border-outline-variant bg-surface-container-lowest ">
+      <div className="flex overflow-hidden card ">
         <div className="shrink-0 border-r border-slate-200" style={{ width: labelW }}>
           <div className="h-12 border-b border-slate-200 bg-slate-50 px-3 text-xs font-medium leading-[3rem] text-slate-500">Task</div>
           {scheduled.map((t) => (

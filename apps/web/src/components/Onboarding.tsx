@@ -106,8 +106,8 @@ export function WelcomeTour({ role, workspace, name, onClose }: { role: Role; wo
   }); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
-    <div className="fixed inset-0 z-[60] grid place-items-center bg-black/40 p-3" role="dialog" aria-modal="true" aria-labelledby="tour-title">
-      <div className="flex max-h-[90dvh] w-full max-w-lg flex-col rounded-xl bg-white shadow-xl">
+    <div className="fixed inset-0 z-[60] grid place-items-center bg-[rgb(31_35_40/0.26)] backdrop-blur-[2px] p-3" role="dialog" aria-modal="true" aria-labelledby="tour-title">
+      <div className="flex max-h-[90dvh] w-full max-w-lg flex-col rounded-2xl bg-white fade-in shadow-xl">
         <div className="min-h-0 flex-1 overflow-y-auto p-5">
           <div className="mb-1 text-xs font-medium uppercase tracking-wide text-indigo-600" aria-live="polite">Step {i + 1} of {steps.length}</div>
           <h2 id="tour-title" className="mb-3 text-xl font-semibold">{step.title}</h2>
@@ -156,8 +156,8 @@ export function ChecklistDialog({ items, onClose, onTour, onHide }: { items: Che
     return () => window.removeEventListener("keydown", h);
   }, [onClose]);
   return (
-    <div className="fixed inset-0 z-[60] grid place-items-center bg-black/30 p-3" role="dialog" aria-modal="true" aria-labelledby="check-title" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-xl bg-white p-5 shadow-xl">
+    <div className="fixed inset-0 z-[60] grid place-items-center bg-[rgb(31_35_40/0.22)] backdrop-blur-[2px] p-3" role="dialog" aria-modal="true" aria-labelledby="check-title" onClick={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-2xl bg-white fade-in p-5 shadow-xl">
         <div className="mb-1 flex items-center justify-between">
           <h2 id="check-title" className="text-lg font-semibold">Getting started</h2>
           <button className="btn-ghost" onClick={onClose}>Close</button>

@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../auth";
 import type { Task } from "@team-pm/shared";
 import { api } from "../api";
-import { Avatar, Icon, PRIORITY_STYLE, formatDate, isOverdue, useRole, PageHeader } from "../components/shared";
+import { Avatar, Icon, PriorityChip, formatDate, isOverdue, useRole, PageHeader, EmptyState } from "../components/shared";
 import TaskPanel from "../components/TaskPanel";
 
 function bucket(t: Task): string {
@@ -83,7 +83,7 @@ export default function MyTasksPage() {
         </span>
       </span>
       {byPerson && !done && <span className={`hidden w-20 text-xs sm:block ${t.dueDate && isOverdue(t) ? "font-medium text-error" : "text-on-surface-variant"}`}>{t.dueDate ? bucket(t) : ""}</span>}
-      {!done && t.priority !== "none" && <span className={`chip capitalize ${PRIORITY_STYLE[t.priority]}`}>{t.priority}</span>}
+      {!done && <PriorityChip priority={t.priority} />}
       <span className={`w-14 text-right text-xs tabular-nums ${!done && isOverdue(t) ? "font-semibold text-error" : "text-on-surface-variant"}`}>{done && t.completedAt ? formatDate(t.completedAt.slice(0, 10)) : formatDate(t.dueDate)}</span>
     </button>
   );
@@ -94,7 +94,7 @@ export default function MyTasksPage() {
   return (
     <div className="flex h-full">
       <section className="min-w-0 flex-1 overflow-y-auto">
-        <PageHeader title={title} badge={q.data ? `${q.data.tasks.length}${q.data.truncated ? "+" : ""} open` : undefined}>
+        <PageHeader title={title} icon={forMe ? "check_circle" : who === "all" ? "group" : who === "unassigned" ? "person_add" : "person"} badge={q.data ? `${q.data.tasks.length}${q.data.truncated ? "+" : ""} open` : undefined}>
           {canAdd && <button className="btn-primary" aria-expanded={adding} onClick={() => setAdding((a) => !a)}><Icon name="add" />Add task</button>}
         </PageHeader>
         <div className="flex flex-col gap-4 p-3 sm:p-5">
@@ -138,7 +138,7 @@ export default function MyTasksPage() {
         {q.isLoading && <p className="text-slate-500">Loading…</p>}
         {q.isError && <p role="alert" className="text-sm text-error">{(q.error as Error).message}</p>}
         {q.data?.truncated && <p className="rounded-md bg-surface-container px-3 py-2 text-sm text-on-surface-variant">Showing the first {q.data.tasks.length} open tasks, soonest due first. Pick a person to see all of theirs.</p>}
-        {q.data && grouped.length === 0 && !q.data.completed.length && <p className="rounded-panel border border-outline-variant bg-surface-container-lowest p-6 text-center text-slate-500 ">{empty}</p>}
+        {q.data && grouped.length === 0 && !q.data.completed.length && <EmptyState icon={forMe ? "done_all" : "check_circle"} title={empty} />}
         {grouped.map(([label, tasks]) => (
           <section key={label} aria-label={label} className="flex flex-col gap-1">
             <div className="flex items-center gap-2 px-1">
@@ -147,7 +147,7 @@ export default function MyTasksPage() {
               <span className={`rounded-full px-2 py-0.5 font-mono text-[11px] leading-[14px] font-medium tabular-nums ${label === "Overdue" ? "bg-error-container text-on-error-container" : "bg-surface-container text-on-surface-variant"}`}>{tasks.length}</span>
               {byPerson && tasks.some((t) => isOverdue(t)) && <span className="text-xs font-medium text-error">{tasks.filter((t) => isOverdue(t)).length} overdue</span>}
             </div>
-            <div className="overflow-hidden rounded-panel border border-outline-variant bg-surface-container-lowest ">
+            <div className="overflow-hidden card ">
               {tasks.map((t) => row(t))}
             </div>
           </section>
@@ -155,7 +155,7 @@ export default function MyTasksPage() {
         {!!q.data?.completed.length && (
           <section aria-label="Completed in the last 7 days" className="flex flex-col gap-1">
             <div className="flex items-center gap-2 px-1"><h2 className="text-sm font-semibold text-on-surface">Completed</h2><span className="rounded-full bg-success-container px-2 py-0.5 font-mono text-[11px] leading-[14px] font-medium text-on-success-container tabular-nums">{q.data.completed.length}</span><span className="text-xs text-on-surface-variant">last 7 days</span></div>
-            <div className="overflow-hidden rounded-panel border border-outline-variant bg-surface-container-lowest">{q.data.completed.map((t) => row(t, true))}</div>
+            <div className="overflow-hidden card">{q.data.completed.map((t) => row(t, true))}</div>
           </section>
         )}
         </div>

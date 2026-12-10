@@ -17,7 +17,7 @@ import { EMPTY_FILTER, applyFilters } from "../components/filters";
 import { useAuth } from "../auth";
 import Board from "../components/Board";
 import { api } from "../api";
-import { Avatar, Icon, PRIORITY_STYLE, StatusChip, TagChips, formatDate, isOverdue, useRole } from "../components/shared";
+import { Avatar, Icon, PriorityChip, StatusChip, TagChips, formatDate, isOverdue, useRole } from "../components/shared";
 import type { IconName } from "../icons";
 import Menu from "../components/Menu";
 
@@ -169,7 +169,8 @@ export default function ListPage() {
     <div className="flex h-full">
       <section className="min-w-0 flex-1 overflow-y-auto">
         <div className="top-0 z-10 md:sticky">
-        <header className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-outline-variant bg-surface-container-lowest px-3 py-2 sm:px-5">
+        <header className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-2 border-b border-outline-variant/80 bg-surface-container-lowest/85 px-3 py-2.5 backdrop-blur-md sm:px-6">
+          <span className="icon-tile h-8 w-8 bg-primary-container text-primary"><Icon name="format_list_bulleted" size={18} /></span>
           <h1 className="mr-auto min-w-0 truncate text-headline-md text-on-surface">{d.list.name}</h1>
           <Menu label="List actions" button={<Icon name="more_horiz" size={18} />} className="btn-ghost !px-2"
             items={[
@@ -284,12 +285,12 @@ export default function ListPage() {
           {groups.map((g) => (
             <section key={g.key} aria-label={`${g.label}, ${g.tasks.length} task${g.tasks.length === 1 ? "" : "s"}`} className="flex flex-col gap-1">
               <div className="flex items-center gap-2 px-1">
-                <span className="h-2 w-2 rounded-full" style={{ background: g.color }} aria-hidden="true" />
+                <span className="h-2.5 w-2.5 rounded-full ring-4" style={{ background: g.color, ["--tw-ring-color" as string]: g.color + "22" }} aria-hidden="true" />
                 <h2 className="text-sm font-semibold text-on-surface">{g.label}</h2>
-                <span className="rounded-full bg-surface-container px-2 py-0.5 font-mono text-[11px] leading-[14px] font-medium text-on-surface-variant tabular-nums">{g.tasks.length}</span>
+                <span className="rounded-full bg-surface-container-low px-2 ring-1 ring-outline-variant/70 py-0.5 font-mono text-[11px] leading-[14px] font-medium text-on-surface-variant tabular-nums">{g.tasks.length}</span>
               </div>
               <div className="card overflow-hidden">
-                {g.tasks.length === 0 && <div className="px-3 py-2.5 text-sm text-slate-500">No tasks</div>}
+                {g.tasks.length === 0 && <div className="flex items-center gap-2 px-4 py-3 text-sm text-slate-400"><Icon name="check" size={14} />No tasks here</div>}
                 {g.tasks.map((t) => (
                   <TaskRow key={t.id} task={t} selected={selected.has(t.id)} canEdit={canEdit}
                     onSelect={() => toggle(t.id)} onOpen={() => openTask(t.id)} active={t.id === taskId}
@@ -348,10 +349,10 @@ function TaskRow(p: {
       {p.canEdit && <input type="checkbox" className="h-4 w-4 accent-primary" checked={p.selected} onChange={p.onSelect} aria-label={`Select ${t.title}`} />}
       <button className="min-w-0 flex-1 basis-[10rem] break-words text-left sm:truncate pointer-coarse:py-2" onClick={p.onOpen}>
         <span className={t.completedAt ? "text-on-surface-variant line-through" : p.active ? "font-medium" : ""}>{t.title}</span>
-        {t.subtaskCount > 0 && <span className="ml-2 hidden font-mono sm:inline text-[11px] text-slate-500 tabular-nums">{t.subtaskDone}/{t.subtaskCount}</span>}
-        {t.blockedCount > 0 && <span className="chip ml-2 bg-error-container text-on-error-container" title="Waiting on other tasks">Blocked</span>}
-        {t.attachmentCount > 0 && <span className="ml-2 text-xs text-slate-500" title={`${t.attachmentCount} attachment(s)`} aria-label={`${t.attachmentCount} attachments`}>{"\u{1F4CE}"} {t.attachmentCount}</span>}
-        {t.recurrence && <span className="ml-2 text-xs text-slate-500" title={`Repeats ${describeRepeat(t)}`}>↻</span>}
+        {t.subtaskCount > 0 && <span className="ml-2 hidden items-center gap-0.5 align-middle font-mono text-[11px] text-slate-500 tabular-nums sm:inline-flex" title="Subtasks done"><Icon name="subdirectory_arrow_right" size={13} />{t.subtaskDone}/{t.subtaskCount}</span>}
+        {t.blockedCount > 0 && <span className="chip ml-2 bg-error-container align-middle text-on-error-container" title="Waiting on other tasks"><Icon name="lock" size={12} />Blocked</span>}
+        {t.attachmentCount > 0 && <span className="ml-2 inline-flex items-center gap-0.5 align-middle text-xs text-slate-500" title={`${t.attachmentCount} attachment(s)`} aria-label={`${t.attachmentCount} attachments`}><Icon name="attach_file" size={13} />{t.attachmentCount}</span>}
+        {t.recurrence && <span className="ml-2 inline-flex align-middle text-slate-500" title={`Repeats ${describeRepeat(t)}`} aria-label={`Repeats ${describeRepeat(t)}`}><Icon name="repeat" size={13} /></span>}
       </button>
       {/* Phones: one quiet line of facts under the title (status is changed from the task panel or Board). */}
       <button type="button" tabIndex={-1} aria-hidden="true" onClick={p.onOpen} className="flex basis-full items-center gap-2 pl-6 text-left text-xs text-on-surface-variant sm:hidden">
@@ -370,7 +371,7 @@ function TaskRow(p: {
           {p.statuses.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
         </select>
       ) : <StatusChip status={p.status} />}
-      <span className="sm:w-16 sm:text-center">{t.priority !== "none" && <span className={`chip capitalize ${PRIORITY_STYLE[t.priority as Priority]}`}>{t.priority}</span>}</span>
+      <span className="sm:w-16 sm:text-center"><PriorityChip priority={t.priority as Priority} /></span>
       <div className="flex -space-x-1 sm:w-16">{t.assigneeIds.slice(0, 3).map((id) => <Avatar key={id} name={p.names.get(id) ?? "?"} />)}</div>
       <span className={`text-xs tabular-nums sm:w-14 sm:text-right ${isOverdue(t) ? "font-semibold text-error" : "text-on-surface-variant"}`}>{formatDate(t.dueDate)}</span>
       </span>

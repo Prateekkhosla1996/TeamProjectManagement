@@ -82,8 +82,8 @@ export function TagsManager({ wid, isAdmin, onClose, onChange }: { wid: string; 
   };
 
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-black/30 p-3" role="dialog" aria-modal="true" aria-labelledby="tags-title" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-xl bg-white p-5 shadow-xl">
+    <div className="fixed inset-0 z-50 grid place-items-center bg-[rgb(31_35_40/0.22)] backdrop-blur-[2px] p-3" role="dialog" aria-modal="true" aria-labelledby="tags-title" onClick={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white fade-in p-5 shadow-xl">
         <div className="mb-3 flex items-center justify-between"><h2 id="tags-title" className="text-lg font-semibold">Tags</h2><button className="btn-ghost" onClick={onClose}>Close</button></div>
         <p className="mb-3 text-sm text-slate-600">Tags are shared by the whole workspace, so one tag works on every list. Add them to a task from its details panel.</p>
         {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}

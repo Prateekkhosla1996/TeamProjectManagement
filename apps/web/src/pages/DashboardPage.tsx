@@ -3,18 +3,19 @@ import { useNavigate, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { formatDuration } from "@team-pm/shared";
 import { api } from "../api";
-import { PageHeader } from "../components/shared";
+import { Icon, PageHeader } from "../components/shared";
+import type { IconName } from "../icons";
 
-function Stat({ label, value, tone = "", note, onClick }: { label: string; value: number | string; tone?: string; note?: React.ReactNode; onClick?: () => void }) {
-  const body = (<><div className="text-xs font-medium text-on-surface-variant">{label}</div><div className="mt-2 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1"><span className={`text-headline-lg tabular-nums ${tone || "text-on-surface"}`}>{value}</span>{note}</div></>);
+function Stat({ label, value, tone = "", note, onClick, icon }: { label: string; value: number | string; tone?: string; note?: React.ReactNode; onClick?: () => void; icon: IconName }) {
+  const body = (<><div className="flex items-center gap-2 text-xs font-medium text-on-surface-variant"><span className="icon-tile h-6 w-6 rounded-md"><Icon name={icon} size={14} /></span>{label}</div><div className="mt-2 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1"><span className={`text-headline-lg tabular-nums ${tone || "text-on-surface"}`}>{value}</span>{note}</div></>);
   return onClick
-    ? <button onClick={onClick} className="rounded-panel border border-outline-variant bg-surface-container-lowest p-4 text-left hover:border-outline">{body}</button>
-    : <div className="rounded-panel border border-outline-variant bg-surface-container-lowest p-4 ">{body}</div>;
+    ? <button onClick={onClick} className="card p-4 text-left transition-shadow hover:shadow-lift">{body}</button>
+    : <div className="card p-4 ">{body}</div>;
 }
 
-const Card = ({ title, children, note }: { title: string; children: React.ReactNode; note?: string }) => (
-  <section className="rounded-panel border border-outline-variant bg-surface-container-lowest p-4 ">
-    <h2 className="mb-3 text-title-md text-on-surface">{title}</h2>
+const Card = ({ title, children, note, icon }: { title: string; children: React.ReactNode; note?: string; icon: IconName }) => (
+  <section className="card p-4 sm:p-5">
+    <h2 className="mb-4 flex items-center gap-2 text-title-md text-on-surface"><Icon name={icon} size={18} className="text-slate-400" />{title}</h2>
     {children}
     {note && <p className="mt-2 text-xs text-slate-500">{note}</p>}
   </section>
@@ -60,7 +61,7 @@ export default function DashboardPage() {
 
   return (
     <div className="h-full overflow-y-auto">
-      <PageHeader title="Dashboard" badge="Team workload">
+      <PageHeader title="Dashboard" icon="bar_chart" badge="Team workload">
         <select className="pill max-w-60 cursor-pointer !text-on-surface outline-none" value={scope} onChange={(e) => setScope(e.target.value)} aria-label="Dashboard scope">
           <option value="">Whole workspace</option>
           {tree.data?.spaces.map((s) => (
@@ -77,15 +78,15 @@ export default function DashboardPage() {
       {d && (
         <div className="space-y-4">
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-6">
-            <Stat label="Open tasks" value={d.openTasks} />
-            <Stat label="Overdue" value={d.overdue} tone={d.overdue ? "text-error" : ""} note={d.overdue ? pill("Needs triage", "bg-error-container text-on-error-container") : undefined} />
-            <Stat label="Due in next 7 days" value={d.dueThisWeek} />
-            <Stat label="Unassigned" value={d.unassigned} tone={d.unassigned ? "text-warning" : ""} />
-            <Stat label="Completed (7 days)" value={d.completedLast7} tone="text-success"
+            <Stat icon="format_list_bulleted" label="Open tasks" value={d.openTasks} />
+            <Stat icon="warning" label="Overdue" value={d.overdue} tone={d.overdue ? "text-error" : ""} note={d.overdue ? pill("Needs triage", "bg-error-container text-on-error-container") : undefined} />
+            <Stat icon="event" label="Due in next 7 days" value={d.dueThisWeek} />
+            <Stat icon="person_add" label="Unassigned" value={d.unassigned} tone={d.unassigned ? "text-warning" : ""} />
+            <Stat icon="done_all" label="Completed (7 days)" value={d.completedLast7} tone="text-success"
               note={pill(`${delta > 0 ? "+" : ""}${delta} vs previous 7 days`, delta >= 0 ? "bg-success-container text-on-success-container" : "bg-surface-container text-on-surface-variant")} />
-            <Stat label="Hours tracked this week" value={weekHours(d.timeThisWeekSec)} note={<span className="text-label-sm text-on-surface-variant">since Monday</span>} />
+            <Stat icon="timer" label="Hours tracked this week" value={weekHours(d.timeThisWeekSec)} note={<span className="text-label-sm text-on-surface-variant">since Monday</span>} />
           </div>
-          <Card title="Overdue and due soon">
+          <Card icon="schedule" title="Overdue and due soon">
             {d.dueSoon.length === 0 ? <p className="text-sm text-slate-500">Nothing is overdue or due in the next two days.</p> : (
               <ul className="-mx-4 divide-y divide-outline-variant border-y border-outline-variant">
                 {d.dueSoon.map((t) => {
@@ -104,13 +105,13 @@ export default function DashboardPage() {
             <button className="mt-2 text-xs font-medium text-secondary hover:underline pointer-coarse:min-h-11" onClick={() => nav(`/w/${wid}/my`)}>View my tasks</button>
           </Card>
           <div className="grid gap-4 lg:grid-cols-2">
-            <Card title="Tasks by status">
+            <Card icon="pie_chart" title="Tasks by status">
               <HBars rows={d.byStatus.map((s) => ({ label: s.name, value: s.count, color: s.color }))} />
             </Card>
-            <Card title="Workload by person" note="Open tasks per assignee, then hours tracked this week. A task with several assignees counts for each.">
+            <Card icon="group" title="Workload by person" note="Open tasks per assignee, then hours tracked this week. A task with several assignees counts for each.">
               <HBars rows={d.byAssignee.map((a) => ({ label: a.name, value: a.open, extra: a.userId && hoursOf.get(a.userId) ? weekHours(hoursOf.get(a.userId)!) : undefined }))} />
             </Card>
-            <Card title="Completed per week (last 8 weeks)">
+            <Card icon="trending_up" title="Completed per week (last 8 weeks)">
               <div className="flex h-36 items-end gap-2" role="img" aria-label={`Tasks completed per week: ${d.completedByWeek.map((w) => `${w.weekStart}: ${w.count}`).join(", ")}`}>
                 {d.completedByWeek.map((w) => (
                   <div key={w.weekStart} className="flex flex-1 flex-col items-center justify-end gap-1">
@@ -122,7 +123,7 @@ export default function DashboardPage() {
               </div>
               <p className="mt-2 text-xs text-slate-500">Week starting (Monday).</p>
             </Card>
-            <Card title={`Time logged (30 days): ${formatDuration(d.timeLast30Sec)}`}>
+            <Card icon="history" title={`Time logged (30 days): ${formatDuration(d.timeLast30Sec)}`}>
               <HBars rows={d.timeByUser.map((t) => ({ label: t.name, value: Math.round(t.seconds / 360) / 10, color: "var(--color-tertiary)" }))} unit="h" />
             </Card>
           </div>

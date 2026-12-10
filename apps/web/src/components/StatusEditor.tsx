@@ -26,8 +26,8 @@ export default function StatusEditor({ list, onClose, onChange }: { list: ListDe
   };
 
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-black/30 p-4" role="dialog" aria-modal="true" aria-label="Edit statuses">
-      <div className="w-full max-w-lg rounded-xl bg-white p-5 shadow-xl">
+    <div className="fixed inset-0 z-50 grid place-items-center bg-[rgb(31_35_40/0.22)] backdrop-blur-[2px] p-4" role="dialog" aria-modal="true" aria-label="Edit statuses">
+      <div className="w-full max-w-lg rounded-2xl bg-white fade-in p-5 shadow-xl">
         <div className="mb-3 flex items-center justify-between"><h2 className="text-lg font-semibold">Statuses for {list.list.name}</h2><button className="btn-ghost" onClick={onClose}>Done</button></div>
         {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}
         <ul className="space-y-2">

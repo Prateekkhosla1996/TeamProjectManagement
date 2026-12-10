@@ -148,8 +148,8 @@ export default function ImportDialog({ list, wid, onClose, onDone }: { list: Lis
   const canRun = !!prepared && prepared.tasks.length > 0 && mapping!.title >= 0;
 
   return (
-    <div className="fixed inset-0 z-50 grid grid-cols-[minmax(0,1fr)] place-items-center bg-black/30 p-3" role="dialog" aria-modal="true" aria-labelledby="import-title">
-      <div className="flex max-h-[92dvh] w-full min-w-0 max-w-2xl flex-col rounded-xl bg-white shadow-xl">
+    <div className="fixed inset-0 z-50 grid grid-cols-[minmax(0,1fr)] place-items-center bg-[rgb(31_35_40/0.22)] backdrop-blur-[2px] p-3" role="dialog" aria-modal="true" aria-labelledby="import-title">
+      <div className="flex max-h-[92dvh] w-full min-w-0 max-w-2xl flex-col rounded-2xl bg-white fade-in shadow-xl">
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3">
           <h2 id="import-title" className="text-lg font-semibold">Import tasks into {list.list.name}</h2>
           <button className="btn-ghost" onClick={onClose} disabled={running}>{stage === "done" ? "Close" : "Cancel"}</button>

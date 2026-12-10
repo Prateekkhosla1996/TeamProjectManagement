@@ -42,8 +42,8 @@ export default function AutomationsManager({ list, members, onClose, onChange }:
   const run = async (fn: () => Promise<unknown>) => { setError(""); try { await fn(); onChange(); } catch (e) { setError((e as Error).message); } };
 
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-black/30 p-4" role="dialog" aria-modal="true" aria-label="Automations">
-      <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-xl bg-white p-5 shadow-xl">
+    <div className="fixed inset-0 z-50 grid place-items-center bg-[rgb(31_35_40/0.22)] backdrop-blur-[2px] p-4" role="dialog" aria-modal="true" aria-label="Automations">
+      <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white fade-in p-5 shadow-xl">
         <div className="mb-3 flex items-center justify-between"><h2 className="text-lg font-semibold">Automations for {list.list.name}</h2><button className="btn-ghost" onClick={onClose}>Done</button></div>
         {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}
         <ul className="space-y-2">

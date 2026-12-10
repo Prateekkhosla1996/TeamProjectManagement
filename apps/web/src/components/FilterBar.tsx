@@ -26,7 +26,7 @@ function Menu({ label, count, children }: { label: string; count: number; childr
       <summary className={`pill cursor-pointer list-none ${count ? "!border-secondary-container !bg-secondary-container !text-on-secondary-container" : ""}`}>
         {label}{count > 0 && <span className="rounded-full bg-secondary px-1.5 text-[11px] text-on-secondary tabular-nums">{count}</span>}
       </summary>
-      <div className="absolute inset-x-3 z-30 mt-1 max-h-72 space-y-1 overflow-y-auto rounded-panel border border-outline-variant bg-surface-container-lowest p-2 text-sm shadow-lg sm:inset-x-auto sm:left-0 sm:min-w-44">{children}</div>
+      <div className="absolute inset-x-3 z-30 mt-1 max-h-72 space-y-1 overflow-y-auto card p-2 text-sm shadow-lg sm:inset-x-auto sm:left-0 sm:min-w-44">{children}</div>
     </details>
   );
 }

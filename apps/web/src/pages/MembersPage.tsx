@@ -3,7 +3,7 @@ import { useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { AddMemberResult } from "@team-pm/shared";
 import { api } from "../api";
-import { Avatar, Icon, PageHeader } from "../components/shared";
+import { Avatar, Icon, PageHeader, SectionTitle } from "../components/shared";
 import { useAuth } from "../auth";
 import { downloadBlob } from "../exportCsv";
 
@@ -89,7 +89,7 @@ export default function MembersPage() {
 
   return (
     <div className="h-full overflow-y-auto">
-      <PageHeader title="Members" badge={members.data ? `${accounts.length} active` : undefined} />
+      <PageHeader title="Members" icon="group" badge={members.data ? `${accounts.length} active` : undefined} />
       <div className="flex max-w-3xl flex-col gap-4 p-3 sm:p-5">
       {error && <p role="alert" className="rounded-md bg-error-container px-3 py-2 text-sm text-on-error-container">{error}</p>}
       {resetFor && (
@@ -104,9 +104,8 @@ export default function MembersPage() {
         </div>
       )}
       {isAdmin && (
-        <section aria-labelledby="add-heading" className="rounded-panel border border-outline-variant bg-surface-container-lowest p-4">
-          <h2 id="add-heading" className="text-title-md text-on-surface">Add a member</h2>
-          <p className="mt-1 text-sm text-on-surface-variant">They get an email saying they've been added, with a link to join. Someone who already has an account is added straight away.</p>
+        <section aria-labelledby="add-heading" className="card p-4">
+          <SectionTitle id="add-heading" icon="person_add" title="Add a member" hint="They get an email saying they've been added, with a link to join. Someone who already has an account is added straight away." />
           <form className="mt-3 flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); if (addEmail.trim()) add.mutate({ email: addEmail.trim(), name: addWho.trim() || undefined, role: addRole }); }}>
             <label className="min-w-56 flex-[2]"><span className="mb-1 block text-label-sm text-on-surface-variant">Email</span>
               <input className="input" type="email" required maxLength={200} placeholder="name@company.com" value={addEmail} onChange={(e) => setAddEmail(e.target.value)} /></label>
@@ -135,7 +134,7 @@ export default function MembersPage() {
           )}
         </section>
       )}
-      <section aria-label="Workspace members" className="overflow-hidden rounded-panel border border-outline-variant bg-surface-container-lowest">
+      <section aria-label="Workspace members" className="overflow-hidden card">
         {accounts.map((m) => (
           <Fragment key={m.userId}>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-outline-variant px-3 py-3 last:border-0 sm:px-4">
@@ -150,9 +149,9 @@ export default function MembersPage() {
                 </select>
                 {(m.role === "member" || m.role === "guest" || myRole === "owner") && m.userId !== user?.id && (
                   <button className="btn-ghost" disabled={makeLink.isPending} aria-label={`Create a password reset link for ${m.name}`}
-                    onClick={() => confirm(`Create a one-time password reset link for ${m.name}?\n\nWhoever opens the link can set a new password for this account, so send it only to ${m.name}, privately. It works once and expires in 1 hour. This is recorded in the activity log.`) && makeLink.mutate({ userId: m.userId, name: m.name })}>Reset password</button>
+                    onClick={() => confirm(`Create a one-time password reset link for ${m.name}?\n\nWhoever opens the link can set a new password for this account, so send it only to ${m.name}, privately. It works once and expires in 1 hour. This is recorded in the activity log.`) && makeLink.mutate({ userId: m.userId, name: m.name })}><Icon name="key" />Reset password</button>
                 )}
-                <button className="btn-danger" onClick={() => confirm(`Remove ${m.name}?`) && remove.mutate(m.userId)}>Remove</button>
+                <button className="btn-danger" onClick={() => confirm(`Remove ${m.name}?`) && remove.mutate(m.userId)}><Icon name="delete" />Remove</button>
               </>
             ) : <span className="rounded-md border border-outline-variant bg-surface px-2 py-1 text-xs font-medium capitalize text-on-surface">{m.role}</span>}
             {isAdmin && m.role === "guest" && (
@@ -181,14 +180,13 @@ export default function MembersPage() {
         ))}
       </section>
       {(names.length > 0 || canAddNames) && (
-        <section aria-labelledby="names-heading" className="rounded-panel border border-outline-variant bg-surface-container-lowest">
+        <section aria-labelledby="names-heading" className="card">
           <div className="border-b border-outline-variant p-4">
-            <h2 id="names-heading" className="text-title-md text-on-surface">Names without an account</h2>
-            <p className="mt-1 text-sm text-on-surface-variant">People you can assign work to before they join (or who never will). They can't sign in and get no notifications or email. When someone joins, merge their name into their account to hand over their tasks.</p>
+            <SectionTitle id="names-heading" icon="sell" title="Names without an account" hint={<>People you can assign work to before they join (or who never will). They can't sign in and get no notifications or email. When someone joins, merge their name into their account to hand over their tasks.</>} />
             {canAddNames && (
               <form className="mt-3 flex gap-2" onSubmit={(e) => { e.preventDefault(); if (newName.trim()) addName.mutate(newName.trim()); }}>
                 <input className="input" maxLength={80} placeholder="Name, e.g. Alex (contractor)" aria-label="New name" value={newName} onChange={(e) => setNewName(e.target.value)} />
-                <button className="btn-primary" disabled={!newName.trim() || addName.isPending}><Icon name="add" />Add name</button>
+                <button className="btn-secondary" disabled={!newName.trim() || addName.isPending}><Icon name="add" />Add name</button>
               </form>
             )}
           </div>
@@ -212,14 +210,13 @@ export default function MembersPage() {
         </section>
       )}
       {isAdmin && (
-        <section aria-labelledby="invite-heading" className="rounded-panel border border-outline-variant bg-surface-container-lowest p-4">
-          <h2 id="invite-heading" className="text-title-md text-on-surface">Share an invite link</h2>
-          <p className="mb-3 mt-1 text-sm text-on-surface-variant">Or make a link anyone with it can use, for example to post in a team chat.</p>
+        <section aria-labelledby="invite-heading" className="card p-4">
+          <div className="mb-3"><SectionTitle id="invite-heading" icon="link" title="Share an invite link" hint="Or make a link anyone with it can use, for example to post in a team chat." /></div>
           <div className="flex flex-wrap gap-2">
             <select className="input !w-auto" value={inviteRole} onChange={(e) => setInviteRole(e.target.value)} aria-label="Invite role">
               {myRole === "owner" && <option value="admin">Admin</option>}<option value="member">Member</option><option value="guest">Guest</option>
             </select>
-            <button className="btn-primary" disabled={invite.isPending} onClick={() => { setError(""); invite.mutate(); }}>Create invite link</button>
+            <button className="btn-primary" disabled={invite.isPending} onClick={() => { setError(""); invite.mutate(); }}><Icon name="link" />Create invite link</button>
           </div>
           <label className="mt-2 flex items-center gap-2 text-sm text-on-surface pointer-coarse:min-h-11"><input type="checkbox" className="accent-primary" checked={singleUse} onChange={(e) => setSingleUse(e.target.checked)} />Single use: stops working after one person joins</label>
           {link && (
@@ -230,7 +227,7 @@ export default function MembersPage() {
           )}
           <p className="mt-2 text-xs text-slate-500">Member and guest links expire after 7 days, admin links after 1 day. Share them privately, and revoke any you no longer need.</p>
 
-          <h3 className="mb-2 mt-5 text-xs font-medium text-on-surface">Pending invites{invites.data ? ` (${invites.data.invites.length})` : ""}</h3>
+          <h3 className="mb-2 mt-5 flex items-center gap-1.5 text-label-sm uppercase tracking-[0.08em] text-slate-500"><Icon name="mark_email_read" size={14} />Pending invites{invites.data ? ` (${invites.data.invites.length})` : ""}</h3>
           {invites.isLoading && <p className="text-sm text-slate-500">Loading…</p>}
           {invites.data?.invites.length === 0 && <p className="rounded-md bg-surface-container-low p-3 text-sm text-on-surface-variant">No pending invites. Invites that expired, were used up or were revoked are not shown.</p>}
           <ul className="divide-y divide-outline-variant overflow-hidden rounded-md border border-outline-variant empty:hidden">
@@ -238,17 +235,17 @@ export default function MembersPage() {
               const canRevoke = myRole === "owner" || i.role !== "admin" || i.mine;
               return (
                 <li key={i.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-sm">
-                  <span className="chip bg-secondary-container capitalize text-on-secondary-container">{i.role}</span>
+                  <span className="icon-tile h-8 w-8 rounded-full"><Icon name={i.email ? "mail" : "link"} size={16} /></span><span className="chip bg-secondary-container capitalize text-on-secondary-container">{i.role}</span>
                   <span className="min-w-0 flex-1 text-slate-600">
                     {i.email ? <span className="font-medium text-on-surface">{i.name ? `${i.name} · ` : ""}{i.email}</span> : i.maxUses === 1 ? "Single use" : i.uses > 0 ? `Used ${i.uses} time${i.uses === 1 ? "" : "s"}` : "Not used yet"}
                     <span className="text-slate-400"> · by {i.mine ? "you" : i.createdByName} · {expiresIn(i.expiresAt)}</span>
                   </span>
                   {i.email && canRevoke && <button className="btn-ghost" disabled={add.isPending} aria-label={`Send the invite to ${i.email} again`}
-                    onClick={() => add.mutate({ email: i.email!, name: i.name ?? undefined, role: i.role })}>Resend</button>}
-                  {i.token && <button className="btn-ghost" onClick={() => copyInvite(i.id, i.token!)} aria-label={`Copy the ${i.role} invite link`}>{copied === i.id ? "Copied" : "Copy link"}</button>}
+                    onClick={() => add.mutate({ email: i.email!, name: i.name ?? undefined, role: i.role })}><Icon name="send" />Resend</button>}
+                  {i.token && <button className="btn-ghost" onClick={() => copyInvite(i.id, i.token!)} aria-label={`Copy the ${i.role} invite link`}><Icon name={copied === i.id ? "check" : "content_copy"} />{copied === i.id ? "Copied" : "Copy link"}</button>}
                   {canRevoke
                     ? <button className="btn-danger" disabled={revoke.isPending} aria-label={`Revoke the ${i.role} invite link`}
-                        onClick={() => confirm(`Revoke this ${i.role} invite link?\n\nAnyone who has it will no longer be able to join with it. People who already joined stay.`) && revoke.mutate(i.id)}>Revoke</button>
+                        onClick={() => confirm(`Revoke this ${i.role} invite link?\n\nAnyone who has it will no longer be able to join with it. People who already joined stay.`) && revoke.mutate(i.id)}><Icon name="link_off" />Revoke</button>
                     : <span className="text-xs text-slate-400" title="Only the owner can revoke an admin link made by someone else">Owner only</span>}
                 </li>
               );
@@ -258,8 +255,8 @@ export default function MembersPage() {
       )}
 
       {isAdmin && (
-        <section aria-labelledby="export-heading" className="rounded-panel border border-outline-variant bg-surface-container-lowest p-4">
-          <h2 id="export-heading" className="mb-3 text-title-md text-on-surface">Export your data</h2>
+        <section aria-labelledby="export-heading" className="card p-4">
+          <div className="mb-3"><SectionTitle id="export-heading" icon="download" title="Export your data" /></div>
           <div className="space-y-4 text-sm">
             <div>
               <p className="mb-2 text-on-surface-variant">

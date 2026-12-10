@@ -4,7 +4,7 @@ import { useAuth } from "../auth";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { NotificationItem } from "@team-pm/shared";
 import { api } from "../api";
-import { Avatar, Icon, PageHeader, timeAgo } from "../components/shared";
+import { Avatar, EmptyState, Icon, PageHeader, timeAgo } from "../components/shared";
 
 type Filter = "all" | "unread" | "mentions";
 
@@ -40,7 +40,7 @@ export default function InboxPage() {
 
   return (
     <div className="h-full overflow-y-auto">
-      <PageHeader title="Inbox" badge={q.data?.unread ? `${q.data.unread} unread` : undefined}>
+      <PageHeader title="Inbox" icon="inbox" badge={q.data?.unread ? `${q.data.unread} unread` : undefined}>
         <button className="btn-secondary" disabled={!q.data?.unread} onClick={() => readAll.mutate()}><Icon name="done_all" />Mark all read</button>
       </PageHeader>
       <div className="max-w-3xl p-3 sm:p-5">
@@ -58,7 +58,7 @@ export default function InboxPage() {
           ))}
         </div>
       )}
-      {q.data && shown.length === 0 && <p className="rounded-panel border border-outline-variant bg-surface-container-lowest p-6 text-center text-slate-500">{filter === "all" ? "You're all caught up." : filter === "unread" ? "Nothing unread." : "No one has mentioned you yet."}</p>}
+      {q.data && shown.length === 0 && <EmptyState icon={filter === "all" ? "mark_email_read" : "inbox"} title={filter === "all" ? "You're all caught up." : filter === "unread" ? "Nothing unread." : "No one has mentioned you yet."} />}
       <div className="overflow-hidden rounded-panel empty:hidden border border-outline-variant bg-surface-container-lowest ">
         {shown.map((n) => (
           <button key={n.id} onClick={() => open(n)} className={`flex w-full items-start gap-3 border-b border-outline-variant px-3 py-3 text-left text-sm transition-colors duration-100 last:border-0 hover:bg-surface-container-low sm:px-4 ${n.read ? "" : "bg-primary-container/40"}`}>

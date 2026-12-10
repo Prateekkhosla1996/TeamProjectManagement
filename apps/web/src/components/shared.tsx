@@ -15,18 +15,32 @@ export function Icon({ name, size = 16, className = "", label }: { name: IconNam
 export const useRole = () => useOutletContext<{ role: Role }>().role;
 
 export const PRIORITY_STYLE: Record<Priority, string> = {
-  none: "bg-surface-container text-slate-500",
-  low: "bg-tertiary-container text-on-tertiary-container",
-  normal: "bg-surface-container text-on-surface-variant",
+  none: "bg-surface-container-low text-slate-500",
+  low: "bg-tertiary-container/70 text-on-tertiary-container",
+  normal: "bg-surface-container-low text-on-surface-variant",
   high: "bg-warning-container text-on-warning-container",
   urgent: "bg-error-container text-on-error-container",
 };
+const PRIORITY_FLAG: Record<Priority, string> = {
+  none: "text-slate-400", low: "text-tertiary/70", normal: "text-slate-400", high: "text-warning", urgent: "text-error",
+};
 
+/** A task's priority as a soft pill with a flag. */
+export function PriorityChip({ priority, className = "" }: { priority: Priority; className?: string }) {
+  if (priority === "none") return null;
+  return (
+    <span className={`chip capitalize ${PRIORITY_STYLE[priority]} ${className}`}>
+      <Icon name="flag" size={12} className={PRIORITY_FLAG[priority]} />{priority}
+    </span>
+  );
+}
+
+/** A status as a soft tint of its colour with a dot. */
 export function StatusChip({ status }: { status?: Status }) {
   if (!status) return null;
   return (
-    <span className="chip" style={{ background: status.color + "26", color: status.color }}>
-      {status.name}
+    <span className="chip" style={{ background: status.color + "1a", color: status.color }}>
+      <span className="h-1.5 w-1.5 rounded-full" style={{ background: status.color }} aria-hidden="true" />{status.name}
     </span>
   );
 }
@@ -71,7 +85,7 @@ const AVATAR_TONES = [
 ];
 
 export function initials(name: string) {
-  return name.split(/s+/).filter(Boolean).map((p) => p[0]).slice(0, 2).join("").toUpperCase() || "?";
+  return name.split(/\s+/).filter(Boolean).map((p) => p[0]).slice(0, 2).join("").toUpperCase() || "?";
 }
 
 /** A person shown as initials on a soft tone that stays the same for the same name. */
@@ -80,27 +94,54 @@ export function Avatar({ name, size = "sm" }: { name: string; size?: "sm" | "md"
   for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
   const tone = AVATAR_TONES[h % AVATAR_TONES.length];
   const dims = size === "md" ? "h-8 w-8 text-xs" : "h-6 w-6 text-[10px]";
-  return <span title={name} className={`grid shrink-0 place-items-center rounded-full font-semibold ${dims} ${tone}`}>{initials(name)}</span>;
+  return <span title={name} className={`grid shrink-0 place-items-center rounded-full font-semibold tracking-tight ring-2 ring-surface-container-lowest ${dims} ${tone}`}>{initials(name)}</span>;
 }
 
 /** The product mark shown above the sign-in, sign-up and password screens. */
 export function Brand() {
   return (
     <div className="flex items-center gap-2">
-      <span className="grid h-8 w-8 place-items-center rounded-md bg-primary text-[13px] font-semibold text-on-primary" aria-hidden="true">TP</span>
+      <span className="grid h-8 w-8 place-items-center rounded-lg bg-gradient-to-br from-[#b9552c] to-primary text-[13px] font-semibold text-on-primary shadow-sm" aria-hidden="true">TP</span>
       <span className="text-headline-md text-on-surface">Team PM</span>
     </div>
   );
 }
 
-/** The white bar at the top of a page: title on the left, an optional badge, and actions on the right. */
-export function PageHeader({ title, badge, children }: { title: string; badge?: React.ReactNode; children?: React.ReactNode }) {
+/** The bar at the top of a page: an optional icon, the title, an optional badge, and actions on the right. */
+export function PageHeader({ title, badge, icon, children }: { title: string; badge?: React.ReactNode; icon?: IconName; children?: React.ReactNode }) {
   return (
-    <header className="top-0 z-10 flex min-h-12 md:sticky flex-wrap items-center gap-x-3 gap-y-2 border-b border-outline-variant bg-surface-container-lowest px-3 py-2 sm:px-5">
+    <header className="top-0 z-10 flex min-h-14 md:sticky flex-wrap items-center gap-x-3 gap-y-2 border-b border-outline-variant/80 bg-surface-container-lowest/85 px-3 py-2.5 backdrop-blur-md sm:px-6">
+      {icon && <span className="icon-tile h-8 w-8 bg-primary-container text-primary"><Icon name={icon} size={18} /></span>}
       <h1 className="min-w-0 truncate text-headline-md text-on-surface">{title}</h1>
-      {badge && <span className="rounded-full bg-surface-container px-2 py-0.5 text-label-sm text-on-surface-variant tabular-nums">{badge}</span>}
+      {badge && <span className="rounded-full bg-surface-container-low px-2 py-0.5 text-label-sm text-on-surface-variant ring-1 ring-outline-variant/70 tabular-nums">{badge}</span>}
       {children && <div className="ml-auto flex flex-wrap items-center gap-2">{children}</div>}
     </header>
+  );
+}
+
+/** A section heading with a small icon tile, for cards on settings-style pages. */
+export function SectionTitle({ icon, title, hint, id, children }: { icon: IconName; title: string; hint?: React.ReactNode; id?: string; children?: React.ReactNode }) {
+  return (
+    <div className="flex items-start gap-3">
+      <span className="icon-tile h-8 w-8"><Icon name={icon} size={18} /></span>
+      <div className="min-w-0 flex-1">
+        <h2 id={id} className="text-title-md text-on-surface">{title}</h2>
+        {hint && <p className="mt-0.5 text-sm text-on-surface-variant">{hint}</p>}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+/** A calm, centred empty state with an icon. */
+export function EmptyState({ icon, title, hint, children }: { icon: IconName; title: string; hint?: React.ReactNode; children?: React.ReactNode }) {
+  return (
+    <div className="card flex flex-col items-center gap-2 px-6 py-10 text-center">
+      <span className="icon-tile mb-1 h-11 w-11 rounded-full"><Icon name={icon} size={22} /></span>
+      <p className="text-sm font-medium text-on-surface">{title}</p>
+      {hint && <p className="max-w-sm text-sm text-on-surface-variant">{hint}</p>}
+      {children}
+    </div>
   );
 }
 

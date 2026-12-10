@@ -3,82 +3,84 @@
 @import "@fontsource-variable/jetbrains-mono/wght.css";
 
 /*
-  Relay PM design system (from the Stitch project): cool alabaster surfaces, burnt terracotta for
-  creation actions, cobalt for active and informational states, flat 1px hairlines, no drop shadows.
-  The stock Tailwind slate / indigo / red scales are remapped onto the Relay palette so every screen
-  that still uses them picks up the same look.
+  Team PM design system: quiet, warm-neutral surfaces, terracotta for creation actions, a soft cobalt for
+  active and informational states. Hairlines are light, corners are generous, and cards sit on a whisper
+  of shadow rather than heavy borders. Status colours are muted tints, never loud fills.
+  The stock Tailwind slate / indigo / red scales are remapped onto this palette so every screen that
+  still uses them picks up the same look.
 */
 @theme {
   --font-sans: "Inter Variable", "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
 
   /* Relay roles */
-  --color-primary: #973319;
+  --color-primary: #a4441f;
   --color-on-primary: #ffffff;
-  --color-primary-container: #ffede9;
-  --color-on-primary-container: #611200;
-  --color-secondary: #0051d5;
+  --color-primary-container: #fbeee8;
+  --color-on-primary-container: #7a2d10;
+  --color-secondary: #3460d9;
   --color-on-secondary: #ffffff;
-  --color-secondary-container: #dbe1ff;
-  --color-on-secondary-container: #00174b;
+  --color-secondary-container: #e9eefc;
+  --color-on-secondary-container: #1f3a8a;
   --color-tertiary: #005e6e;
-  --color-tertiary-container: #d8f6ff;
-  --color-on-tertiary-container: #001f26;
+  --color-tertiary-container: #e3f4f6;
+  --color-on-tertiary-container: #0f4c57;
   --color-success: #166534;
-  --color-success-container: #dcfce7;
-  --color-on-success-container: #14532d;
+  --color-success-container: #e7f6ec;
+  --color-on-success-container: #1d5c37;
   --color-warning: #b45309;
-  --color-warning-container: #fef3c7;
-  --color-on-warning-container: #78350f;
-  --color-error: #ba1a1a;
-  --color-error-container: #ffdad6;
-  --color-on-error-container: #93000a;
-  --color-surface: #f8f9fb;
+  --color-warning-container: #fcf2dc;
+  --color-on-warning-container: #7c4a12;
+  --color-error: #c0392b;
+  --color-error-container: #fbe9e7;
+  --color-on-error-container: #9b2c20;
+  --color-surface: #f7f7f5;
   --color-surface-container-lowest: #ffffff;
-  --color-surface-container-low: #f2f4f6;
-  --color-surface-container: #edeef0;
-  --color-surface-container-high: #e7e8ea;
-  --color-surface-container-highest: #e1e2e4;
-  --color-on-surface: #191c1e;
-  --color-on-surface-variant: #444749;
-  --color-outline: #757779;
-  --color-outline-variant: #e1e2e4;
+  --color-surface-container-low: #f3f3f1;
+  --color-surface-container: #eeeeec;
+  --color-surface-container-high: #e8e8e5;
+  --color-surface-container-highest: #e1e1de;
+  --color-on-surface: #1f2328;
+  --color-on-surface-variant: #5b6068;
+  --color-outline: #c9cacd;
+  --color-outline-variant: #ebebe8;
   --color-inverse-surface: #2e3132;
   --color-inverse-on-surface: #f0f1f3;
 
   /* Neutrals: slate -> Relay surfaces and text */
-  --color-slate-50: #f8f9fb;
-  --color-slate-100: #f2f4f6;
-  --color-slate-200: #e1e2e4;
-  --color-slate-300: #cdcfd2;
-  --color-slate-400: #8e9194;
-  --color-slate-500: #5e6164;
-  --color-slate-600: #444749;
+  --color-slate-50: #f7f7f5;
+  --color-slate-100: #f1f1ef;
+  --color-slate-200: #e6e6e3;
+  --color-slate-300: #d2d3d5;
+  --color-slate-400: #989ca3;
+  --color-slate-500: #6b7079;
+  --color-slate-600: #4e535b;
   --color-slate-700: #2f3234;
   --color-slate-800: #191c1e;
   --color-slate-900: #0f1112;
 
   /* Accent: indigo -> Relay cobalt (selection, links, info) */
-  --color-indigo-50: #eef2ff;
-  --color-indigo-100: #dbe1ff;
+  --color-indigo-50: #f1f4fd;
+  --color-indigo-100: #e3e9fb;
   --color-indigo-200: #b4c3ff;
   --color-indigo-300: #8aa4ff;
   --color-indigo-400: #5b82f5;
   --color-indigo-500: #2b66e6;
-  --color-indigo-600: #0051d5;
-  --color-indigo-700: #0043b0;
+  --color-indigo-600: #3460d9;
+  --color-indigo-700: #2a4fb8;
   --color-indigo-800: #00308a;
   --color-indigo-900: #00174b;
 
   /* Error */
-  --color-red-50: #fff1ef;
-  --color-red-100: #ffdad6;
-  --color-red-500: #d6352f;
-  --color-red-600: #ba1a1a;
-  --color-red-700: #93000a;
+  --color-red-50: #fdf3f1;
+  --color-red-100: #fbe4e0;
+  --color-red-500: #d4513f;
+  --color-red-600: #c0392b;
+  --color-red-700: #9b2c20;
 
-  /* Panels are 10px, controls 6px; chips and view pills are full pills. */
-  --radius-panel: 10px;
+  /* Panels are 12px, controls 8px; chips and view pills are full pills. */
+  --radius-panel: 12px;
+  --radius-md: 8px;
 
   /* Compact density: 13px body text. Phones keep 16px inputs (text-base) so iOS does not zoom. */
   --text-sm: 0.8125rem;
@@ -102,9 +104,13 @@
   --text-label-sm--letter-spacing: 0.2px;
   --text-label-sm--font-weight: 500;
 
-  /* Flat: tonal layers and hairlines instead of small shadows (menus and dialogs keep theirs). */
-  --shadow-xs: none;
-  --shadow-sm: none;
+  /* Soft, low shadows: enough to lift a card off the page without drawing a line around it. */
+  --shadow-xs: 0 1px 2px rgb(31 35 40 / 0.04);
+  --shadow-sm: 0 1px 2px rgb(31 35 40 / 0.04), 0 1px 3px rgb(31 35 40 / 0.05);
+  --shadow-card: 0 1px 2px rgb(31 35 40 / 0.03), 0 2px 8px -2px rgb(31 35 40 / 0.06);
+  --shadow-lg: 0 8px 24px -6px rgb(31 35 40 / 0.12), 0 2px 6px -2px rgb(31 35 40 / 0.06);
+  --shadow-xl: 0 20px 48px -12px rgb(31 35 40 / 0.18), 0 4px 12px -4px rgb(31 35 40 / 0.06);
+  --shadow-lift: 0 4px 12px -2px rgb(31 35 40 / 0.08), 0 2px 4px -2px rgb(31 35 40 / 0.05);
 
   --ease-surface-enter: cubic-bezier(0.2, 0, 0, 1);
   --ease-surface-exit: cubic-bezier(0.3, 0, 1, 1);
@@ -116,38 +122,55 @@ body {
   font-feature-settings: "cv11", "ss01";
 }
 ::selection { @apply bg-secondary-container text-on-secondary-container; }
-:focus-visible { outline: 2px solid var(--color-secondary); outline-offset: 2px; }
+:focus-visible { outline: 2px solid color-mix(in srgb, var(--color-secondary) 55%, transparent); outline-offset: 2px; }
+/* Thin, quiet scrollbars. */
+* { scrollbar-width: thin; scrollbar-color: var(--color-surface-container-highest) transparent; }
+@media (prefers-reduced-motion: no-preference) {
+  .fade-in { animation: fade-in 160ms var(--ease-surface-enter); }
+}
+@keyframes fade-in { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: none; } }
 .tabular-nums, time { font-variant-numeric: tabular-nums; }
 
 @utility btn {
-  @apply inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors duration-100 ease-out pointer-coarse:min-h-11 disabled:opacity-50;
+  @apply inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-[background-color,border-color,color,box-shadow] duration-150 ease-out select-none whitespace-nowrap pointer-coarse:min-h-11 disabled:pointer-events-none disabled:opacity-45;
 }
 @utility btn-primary {
-  @apply btn bg-primary text-on-primary hover:bg-on-primary-container focus-visible:outline-primary;
+  @apply btn bg-primary text-on-primary shadow-[0_1px_2px_rgb(122_45_16/0.18),inset_0_1px_0_rgb(255_255_255/0.12)] hover:bg-[#933b1a] active:bg-on-primary-container focus-visible:outline-primary/50;
 }
 @utility btn-secondary {
-  @apply btn border border-outline-variant bg-surface-container-lowest text-on-surface hover:border-outline hover:bg-surface-container-low;
+  @apply btn border border-outline-variant bg-surface-container-lowest text-on-surface shadow-xs hover:border-outline hover:bg-surface-container-low;
 }
 @utility btn-ghost {
   @apply btn text-on-surface-variant hover:bg-surface-container hover:text-on-surface;
 }
 @utility btn-danger {
-  @apply btn text-error hover:bg-error-container/60;
+  @apply btn text-error/90 hover:bg-error-container hover:text-error;
 }
 @utility input {
-  @apply w-full rounded-md border border-outline-variant bg-surface-container-lowest px-3 py-1.5 text-base text-on-surface outline-none placeholder:text-slate-500 md:text-sm pointer-coarse:min-h-11 focus:border-secondary focus:ring-1 focus:ring-secondary disabled:bg-surface-container-low disabled:text-slate-500;
+  @apply w-full rounded-md border border-outline-variant bg-surface-container-lowest px-3 py-1.5 text-base text-on-surface shadow-xs outline-none transition-[border-color,box-shadow] duration-150 placeholder:text-slate-400 hover:border-outline md:text-sm pointer-coarse:min-h-11 focus:border-secondary/60 focus:ring-3 focus:ring-secondary/12 disabled:bg-surface-container-low disabled:text-slate-500 disabled:shadow-none;
 }
 @utility chip {
-  @apply inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium;
+  @apply inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap;
 }
 /* A pill-shaped filter / toolbar control (Stitch "chip-action"). */
 @utility pill {
-  @apply inline-flex items-center gap-1 rounded-full border border-outline-variant bg-surface-container-lowest px-2.5 py-1 text-xs font-medium text-on-surface-variant transition-colors duration-100 hover:bg-surface-container-low hover:text-on-surface pointer-coarse:min-h-11;
+  @apply inline-flex items-center gap-1 rounded-full border border-outline-variant bg-surface-container-lowest px-2.5 py-1 text-xs font-medium text-on-surface-variant shadow-xs transition-colors duration-150 hover:border-outline hover:text-on-surface pointer-coarse:min-h-11;
 }
 /* A white panel with a hairline border (cards, groups, settings sections). */
 @utility card {
-  @apply rounded-panel border border-outline-variant bg-surface-container-lowest;
+  @apply rounded-panel border border-outline-variant/80 bg-surface-container-lowest shadow-card;
+}
+/* A small round tile holding an icon, used beside section titles and in empty states. */
+@utility icon-tile {
+  @apply grid shrink-0 place-items-center rounded-lg bg-surface-container text-on-surface-variant;
 }
 @utility kbd {
   @apply rounded-sm bg-surface-container px-1.5 py-0.5 font-mono text-[11px] leading-[14px] font-medium text-on-surface-variant;
+}
+/* The sign-in screens: a soft warm glow behind the card. */
+@utility auth-bg {
+  background:
+    radial-gradient(60rem 30rem at 15% -10%, rgb(164 68 31 / 0.07), transparent 60%),
+    radial-gradient(50rem 30rem at 110% 110%, rgb(52 96 217 / 0.06), transparent 60%),
+    var(--color-surface);
 }

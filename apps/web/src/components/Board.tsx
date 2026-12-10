@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { formatDuration, type Priority, type Status, type Tag, type Task, describeRepeat } from "@team-pm/shared";
-import { Avatar, Icon, PRIORITY_STYLE, TagChips, formatDate, isOverdue } from "./shared";
+import { Avatar, Icon, PriorityChip, TagChips, formatDate, isOverdue } from "./shared";
 
 interface Props {
   statuses: Status[];
@@ -66,10 +66,10 @@ export default function Board({ statuses, tasks, names, tagsById, canEdit, activ
                     <div className={`font-medium text-pretty ${t.completedAt ? "text-on-surface-variant line-through" : "text-on-surface"}`}>{t.title}</div>
                     {t.tagIds.length > 0 && <TagChips ids={t.tagIds} byId={tagsById} max={3} />}
                     <div className="flex flex-wrap items-center gap-2 text-xs">
-                      {t.priority !== "none" && <span className={`chip capitalize ${PRIORITY_STYLE[t.priority as Priority]}`}>{t.priority}</span>}
+                      <PriorityChip priority={t.priority as Priority} />
                       {t.blockedCount > 0 && <span className="chip bg-error-container text-on-error-container">Blocked by {t.blockedCount}</span>}
-                      {t.attachmentCount > 0 && <span className="text-slate-500" aria-label={`${t.attachmentCount} attachments`}>{"\u{1F4CE}"} {t.attachmentCount}</span>}
-                      {t.recurrence && <span className="text-slate-500" title={`Repeats ${describeRepeat(t)}`}>↻</span>}
+                      {t.attachmentCount > 0 && <span className="inline-flex items-center gap-0.5 text-slate-500" aria-label={`${t.attachmentCount} attachments`}><Icon name="attach_file" size={13} />{t.attachmentCount}</span>}
+                      {t.recurrence && <span className="inline-flex text-slate-500" title={`Repeats ${describeRepeat(t)}`} aria-label={`Repeats ${describeRepeat(t)}`}><Icon name="repeat" size={13} /></span>}
                       {t.subtaskCount > 0 && <span className="inline-flex items-center gap-0.5 text-on-surface-variant tabular-nums" title="Subtasks done"><Icon name="check_circle" size={12} />{t.subtaskDone}/{t.subtaskCount} subtasks</span>}
                       {t.trackedSec > 0 && <span className="inline-flex items-center gap-0.5 text-on-surface-variant tabular-nums" title="Time tracked"><Icon name="schedule" size={12} />{formatDuration(t.trackedSec)}</span>}
                       {t.dueDate && <span className={`inline-flex items-center gap-1 tabular-nums ${isOverdue(t) ? "font-semibold text-error" : "text-on-surface-variant"}`}><Icon name="calendar_today" size={12} />{formatDate(t.dueDate)}</span>}

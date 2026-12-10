@@ -1,6 +1,6 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { PRIORITIES, type CustomField, type Priority, type Status, type Tag, type Task, formatDuration } from "@team-pm/shared";
-import { Avatar, PRIORITY_STYLE, TagChips, formatDate, isOverdue } from "./shared";
+import { Avatar, Icon, PriorityChip, TagChips, formatDate, isOverdue } from "./shared";
 
 interface Props {
   tasks: Task[];
@@ -124,7 +124,7 @@ export default function TableView(p: Props) {
           <summary className={`btn-ghost cursor-pointer list-none ${hiddenCount ? "bg-indigo-50 text-indigo-700" : ""}`}>
             Columns{hiddenCount > 0 && <span className="ml-1 rounded-full bg-indigo-600 px-1.5 text-xs text-white" aria-label={`${hiddenCount} hidden`}>{hiddenCount} hidden</span>}
           </summary>
-          <div className="absolute bottom-full right-0 z-30 mb-1 max-h-72 w-60 sm:bottom-auto sm:mb-0 sm:mt-1 space-y-1 overflow-y-auto rounded-panel border border-outline-variant bg-surface-container-lowest p-2 text-sm shadow-lg " role="group" aria-label="Choose columns">
+          <div className="absolute bottom-full right-0 z-30 mb-1 max-h-72 w-60 sm:bottom-auto sm:mb-0 sm:mt-1 space-y-1 overflow-y-auto card p-2 text-sm shadow-lg " role="group" aria-label="Choose columns">
             <label className="flex items-center gap-2 rounded px-1 py-0.5 text-slate-400"><input type="checkbox" checked disabled />Task (always shown)</label>
             {columns.map((c) => (
               <label key={c.id} className="flex cursor-pointer items-center gap-2 rounded px-1 py-0.5 hover:bg-slate-50 pointer-coarse:py-2">
@@ -135,7 +135,7 @@ export default function TableView(p: Props) {
           </div>
         </details>
       </div>
-      <div className="overflow-x-auto rounded-panel border border-outline-variant bg-surface-container-lowest ">
+      <div className="overflow-x-auto card ">
         <table className="w-full border-collapse text-sm" style={{ minWidth: `${14 + visibleCount * 7}rem` }} aria-label="Tasks table">
           <thead>
             <tr>
@@ -162,7 +162,7 @@ export default function TableView(p: Props) {
                     <button className="block max-w-full truncate text-left hover:underline pointer-coarse:py-2" title={t.title} onClick={() => p.onOpen(t.id)}>
                       <span className={t.completedAt ? "text-slate-400 line-through" : ""}>{t.title}</span>
                       {t.subtaskCount > 0 && <span className="ml-2 text-xs text-slate-500">{t.subtaskDone}/{t.subtaskCount}</span>}
-                      {t.blockedCount > 0 && <span className="chip ml-2 bg-red-50 text-red-700">Blocked</span>}
+                      {t.blockedCount > 0 && <span className="chip ml-2 bg-error-container text-on-error-container"><Icon name="lock" size={12} />Blocked</span>}
                     </button>
                   </td>
                   {show("status") && (
@@ -175,7 +175,7 @@ export default function TableView(p: Props) {
                   <td className="px-3 py-1.5">
                     {p.canEdit
                       ? <select className="rounded border border-transparent bg-transparent text-xs capitalize hover:border-slate-300 pointer-coarse:min-h-10 pointer-coarse:border-slate-300 pointer-coarse:text-sm" aria-label={`Priority of ${t.title}`} value={t.priority} onChange={(e) => p.onPriority(t.id, e.target.value as Priority)}>{PRIORITIES.map((x) => <option key={x} value={x}>{x}</option>)}</select>
-                      : t.priority !== "none" && <span className={`chip ${PRIORITY_STYLE[t.priority]}`}>{t.priority}</span>}
+                      : <PriorityChip priority={t.priority} />}
                   </td>)}
                   {show("assignee") && (
                   <td className="px-3 py-1.5">

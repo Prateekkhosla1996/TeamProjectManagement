@@ -35,7 +35,7 @@ export default function ResetPasswordPage() {
   }
 
   return (
-    <div className="flex min-h-dvh flex-col items-center justify-center gap-6 p-4 sm:p-6"><Brand />
+    <div className="auth-bg flex min-h-dvh flex-col items-center justify-center gap-6 p-4 sm:p-6"><Brand />
       <div className="card w-full max-w-sm space-y-4 p-6">
         <h1 className="text-headline-lg text-on-surface">Choose a new password</h1>
         {!token ? (

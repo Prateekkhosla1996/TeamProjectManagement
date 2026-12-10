@@ -90,7 +90,7 @@ export default function AuthPage({ mode }: { mode: "login" | "register" }) {
 
   if (step) {
     return (
-      <div className="flex min-h-dvh flex-col items-center justify-center gap-6 p-4 sm:p-6"><Brand />
+      <div className="auth-bg flex min-h-dvh flex-col items-center justify-center gap-6 p-4 sm:p-6"><Brand />
         <form onSubmit={verify} className="card w-full max-w-sm space-y-4 p-6">
           <div className="space-y-1"><span className="block text-label-sm uppercase tracking-wider text-secondary">Step 2 of 2</span><h1 className="text-headline-lg text-on-surface">Check your email</h1></div>
           <p className="text-sm text-on-surface-variant">
@@ -119,7 +119,7 @@ export default function AuthPage({ mode }: { mode: "login" | "register" }) {
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) => setForm({ ...form, [k]: e.target.value });
 
   return (
-    <div className="flex min-h-dvh flex-col items-center justify-center gap-6 p-4 sm:p-6"><Brand />
+    <div className="auth-bg flex min-h-dvh flex-col items-center justify-center gap-6 p-4 sm:p-6"><Brand />
       <form onSubmit={submit} className="card w-full max-w-sm space-y-4 p-6">
         {cfg.data?.otp && <span className="block text-label-sm uppercase tracking-wider text-secondary">Step 1 of 2</span>}
         <h1 className="!mt-1 text-headline-lg text-on-surface">{mode === "login" ? "Sign in" : invite ? (preview.data ? `Join ${preview.data.workspaceName}` : "Join your team") : "Create your workspace"}</h1>

@@ -21,8 +21,8 @@ export default function FieldsManager({ list, onClose, onChange }: { list: ListD
   const parseOptions = (s: string) => s.split(",").map((o) => o.trim()).filter(Boolean);
 
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-black/30 p-4" role="dialog" aria-modal="true" aria-label="Custom fields">
-      <div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-xl bg-white p-5 shadow-xl">
+    <div className="fixed inset-0 z-50 grid place-items-center bg-[rgb(31_35_40/0.22)] backdrop-blur-[2px] p-4" role="dialog" aria-modal="true" aria-label="Custom fields">
+      <div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl bg-white fade-in p-5 shadow-xl">
         <div className="mb-3 flex items-center justify-between"><h2 className="text-lg font-semibold">Custom fields for {list.list.name}</h2><button className="btn-ghost" onClick={onClose}>Done</button></div>
         {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}
         {list.fields.length === 0 && <p className="mb-3 text-sm text-slate-500">No custom fields yet. Add one below; it appears on every task in this list.</p>}

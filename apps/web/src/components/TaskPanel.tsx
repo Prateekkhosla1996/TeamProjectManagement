@@ -86,15 +86,15 @@ export default function TaskPanel({ taskId, wid, statuses, canEdit, onClose, onC
     patch.mutate({ assigneeIds: task.assigneeIds.includes(id) ? task.assigneeIds.filter((x) => x !== id) : [...task.assigneeIds, id] });
   const checkDone = d.checklist.filter((c) => c.done).length;
 
-  const label = "mb-1 block text-label-sm text-on-surface-variant";
+  const label = "mb-1 flex items-center gap-1 text-label-sm text-on-surface-variant [&>svg]:text-slate-400";
   const space = tree.data?.spaces.find((s) => s.lists.some((l) => l.id === task.listId));
   const where = space ? `${space.name} / ${space.lists.find((l) => l.id === task.listId)!.name}` : null;
   const TABS = [
-    { id: "subtasks", label: "Subtasks", count: d.subtasks.length ? `${task.subtaskDone}/${task.subtaskCount}` : "" },
-    { id: "checklist", label: "Checklist", count: d.checklist.length ? `${checkDone}/${d.checklist.length}` : "" },
-    { id: "time", label: "Time", count: "" },
-    { id: "files", label: "Files", count: d.attachments.length + d.docs.length ? String(d.attachments.length + d.docs.length) : "" },
-    { id: "fields", label: "Fields", count: "" },
+    { id: "subtasks", icon: "subdirectory_arrow_right", label: "Subtasks", count: d.subtasks.length ? `${task.subtaskDone}/${task.subtaskCount}` : "" },
+    { id: "checklist", icon: "done_all", label: "Checklist", count: d.checklist.length ? `${checkDone}/${d.checklist.length}` : "" },
+    { id: "time", icon: "timer", label: "Time", count: "" },
+    { id: "files", icon: "attach_file", label: "Files", count: d.attachments.length + d.docs.length ? String(d.attachments.length + d.docs.length) : "" },
+    { id: "fields", icon: "tune", label: "Fields", count: "" },
   ] as const;
 
   return (
@@ -134,7 +134,7 @@ export default function TaskPanel({ taskId, wid, statuses, canEdit, onClose, onC
           onBlur={() => title.trim() && title !== task.title && patch.mutate({ title: title.trim() })} aria-label="Title" />
 
         <div className="grid grid-cols-2 gap-3">
-          <label className="min-w-0"><span className={label}>Status</span>
+          <label className="min-w-0"><span className={label}><Icon name="check_circle" size={13} />Status</span>
           <select className="input" disabled={ro} value={task.statusId} onChange={(e) => {
             const toDone = statuses.find((s) => s.id === e.target.value)?.category === "done";
             const open = d.blockedBy.filter((b) => !b.done).length;
@@ -143,20 +143,20 @@ export default function TaskPanel({ taskId, wid, statuses, canEdit, onClose, onC
           }}>
             {statuses.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
           </select></label>
-          <label className="min-w-0"><span className={label}>Priority</span>
+          <label className="min-w-0"><span className={label}><Icon name="flag" size={13} />Priority</span>
           <select className="input" disabled={ro} value={task.priority} onChange={(e) => patch.mutate({ priority: e.target.value })}>
             {PRIORITIES.map((p) => <option key={p} value={p}>{p[0].toUpperCase() + p.slice(1)}</option>)}
           </select></label>
-          <label className="min-w-0"><span className={label}>Start date</span>
+          <label className="min-w-0"><span className={label}><Icon name="event" size={13} />Start date</span>
           <input type="date" className="input tabular-nums" disabled={ro} value={task.startDate ?? ""} onChange={(e) => patch.mutate({ startDate: e.target.value || null })} /></label>
-          <label className="min-w-0"><span className={label}>Due date</span>
+          <label className="min-w-0"><span className={label}><Icon name="calendar_today" size={13} />Due date</span>
           <input type="date" className="input tabular-nums" disabled={ro} value={task.dueDate ?? ""} onChange={(e) => patch.mutate({ dueDate: e.target.value || null })} /></label>
         </div>
         <div className="grid grid-cols-[6rem_1fr] items-center gap-x-3 gap-y-2 text-sm empty:hidden">
           <ScheduleSection task={task} canEdit={canEdit} patch={(b) => patch.mutate(b)} />
         </div>
         <div>
-          <span className={label}>Assignees</span>
+          <span className={label}><Icon name="group" size={13} />Assignees</span>
           <div className="flex flex-wrap gap-1.5">
             {members.data?.members.filter((m) => m.role !== "guest").map((m) => {
               const on = task.assigneeIds.includes(m.userId);
@@ -198,8 +198,8 @@ export default function TaskPanel({ taskId, wid, statuses, canEdit, onClose, onC
                   const next = TABS[(i + (e.key === "ArrowRight" ? 1 : TABS.length - 1)) % TABS.length].id;
                   setTab(next); document.getElementById(`tp-tab-${next}`)?.focus();
                 }}
-                className={`-mb-px shrink-0 border-b-2 pb-1.5 text-xs font-medium transition-colors duration-100 pointer-coarse:min-h-11 ${tab === t.id ? "border-primary text-on-surface" : "border-transparent text-on-surface-variant hover:text-on-surface"}`}>
-                {t.label}{t.count && <span className="ml-1 font-mono text-[11px] text-on-surface-variant tabular-nums">{t.count}</span>}
+                className={`-mb-px inline-flex shrink-0 items-center gap-1 border-b-2 pb-1.5 text-xs font-medium transition-colors duration-150 pointer-coarse:min-h-11 ${tab === t.id ? "border-primary text-on-surface" : "border-transparent text-on-surface-variant hover:text-on-surface"}`}>
+                <Icon name={t.icon} size={14} className={tab === t.id ? "text-primary" : "text-slate-400"} />{t.label}{t.count && <span className="ml-1 font-mono text-[11px] text-on-surface-variant tabular-nums">{t.count}</span>}
               </button>
             ))}
           </div>

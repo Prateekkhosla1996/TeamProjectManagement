@@ -29,7 +29,7 @@ export default function Menu({ label, button, items, className = "btn-ghost" }: 
     <div ref={box} className="relative">
       <button type="button" aria-label={label} title={label} aria-haspopup="menu" aria-expanded={open} className={className} onClick={() => setOpen((o) => !o)}>{button}</button>
       {open && (
-        <div role="menu" aria-label={label} className="absolute right-0 z-40 mt-1 min-w-48 overflow-hidden rounded-panel border border-outline-variant bg-surface-container-lowest py-1 text-sm shadow-lg">
+        <div role="menu" aria-label={label} className="absolute right-0 z-40 mt-1 min-w-48 overflow-hidden card py-1 text-sm shadow-lg">
           {shown.map((i) => (
             <button key={i.label} role="menuitem" type="button" disabled={i.disabled} title={i.title}
               className={`flex w-full items-center gap-2 px-3 py-1.5 text-left transition-colors duration-100 disabled:opacity-50 pointer-coarse:py-3 ${i.danger ? "text-error hover:bg-error-container/60" : "text-on-surface hover:bg-surface-container-low"}`}
