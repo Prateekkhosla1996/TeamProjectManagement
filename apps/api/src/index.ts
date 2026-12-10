@@ -4,7 +4,7 @@
 import { app, registerHardening } from "./core";
 import type { Env } from "./core";
 import { sendPendingPushes, runPushReminders } from "./pushJobs";
-import { DAILY_CRON, runReminders, sendPendingEmails } from "./jobs";
+import { DAILY_CRON, runLocalDaily } from "./jobs";
 import { registerAuth } from "./routes/auth";
 import { registerConnector } from "./routes/connector";
 import { registerPush } from "./routes/push";
@@ -41,18 +41,16 @@ export default {
   scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext) {
     // Every 10 minutes: push anything not pushed yet, and the day's deadline reminders once their time has come.
     ctx.waitUntil((async () => { await sendPendingPushes(env); await runPushReminders(env); })().catch((e) => console.error("push job failed:", (e as Error).message)));
+    // Every 10 minutes too: Inbox reminders and the daily digest, once it is 9:00 in each workspace's time zone.
+    ctx.waitUntil(runLocalDaily(env).catch((e) => console.error("daily job failed:", (e as Error).message)));
     if (event.cron !== DAILY_CRON) return;
     ctx.waitUntil(
       (async () => {
         await env.DB.prepare("DELETE FROM login_codes WHERE expires_at < ?").bind(new Date(Date.now() - 3600_000).toISOString()).run();
-        await runReminders(env);
-        // Reminders are new notifications: send them to instant-mode people now, and everyone's digest.
-        await sendPendingEmails(env, "instant");
-        await sendPendingEmails(env, "digest");
       })().catch((e) => console.error("scheduled job failed:", (e as Error).message)),
     );
   },
 };
 export type { Env } from "./core";
 export { addInterval, wsTimezone } from "./core";
-export { runReminders, sendPendingEmails, DAILY_CRON } from "./jobs";
+export { runReminders, runLocalDaily, sendPendingEmails, DAILY_CRON } from "./jobs";

@@ -107,7 +107,7 @@ The app can email people when they are assigned, mentioned, or a followed task g
 
 - Each person chooses **Off** (the default), **Instant**, or **Daily digest** under Account. Nothing is sent to an address until its owner opts in, and only updates made after opting in are emailed.
 - Instant emails go out right after the change that caused them. Each person gets at most 30 instant emails a day (this protects your mail server and quotas); anything over the cap goes out on a later day's run.
-- The daily digest and the due-soon/overdue reminders go out from the 06:00 UTC cron job.
+- The daily digest and the due-soon/overdue Inbox reminders go out at 9:00 local time (`DIGEST_LOCAL` in `wrangler.jsonc`), from the 10-minute job. Each person's digest follows the time zone of the first workspace they joined (Members → Time zone), and goes out once per local day; anything that arrives later that day is in the next morning's digest.
 - Failed sends are retried up to 3 times, then dropped. Emails contain the task title and the name of the person who acted, and link back to the task. Automatic replies (out-of-office) are suppressed.
 
 **What your IT team needs to provide** (send them this list)
@@ -267,7 +267,7 @@ Until the secret exists, the Account page says push is not set up, and nothing i
 - *You were mentioned*: when someone @mentions you in a comment.
 - *Due tomorrow*, *Due today*, *Overdue*: for open tasks assigned to you. The overdue reminder is sent once, the day after the due date. Each reminder goes out once per person, from `PUSH_REMINDER_LOCAL` (in `wrangler.jsonc`, default `09:00`) in each workspace's own time zone (Members → Time zone; India time by default). Finished tasks, archived lists and name-only people get none.
 
-Pushes are sent right after the change; a job every 10 minutes (second entry under `crons`) picks up anything missed and sends the reminders. The once-a-day job (`0 6 * * *`) still does the Inbox reminders and email digests: keep it first in the list.
+Pushes are sent right after the change; a job every 10 minutes (second entry under `crons`) picks up anything missed and sends the reminders. The same 10-minute job sends the Inbox reminders and email digests at 9:00 local time. The once-a-day job (`0 6 * * *`) now only tidies up expired sign-in codes: keep it first in the list.
 
 **Safety.** Messages are encrypted for each device (RFC 8291) and signed with the key (VAPID, RFC 8292). The server only sends to the browsers' push services, never to an address a browser gives it otherwise. A notification shows the task title and who assigned it, so: signing out on a device turns push off there, and signing out of all devices, changing or resetting the password turns it off everywhere. Someone using a shared computer takes it over when they turn push on there. Devices that stop accepting pushes are removed by themselves.
 
@@ -298,7 +298,7 @@ Pushes are sent right after the change; a job every 10 minutes (second entry und
 
 - Cloudflare dashboard > Workers > team-pm: request volume, errors, CPU time.
 - `npx wrangler tail team-pm` streams live logs (server errors are logged with `console.error`).
-- Daily reminders run from the cron trigger in `wrangler.jsonc` (06:00 UTC). Check the dashboard's Triggers tab if reminders stop.
+- Daily reminders and digests run from the 10-minute cron trigger in `wrangler.jsonc`, at 9:00 in each workspace's time zone. Check the dashboard's Triggers tab if reminders stop.
 
 ## 7. Beta checklist
 

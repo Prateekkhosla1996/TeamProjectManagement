@@ -218,17 +218,19 @@ const target = l0b.statuses.find((s) => s.id !== p2.statusId);
 r = await call("PATCH", `/tasks/${p2.id}`, owner, { statusId: target.id, position: 1 });
 check("board move updates status and position", r.data.task.statusId === target.id && r.data.task.position === 1);
 
-// scheduled reminders (only when started with --test-scheduled)
-const sched = await fetch(BASE.replace("/api", "") + "/cdn-cgi/handler/scheduled?cron=0+6+*+*+*").catch(() => null);
-if (sched && sched.ok) {
-  await new Promise((res) => setTimeout(res, 500));
-  r = await call("GET", `/workspaces/${wid}/notifications`, m2);
-  check("overdue reminder created for assignee", r.data.notifications.some((n) => n.type === "overdue"));
-  await fetch(BASE.replace("/api", "") + "/cdn-cgi/handler/scheduled?cron=0+6+*+*+*");
-  await new Promise((res) => setTimeout(res, 500));
-  r = await call("GET", `/workspaces/${wid}/notifications`, m2);
-  check("reminders are not duplicated", r.data.notifications.filter((n) => n.type === "overdue").length === 1);
-} else console.log("SKIP  reminders (start the API with --test-scheduled to run)");
+// Inbox reminders, from 9:00 in the workspace's time zone (India time here). 10:00 today, India time:
+const istDay = new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
+const dailyAt = (days = 0, hhmm = "10:00") => new Date(Date.parse(`${istDay}T${hhmm}:00Z`) - 330 * 60000 + days * 864e5).toISOString();
+r = await call("POST", `/dev/daily?at=${dailyAt(0, "08:00")}`, owner);
+check("the daily run does nothing before 9:00 local time", r.status === 200);
+r = await call("GET", `/workspaces/${wid}/notifications`, m2);
+check("…so no overdue reminder yet", !r.data.notifications.some((n) => n.type === "overdue"));
+await call("POST", `/dev/daily?at=${dailyAt()}`, owner);
+r = await call("GET", `/workspaces/${wid}/notifications`, m2);
+check("overdue reminder created for assignee", r.data.notifications.some((n) => n.type === "overdue"));
+await call("POST", `/dev/daily?at=${dailyAt()}`, owner);
+r = await call("GET", `/workspaces/${wid}/notifications`, m2);
+check("reminders are not duplicated", r.data.notifications.filter((n) => n.type === "overdue").length === 1);
 
 // ---------- Beta hardening ----------
 r = await call("POST", "/me/password", m2, { currentPassword: "wrong-pass", newPassword: "newpassword1" });
@@ -591,12 +593,22 @@ await sleepMs(1200);
 for (const title of ["Digest one", "Digest two"]) { const t = await mk(title); await call("PATCH", `/tasks/${t.id}`, owner, { assigneeIds: [dg.id] }); }
 await sleepMs(1200);
 check("digest mode sends nothing instantly", (await emailsOf(dg.token)).length === 0);
-await fetch(BASE.replace("/api", "") + "/cdn-cgi/handler/scheduled?cron=0+6+*+*+*");
+r = await call("POST", `/dev/daily?at=${dailyAt(0, "08:30")}`, owner);
+await sleepMs(800);
+check("no digest before 9:00 local time", (await emailsOf(dg.token)).length === 0);
+await call("POST", `/dev/daily?at=${dailyAt(0, "09:05")}`, owner);
 const dgm = await waitForEmails(dg.token, 1);
-check("scheduled run sends one digest with all updates", dgm.length === 1 && /digest/i.test(dgm[0].subject) && /Digest one/.test(dgm[0].body_text) && /Digest two/.test(dgm[0].body_text), JSON.stringify(dgm.map((e) => e.subject)));
-await fetch(BASE.replace("/api", "") + "/cdn-cgi/handler/scheduled?cron=0+6+*+*+*");
+check("the 9:00 local run sends one digest with all updates", dgm.length === 1 && /digest/i.test(dgm[0].subject) && /Digest one/.test(dgm[0].body_text) && /Digest two/.test(dgm[0].body_text), JSON.stringify(dgm.map((e) => e.subject)));
+await call("POST", `/dev/daily?at=${dailyAt(0, "09:15")}`, owner);
 await sleepMs(1500);
 check("digest is not sent twice", (await emailsOf(dg.token)).length === 1);
+{ const t = await mk("Digest three"); await call("PATCH", `/tasks/${t.id}`, owner, { assigneeIds: [dg.id] }); }
+await call("POST", `/dev/daily?at=${dailyAt(0, "15:00")}`, owner);
+await sleepMs(1500);
+check("a new update later the same day waits for tomorrow's digest", (await emailsOf(dg.token)).length === 1);
+await call("POST", `/dev/daily?at=${dailyAt(1, "09:05")}`, owner);
+const dg2 = await waitForEmails(dg.token, 2);
+check("the next day's digest has it", dg2.length === 2 && /Digest three/.test(dg2[0].body_text) && !/Digest one/.test(dg2[0].body_text), JSON.stringify(dg2.map((e) => e.subject)));
 
 // daily cap protects the free email quota
 const cap = await newMember("Cap Carl");

@@ -23,6 +23,8 @@ export interface Env {
   /** Time of day (UTC, "HH:MM") from which deadline reminders are pushed. Default "03:30" (9:00 in India). */
   /** Local time ("HH:MM", in each workspace's time zone) from which deadline reminders are pushed. Default 09:00. */
   PUSH_REMINDER_LOCAL?: string;
+  /** Local time ("HH:MM", in each person's workspace time zone) from which the daily digest and Inbox reminders go out. Default 09:00. */
+  DIGEST_LOCAL?: string;
   /** Claude connector: storage for OAuth clients, grants and tokens (hashed). Without it, connecting is switched off. */
   OAUTH_KV?: KVNamespace;
   /** Claude connector: the OAuth helpers, put here by the provider in worker.ts for every request it passes to the app. */

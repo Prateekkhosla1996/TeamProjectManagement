@@ -36,7 +36,9 @@
     "SMTP_SECURITY": "starttls",
     // Deadline reminders are pushed from this local time each day, in each workspace's own time zone.
     // The push key itself is the VAPID_PRIVATE_JWK secret: see docs/operations.md, section 3f.
-    "PUSH_REMINDER_LOCAL": "09:00"
+    "PUSH_REMINDER_LOCAL": "09:00",
+    // The daily email digest and Inbox due/overdue reminders go out from this local time, in each workspace's time zone.
+    "DIGEST_LOCAL": "09:00"
   },
   // Daily reminders for due-soon / overdue tasks (free Cron Trigger).
   // Push notifications: every 10 minutes, anything not yet pushed and (from PUSH_REMINDER_LOCAL, workspace time) the day's deadline reminders.

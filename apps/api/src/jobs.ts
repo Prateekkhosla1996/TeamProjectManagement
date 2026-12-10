@@ -2,11 +2,49 @@
 // Split out of index.ts; see index.ts for the order the parts are registered in.
 import type { Env } from "./core";
 import { workspaceTimezones } from "./pushJobs";
-import { localDate, MAX_INSTANT_EMAILS_PER_DAY } from "@team-pm/shared";
+import { localDate, localMinuteOfDay, MAX_INSTANT_EMAILS_PER_DAY } from "@team-pm/shared";
 import { emailConfigured, buildEmail, sendEmail } from "./email";
 import type { EmailItem } from "./email";
 
-/** Daily job (Cloudflare Cron Trigger, free): due-soon and overdue reminders, de-duplicated per task and person. */
+/** "09:00" → minutes after local midnight: when each time zone's digest and Inbox reminders go out. */
+const dailyMinute = (env: Env) => {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(env.DIGEST_LOCAL ?? "09:00");
+  return m ? Math.min(23, +m[1]) * 60 + Math.min(59, +m[2]) : 540;
+};
+
+/** A person's time zone for the digest: that of the first workspace they joined. */
+const HOME_TZ = "COALESCE((SELECT w.timezone FROM memberships m JOIN workspaces w ON w.id = m.workspace_id WHERE m.user_id = users.id ORDER BY m.rowid LIMIT 1), 'Asia/Kolkata')";
+
+/**
+ * The daily work that follows local time, run by the 10-minute job. For every time zone whose clock has passed 9:00:
+ * due-soon and overdue reminders into the Inbox (never duplicated), emailed to instant-mode people, then the daily
+ * digest for digest-mode people whose day it is and who have not had today's yet. Returns the number of digests sent.
+ */
+export async function runLocalDaily(env: Env, now: Date = new Date()): Promise<number> {
+  let digests = 0;
+  for (const tz of await workspaceTimezones(env)) {
+    if (localMinuteOfDay(tz, now) < dailyMinute(env)) continue;
+    await runRemindersFor(env, tz, now);
+    digests += await sendDigests(env, tz, localDate(tz, now));
+  }
+  await sendPendingEmails(env, "instant");
+  return digests;
+}
+
+/** One digest per person per local day: claim the day first, so overlapping runs never send two. */
+async function sendDigests(env: Env, tz: string, today: string): Promise<number> {
+  if (!emailConfigured(env)) return 0;
+  const { results } = await env.DB.prepare(
+    `UPDATE users SET digest_sent_on = ?1
+     WHERE email_mode = 'digest' AND placeholder = 0 AND (digest_sent_on IS NULL OR digest_sent_on < ?1) AND ${HOME_TZ} = ?2
+     RETURNING id`,
+  ).bind(today, tz).all<{ id: string }>();
+  let sent = 0;
+  for (let i = 0; i < results.length; i += 90) sent += await sendPendingEmails(env, "digest", undefined, results.slice(i, i + 90).map((r) => r.id));
+  return sent;
+}
+
+/** Due-soon and overdue reminders into the Inbox for every time zone, de-duplicated per task and person. */
 export async function runReminders(env: Env, at: Date = new Date()) {
   for (const tz of await workspaceTimezones(env)) await runRemindersFor(env, tz, at);
 }
@@ -30,20 +68,22 @@ export async function runRemindersFor(env: Env, tz: string, at: Date) {
  *  - "instant": people who chose instant mode (capped per day; anything over the cap goes out on a later day's run)
  *  - "digest":  people who chose the daily digest
  */
-export async function sendPendingEmails(env: Env, scope: "instant" | "digest", originHint?: string): Promise<number> {
+export async function sendPendingEmails(env: Env, scope: "instant" | "digest", originHint?: string, onlyUsers?: string[]): Promise<number> {
   if (!emailConfigured(env)) return 0;
   const appUrl = (env.APP_URL ?? originHint ?? "").replace(/\/$/, "");
   const cap = scope === "instant"
     ? ` AND (SELECT count(*) FROM notifications n2 WHERE n2.user_id = notifications.user_id AND n2.emailed_at >= date('now')) < ${MAX_INSTANT_EMAILS_PER_DAY}`
     : "";
+  if (onlyUsers && !onlyUsers.length) return 0;
+  const only = onlyUsers ? ` AND user_id IN (${onlyUsers.map(() => "?").join(",")})` : "";
   const claimed = await env.DB.prepare(
     `UPDATE notifications SET emailed_at = ?1
      WHERE emailed_at IS NULL AND email_attempts < 3
        AND created_at >= datetime('now', ?2)
        AND user_id IN (SELECT id FROM users WHERE email_mode = ?3)
-       AND created_at > COALESCE((SELECT email_enabled_at FROM users u WHERE u.id = notifications.user_id), '9999')${cap}
+       AND created_at > COALESCE((SELECT email_enabled_at FROM users u WHERE u.id = notifications.user_id), '9999')${cap}${only}
      RETURNING id`,
-  ).bind(new Date().toISOString(), scope === "instant" ? "-2 days" : "-36 hours", scope).all<{ id: string }>();
+  ).bind(new Date().toISOString(), scope === "instant" ? "-2 days" : "-36 hours", scope, ...(onlyUsers ?? [])).all<{ id: string }>();
   const ids = claimed.results.map((r) => r.id);
   if (!ids.length) return 0;
 
@@ -75,10 +115,12 @@ export async function sendPendingEmails(env: Env, scope: "instant" | "digest", o
         const part = list.slice(i, i + 90).map((r) => r.id);
         await env.DB.prepare(`UPDATE notifications SET emailed_at = NULL, email_attempts = email_attempts + 1 WHERE id IN (${part.map(() => "?").join(",")})`).bind(...part).run();
       }
+      // A digest that failed to send is tried again on the next run, the same day.
+      if (scope === "digest") await env.DB.prepare("UPDATE users SET digest_sent_on = NULL WHERE id = ?").bind(list[0].user_id).run();
     }
   }
   return sent;
 }
 
-/** The once-a-day job (reminders into the Inbox, email digests). Must match the first entry under "crons" in wrangler.jsonc. */
+/** The once-a-day job (housekeeping; the digest and Inbox reminders follow local time, see runLocalDaily). Must match the first entry under "crons" in wrangler.jsonc. */
 export const DAILY_CRON = "0 6 * * *";

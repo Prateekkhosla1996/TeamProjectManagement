@@ -2,6 +2,7 @@
 // Split out of index.ts; see index.ts for the order the parts are registered in.
 import { now, uid, seedStatuses, rateLimit, clientIp, parse, one, param, need, logActivity } from "../core";
 import type { Env, AppCtx, App } from "../core";
+import { runLocalDaily } from "../jobs";
 import { parseAllowedDomains, emailDomainAllowed, domainPolicyMessage, OTP_TTL_MINUTES, registerSchema, verifyCodeSchema, resendCodeSchema, loginSchema, forgotSchema, resetSchema, onboardingSchema, emailPrefsSchema, EXPORT_HEADERS, toCsv, exportFileName, BACKUP_SECTIONS, BACKUP_FORMAT, BACKUP_VERSION, changePasswordSchema } from "@team-pm/shared";
 import type { Role, OtpChallenge, BackupSection, EmailMode } from "@team-pm/shared";
 import { HTTPException } from "hono/http-exception";
@@ -468,6 +469,12 @@ export function registerAuth(app: App) {
     });
   });
 
+  // Local development only: run the local-time daily work (Inbox reminders, digests) as if it were the given time.
+  app.post("/api/dev/daily", async (c: AppCtx) => {
+    if (c.env.DEV_ALLOW_IP_HEADER !== "1") throw new HTTPException(404, { message: "Not found" });
+    const at = c.req.query("at");
+    return c.json({ digests: await runLocalDaily(c.env, at ? new Date(at) : new Date()) });
+  });
   app.get("/api/dev/emails", async (c: AppCtx) => {
     if (c.env.DEV_ALLOW_IP_HEADER !== "1") throw new HTTPException(404, { message: "Not found" });
     const me = await one<any>(c, "SELECT email FROM users WHERE id = ?", c.get("userId"));
