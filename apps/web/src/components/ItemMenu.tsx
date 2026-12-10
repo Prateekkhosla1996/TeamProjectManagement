@@ -18,15 +18,15 @@ export default function ItemMenu({ label, onRename, onMove, onArchive }: { label
   if (!onRename && !onMove && !onArchive) return null;
   const pick = (fn?: () => void) => () => { setOpen(false); fn?.(); };
   return (
-    <div ref={box} className="relative">
+    <div ref={box} className={`relative shrink-0 ${open ? "block" : "hidden group-hover:block group-focus-within:block pointer-coarse:block"}`}>
       <button type="button" aria-label={`Options for ${label}`} aria-haspopup="menu" aria-expanded={open}
-        className={`grid h-6 w-6 place-items-center rounded text-slate-500 hover:bg-surface-container-high hover:text-on-surface focus:visible pointer-coarse:h-10 pointer-coarse:w-10 group-hover:visible pointer-coarse:visible ${open ? "visible" : "invisible"}`}
+        className="grid h-6 w-6 place-items-center rounded text-slate-500 hover:bg-surface-container-high hover:text-on-surface pointer-coarse:h-10 pointer-coarse:w-10"
         onClick={() => setOpen((o) => !o)}><Icon name="more_horiz" /></button>
       {open && (
         <div role="menu" aria-label={`Options for ${label}`} className="absolute right-0 z-40 mt-1 w-40 overflow-hidden card py-1 text-sm shadow-lg">
-          {onRename && <button role="menuitem" className="block w-full px-3 py-1.5 text-left hover:bg-slate-100 pointer-coarse:py-3" onClick={pick(onRename)}>Rename</button>}
-          {onMove && <button role="menuitem" className="block w-full px-3 py-1.5 text-left hover:bg-slate-100 pointer-coarse:py-3" onClick={pick(onMove)}>Move to space…</button>}
-          {onArchive && <button role="menuitem" className="block w-full px-3 py-1.5 text-left text-red-700 hover:bg-red-50 pointer-coarse:py-3" onClick={pick(onArchive)}>Archive</button>}
+          {onRename && <button role="menuitem" className="block w-full px-3 py-1.5 text-left hover:bg-surface-container pointer-coarse:py-3" onClick={pick(onRename)}>Rename</button>}
+          {onMove && <button role="menuitem" className="block w-full px-3 py-1.5 text-left hover:bg-surface-container pointer-coarse:py-3" onClick={pick(onMove)}>Move to space…</button>}
+          {onArchive && <button role="menuitem" className="block w-full px-3 py-1.5 text-left text-error hover:bg-error-container pointer-coarse:py-3" onClick={pick(onArchive)}>Archive</button>}
         </div>
       )}
     </div>

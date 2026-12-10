@@ -153,23 +153,23 @@ export default function Layout() {
       </header>
       {drawer && <div className="fixed inset-0 z-40 bg-scrim md:hidden" onClick={() => setDrawer(false)} aria-hidden="true" />}
       <aside aria-label="Menu" inert={phone && !drawer ? true : undefined}
-        className={`fixed inset-y-0 left-0 z-50 flex w-72 max-w-[85vw] flex-col border-r border-outline-variant/80 bg-surface transition-transform duration-200 ease-surface-enter md:static md:z-auto md:w-60 md:max-w-none md:shrink-0 md:translate-x-0 ${drawer ? "translate-x-0" : "-translate-x-full"}`}>
+        className={`fixed inset-y-0 left-0 z-50 flex w-72 max-w-[85vw] flex-col border-r border-outline-variant/80 bg-surface transition-transform duration-200 ease-surface-enter md:static md:z-auto md:w-64 md:max-w-none md:shrink-0 md:translate-x-0 ${drawer ? "translate-x-0" : "-translate-x-full"}`}>
         <div className="flex justify-end px-2 pt-2 md:hidden"><button className="btn-ghost" aria-label="Close menu" onClick={() => setDrawer(false)}><Icon name="close" size={20} /></button></div>
         <div className="flex flex-col gap-3 px-3 pt-3">
           <div className="flex items-center justify-between gap-2 px-1">
             <div className="flex min-w-0 items-center gap-2">
               <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-gradient-to-br from-[#b9552c] to-primary text-xs font-semibold text-on-primary shadow-sm" aria-hidden="true">{wsInitials}</span>
               {workspaces.length > 1 ? (
-                <select className="min-w-0 flex-1 truncate rounded bg-transparent text-sm font-semibold text-on-surface outline-none hover:bg-surface-container pointer-coarse:min-h-11" value={wid} onChange={(e) => nav(`/w/${e.target.value}`)} aria-label="Workspace">
+                <select title={ws.name} className="min-w-0 flex-1 truncate rounded bg-transparent text-sm font-semibold text-on-surface outline-none hover:bg-surface-container pointer-coarse:min-h-11" value={wid} onChange={(e) => nav(`/w/${e.target.value}`)} aria-label="Workspace">
                   {workspaces.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
                 </select>
-              ) : <span className="truncate text-sm font-semibold text-on-surface">{ws.name}</span>}
+              ) : <span className="line-clamp-2 break-words text-sm font-semibold leading-tight text-on-surface" title={ws.name}>{ws.name}</span>}
             </div>
             <span role="status" aria-live="polite"
               title={live === "live" ? "Changes from your team appear instantly" : live === "connecting" ? "Connecting for live updates" : "Live updates are paused; the app checks for changes every 30 seconds"}
-              className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-1.5 py-0.5 text-label-sm ${live === "live" ? "text-on-success-container" : live === "connecting" ? "text-on-warning-container" : "text-on-surface-variant"}`}>
+              className={`inline-flex shrink-0 items-center rounded-full p-1.5 text-label-sm ${live === "live" ? "text-on-success-container" : live === "connecting" ? "text-on-warning-container" : "text-on-surface-variant"}`}>
               <span className={`h-1.5 w-1.5 rounded-full ${live === "live" ? "bg-success shadow-[0_0_0_3px_rgb(22_101_52/0.12)]" : live === "connecting" ? "animate-pulse bg-warning" : "bg-slate-400"}`} aria-hidden="true" />
-              {liveLabel}
+              <span className="sr-only">{liveLabel}</span>
             </span>
           </div>
           <button className="flex w-full items-center justify-between gap-2 rounded-md border border-outline-variant bg-surface-container-lowest px-2.5 py-1.5 text-xs text-slate-500 shadow-xs transition-colors duration-150 hover:border-outline hover:text-on-surface pointer-coarse:min-h-11"
@@ -200,16 +200,16 @@ export default function Layout() {
                   <div className="min-w-0 flex-1">{renameInput("space", s.id, s.name)}</div>
                 ) : (
                 <button className="flex min-w-0 flex-1 items-center gap-2 text-left pointer-coarse:min-h-10" onClick={() => setCollapsed({ ...collapsed, [s.id]: !collapsed[s.id] })}
-                  aria-expanded={!collapsed[s.id]}>
+                  aria-expanded={!collapsed[s.id]} title={s.name}>
                   <span className="grid h-5 w-5 shrink-0 place-items-center rounded-md" style={{ background: s.color + "1f" }}><span className="h-2 w-2 rounded-full" style={{ background: s.color }} /></span>
-                  <span className="truncate">{s.name}</span>
-                  <Icon name="keyboard_arrow_down" size={14} className={`text-slate-400 opacity-0 transition-transform duration-150 group-hover:opacity-100 ${collapsed[s.id] ? "-rotate-90" : ""}`} />
+                  <span className="line-clamp-2 break-words leading-snug">{s.name}</span>
+                  <Icon name="keyboard_arrow_down" size={14} className={`hidden text-slate-400 transition-transform duration-150 group-hover:block ${collapsed[s.id] ? "-rotate-90" : ""}`} />
                 </button>
                 )}
                 {canEdit && renaming?.id !== s.id && <ItemMenu label={s.name} onRename={() => setRenaming({ id: s.id, draft: s.name })} onArchive={isAdmin ? () => archiveSpace(s) : undefined} />}
-                {canEdit && <button className="invisible grid h-6 w-6 place-items-center rounded text-on-surface-variant hover:bg-surface-container-high group-hover:visible focus:visible pointer-coarse:visible pointer-coarse:h-10 pointer-coarse:w-10" title="New list from template" aria-label={`New list from template in ${s.name}`}
+                {canEdit && <button className="hidden h-6 w-6 shrink-0 place-items-center rounded text-on-surface-variant hover:bg-surface-container-high focus:grid group-hover:grid group-focus-within:grid pointer-coarse:grid pointer-coarse:h-10 pointer-coarse:w-10" title="New list from template" aria-label={`New list from template in ${s.name}`}
                   onClick={() => setTemplateFor({ id: s.id, name: s.name })}><Icon name="content_copy" size={14} /></button>}
-                {canEdit && <button className="invisible grid h-6 w-6 place-items-center rounded text-on-surface-variant hover:bg-surface-container-high group-hover:visible focus:visible pointer-coarse:visible pointer-coarse:h-10 pointer-coarse:w-10" title="New list" aria-label={`New list in ${s.name}`}
+                {canEdit && <button className="hidden h-6 w-6 shrink-0 place-items-center rounded text-on-surface-variant hover:bg-surface-container-high focus:grid group-hover:grid group-focus-within:grid pointer-coarse:grid pointer-coarse:h-10 pointer-coarse:w-10" title="New list" aria-label={`New list in ${s.name}`}
                   onClick={() => { const n = ask("List name"); if (n) addList.mutate({ spaceId: s.id, name: n }); }}><Icon name="add" /></button>}
               </div>
               {!collapsed[s.id] && s.lists.map((l) => (
@@ -218,7 +218,7 @@ export default function Layout() {
                     <div className="min-w-0 flex-1 px-1 py-0.5">{renameInput("list", l.id, l.name)}</div>
                   ) : (
                     <>
-                      <NavLink to={`/w/${wid}/l/${l.id}`} className={(a) => link(a) + " min-w-0 flex-1"}><Icon name="format_list_bulleted" size={15} /><span className="truncate">{l.name}</span></NavLink>
+                      <NavLink to={`/w/${wid}/l/${l.id}`} className={(a) => link(a) + " min-w-0 flex-1"} title={l.name}><Icon name="format_list_bulleted" size={15} /><span className="line-clamp-2 break-words leading-snug">{l.name}</span></NavLink>
                       {canEdit && <ItemMenu label={l.name} onRename={() => setRenaming({ id: l.id, draft: l.name })} onMove={() => setMovingList({ id: l.id, name: l.name, spaceId: s.id })} onArchive={isAdmin ? () => archiveList(l) : undefined} />}
                     </>
                   )}
