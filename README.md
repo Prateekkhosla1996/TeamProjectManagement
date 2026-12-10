@@ -94,6 +94,8 @@ npm run dev:api           # http://localhost:8787  (API + built web app)
 
 For hot reload while editing the UI, also run `npm run dev:web` and open http://localhost:5173 (it proxies `/api` to the Worker).
 
+API code layout (`apps/api/src`): `index.ts` builds the app by calling each part's register function in order; `core.ts` holds the environment, the Hono app, the hardening middleware and shared helpers; `routes/*.ts` hold the routes by area (auth, connector, push, members, spaces, tasks, comments, taskExtras, activity, automations, dashboard, docs); `jobs.ts` holds the scheduled work. Requests are matched in registration order and everything registered after `registerAuth`'s sign-in check needs a signed-in person, so add new routes inside a register function, never at module top level. `test/routes-order.test.ts` checks this.
+
 Checks:
 
 ```powershell
@@ -105,7 +107,7 @@ node apps/api/scripts/add-member.mjs  # 53 checks of adding people by email and 
 node apps/api/scripts/repeat.mjs      # 27 checks of weekly/monthly repeats on chosen days; needs `npm run dev:api` running
 node apps/api/scripts/team-tasks.mjs  # 29 checks of the My Tasks person filter and who may use it; needs `npm run dev:api` running
 node apps/api/scripts/move.mjs        # 45 checks of moving tasks between lists and spaces and lists between spaces; needs `npm run dev:api` running
-node apps/api/scripts/push.mjs        # 49 checks of push notifications and deadline reminders, playing the browser; needs `npm run dev:api` running
+node apps/api/scripts/push.mjs        # 52 checks of push notifications and deadline reminders, playing the browser; needs `npm run dev:api` running
 node apps/api/scripts/smtp-test.mjs          # 20 checks of the SMTP sender against a fake mail server (see the file header for how to start the API)
 node apps/api/scripts/restrict.mjs prepare   # then restart the API with the domain rule and run `verify` (14 checks; see the file header)
 ```

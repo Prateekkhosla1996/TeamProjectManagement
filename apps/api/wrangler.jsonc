@@ -40,7 +40,7 @@
   },
   // Daily reminders for due-soon / overdue tasks (free Cron Trigger).
   // Push notifications: every 10 minutes, anything not yet pushed and (from PUSH_REMINDER_LOCAL, workspace time) the day's deadline reminders.
-  // The first entry must stay "0 6 * * *": the code runs the email digest only for that one (DAILY_CRON in src/index.ts).
+  // The first entry must stay "0 6 * * *": the code runs the email digest only for that one (DAILY_CRON in src/jobs.ts).
   "triggers": { "crons": ["0 6 * * *", "*/10 * * * *"] },
   // Serves the built React app from the same free Worker; /api/* goes to the Hono API.
   "assets": {

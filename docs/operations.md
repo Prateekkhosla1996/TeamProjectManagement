@@ -181,7 +181,7 @@ Files attach to tasks (drag and drop, paste a screenshot, or browse). To stay co
 - Attachments count toward your D1 storage, and they are included in the weekly export and restores (section 4). Large exports will be bigger once people attach files.
 - To check usage: `npx wrangler d1 execute team-pm --remote --command "SELECT COUNT(*) AS files, SUM(size)/1048576 AS mb FROM attachments"`.
 - Deleting a task, a file, or a workspace removes its stored chunks.
-- If you outgrow this, the storage code lives in one place (`apps/api/src/attachments.ts` and three routes in `apps/api/src/index.ts`) and can be pointed at Cloudflare R2 or another object store. R2 needs a payment method on file even for its free tier, which is why it is not the default.
+- If you outgrow this, the storage code lives in one place (`apps/api/src/attachments.ts` and three routes in `apps/api/src/routes/activity.ts`) and can be pointed at Cloudflare R2 or another object store. R2 needs a payment method on file even for its free tier, which is why it is not the default.
 - After the first deployment, upload one file of about 4 to 5 MB as a real-world check. The automated tests run against a local database, which does not enforce Cloudflare's service limits.
 
 ## 3c. Live updates
