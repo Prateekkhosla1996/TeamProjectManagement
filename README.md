@@ -24,6 +24,8 @@ Light and dark mode: the sun/moon button at the bottom of the sidebar switches b
 
 Workspace name: the owner can rename the workspace under **Members → Workspace name**; everyone sees the new name at the top of the sidebar. Admins and members cannot rename it, and each rename is recorded in the activity log.
 
+Workspace time zone: the owner sets it under **Members → Time zone** (India time by default). It decides what "today", "overdue" and "this week" mean on the server: dashboard counts and weekly buckets, the "due in N days" automation, in-app due/overdue reminders, and when push reminders go out (9:00 local, `PUSH_REMINDER_LOCAL` in `wrangler.jsonc`). Dates are still stored in UTC.
+
 Adding members by email: on **Members**, owners and admins have an **Add a member** form (email, optional name, role). The owner can add admins, members and guests; admins can add members and guests (only the owner can add an admin). The person gets an email saying who added them to which workspace, with a link to join; the link is single-use, expires after 7 days and works only for that email address, and the sign-up page shows the workspace and fills in their address. Someone who already has an account is added at once and emailed to let them know. Sending again replaces the earlier invite. Pending invites are listed with the address, and can be resent or revoked. If the email cannot be sent, the page shows the link to pass on by hand. Plain invite links still work as before under **Share an invite link**.
 
 Repeating tasks on chosen days: in a task's **Repeats** setting, **Weekly** shows the days of the week to pick (one or more, e.g. Mon and Thu), and **Monthly** shows a calendar of days 1 to 31 plus **Last day**. When a repeating task is finished, the next copy is due on the next chosen day; a monthly task set to the 29th, 30th or 31st falls on the last day of shorter months and goes back to the chosen day after. Picking days also moves the current due date to the first matching day if it no longer fits, and the panel says when this one and the next are due. Tasks set to repeat before this keep repeating from their due date as before.
@@ -99,7 +101,7 @@ npm run typecheck
 npm test                          # unit tests (crypto)
 node apps/api/scripts/smoke.mjs   # 472 API checks; needs `npm run dev:api` running
 node apps/api/scripts/connector.mjs   # 58 checks of the Claude connector, playing Claude; needs `npm run dev:api` running
-node apps/api/scripts/add-member.mjs  # 43 checks of adding people by email and renaming the workspace: roles, the invite email, address-bound invites; needs `npm run dev:api` running
+node apps/api/scripts/add-member.mjs  # 53 checks of adding people by email and the workspace name and time zone: roles, the invite email, address-bound invites; needs `npm run dev:api` running
 node apps/api/scripts/repeat.mjs      # 27 checks of weekly/monthly repeats on chosen days; needs `npm run dev:api` running
 node apps/api/scripts/team-tasks.mjs  # 29 checks of the My Tasks person filter and who may use it; needs `npm run dev:api` running
 node apps/api/scripts/move.mjs        # 45 checks of moving tasks between lists and spaces and lists between spaces; needs `npm run dev:api` running

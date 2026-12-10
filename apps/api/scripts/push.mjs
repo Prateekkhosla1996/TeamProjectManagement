@@ -123,6 +123,11 @@ const tDone = await mk(`Done ${RUN}`, d(0));
 await call("PATCH", `/tasks/${tDone.task?.id ?? tDone.id}`, owner, { statusId: done.id });
 await pushesOf(maya, 9); // the six assignment pushes (plus the earlier three)
 const before = (await pushesOf(maya, 9)).length;
+// A workspace in New York gets its reminders from 9:00 New York time: at 09:00 UTC it is only 05:00 there.
+check("the test workspace can be set to New York time", (await call("PATCH", `/workspaces/${wid}`, owner, { timezone: "America/New_York" })).status === 200);
+const ny = await call("POST", `/dev/push-reminders?at=${at.toISOString()}`, owner);
+check("before 9:00 in the workspace's own time zone, no reminders are sent", ny.status === 200 && ny.data.requests === 0, JSON.stringify(ny.data));
+check("…and back to India time", (await call("PATCH", `/workspaces/${wid}`, owner, { timezone: "Asia/Kolkata" })).status === 200);
 const early = await call("POST", `/dev/push-reminders?at=${new Date(Date.UTC(2031, 2, 10, 2, 0)).toISOString()}`, owner);
 check("before the reminder time, no reminders are sent", early.status === 200 && early.data.requests === 0, JSON.stringify(early.data));
 r = await call("POST", `/dev/push-reminders?at=${at.toISOString()}`, owner);

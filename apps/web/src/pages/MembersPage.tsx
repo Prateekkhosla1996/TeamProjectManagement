@@ -1,4 +1,4 @@
-import { Fragment, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { AddMemberResult } from "@team-pm/shared";
@@ -66,8 +66,22 @@ export default function MembersPage() {
   const [nameDraft, setNameDraft] = useState<string | null>(null);
   const [nameSaved, setNameSaved] = useState(false);
   const renameWs = useMutation({
-    mutationFn: (n: string) => api.renameWorkspace(wid, n),
+    mutationFn: (n: string) => api.updateWorkspace(wid, { name: n }),
     onSuccess: async () => { setError(""); setNameDraft(null); setNameSaved(true); setTimeout(() => setNameSaved(false), 2500); await qc.invalidateQueries({ queryKey: ["me"] }); },
+    onError: (e: Error) => setError(e.message),
+  });
+  // The workspace's time zone decides what "today" and "this week" mean for due dates, reminders and the dashboard.
+  const wsTz = workspaces.find((w) => w.id === wid)?.timezone ?? "Asia/Kolkata";
+  const [tzDraft, setTzDraft] = useState<string | null>(null);
+  const [tzSaved, setTzSaved] = useState(false);
+  const zones = useMemo(() => {
+    const all: string[] = (Intl as unknown as { supportedValuesOf?: (k: string) => string[] }).supportedValuesOf?.("timeZone") ?? [];
+    return Array.from(new Set([wsTz, ...all, "UTC"])).sort();
+  }, [wsTz]);
+  const deviceTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const setTz = useMutation({
+    mutationFn: (tz: string) => api.updateWorkspace(wid, { timezone: tz }),
+    onSuccess: async () => { setError(""); setTzDraft(null); setTzSaved(true); setTimeout(() => setTzSaved(false), 2500); await qc.invalidateQueries(); },
     onError: (e: Error) => setError(e.message),
   });
   const invites = useQuery({ queryKey: ["invites", wid], queryFn: () => api.invites(wid), enabled: isAdmin });
@@ -114,11 +128,21 @@ export default function MembersPage() {
       )}
       {myRole === "owner" && (
         <section aria-labelledby="ws-name-heading" className="card p-4">
-          <SectionTitle id="ws-name-heading" icon="workspaces" title="Workspace name" hint="Shown to everyone in the workspace, at the top of the sidebar. Only the owner can change it." />
+          <SectionTitle id="ws-name-heading" icon="workspaces" title="Workspace name" hint="Shown to everyone in the workspace, at the top of the sidebar. Only the owner can change the name and time zone." />
           <form className="mt-3 flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); const n = (nameDraft ?? wsName).trim(); if (n && n !== wsName) renameWs.mutate(n); }}>
             <input className="input min-w-56 flex-1" maxLength={80} required aria-label="Workspace name" value={nameDraft ?? wsName} onChange={(e) => setNameDraft(e.target.value)} />
             <button className="btn-primary" disabled={renameWs.isPending || !(nameDraft ?? wsName).trim() || (nameDraft ?? wsName).trim() === wsName}><Icon name={nameSaved ? "check" : "edit"} />{nameSaved ? "Saved" : "Rename"}</button>
           </form>
+          <div className="mt-5 border-t border-outline-variant pt-4">
+            <SectionTitle id="ws-tz-heading" icon="schedule" title="Time zone" hint={`Decides when a day and a week start for everyone: due today, overdue, the dashboard's week and when deadline reminders go out (9:00). Now: ${new Date().toLocaleString([], { timeZone: wsTz, weekday: "short", hour: "numeric", minute: "2-digit" })}.`} />
+            <form className="mt-3 flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); const z = tzDraft ?? wsTz; if (z !== wsTz) setTz.mutate(z); }}>
+              <select className="input min-w-56 flex-1" aria-label="Workspace time zone" aria-describedby="ws-tz-heading" value={tzDraft ?? wsTz} onChange={(e) => setTzDraft(e.target.value)}>
+                {zones.map((z) => <option key={z} value={z}>{z.replace(/_/g, " ")}</option>)}
+              </select>
+              {deviceTz && deviceTz !== (tzDraft ?? wsTz) && <button type="button" className="btn-ghost" onClick={() => setTzDraft(deviceTz)}>Use mine ({deviceTz.replace(/_/g, " ")})</button>}
+              <button className="btn-primary" disabled={setTz.isPending || (tzDraft ?? wsTz) === wsTz}><Icon name={tzSaved ? "check" : "schedule"} />{tzSaved ? "Saved" : "Save"}</button>
+            </form>
+          </div>
         </section>
       )}
       {isAdmin && (

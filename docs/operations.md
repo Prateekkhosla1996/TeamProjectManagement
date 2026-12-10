@@ -265,7 +265,7 @@ Until the secret exists, the Account page says push is not set up, and nothing i
 **What is pushed.**
 - *Assigned to you*: as soon as someone assigns a task to you, when they create it or later (also by automations). Not when you assign yourself.
 - *You were mentioned*: when someone @mentions you in a comment.
-- *Due tomorrow*, *Due today*, *Overdue*: for open tasks assigned to you. The overdue reminder is sent once, the day after the due date. Each reminder goes out once per person, from `PUSH_REMINDER_UTC` (in `wrangler.jsonc`, default `03:30` UTC = 9:00 in India). Finished tasks, archived lists and name-only people get none.
+- *Due tomorrow*, *Due today*, *Overdue*: for open tasks assigned to you. The overdue reminder is sent once, the day after the due date. Each reminder goes out once per person, from `PUSH_REMINDER_LOCAL` (in `wrangler.jsonc`, default `09:00`) in each workspace's own time zone (Members → Time zone; India time by default). Finished tasks, archived lists and name-only people get none.
 
 Pushes are sent right after the change; a job every 10 minutes (second entry under `crons`) picks up anything missed and sends the reminders. The once-a-day job (`0 6 * * *`) still does the Inbox reminders and email digests: keep it first in the list.
 

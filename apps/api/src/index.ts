@@ -28,7 +28,12 @@ import {
   checklistItemSchema,
   createCommentSchema,
   addMemberSchema,
-  renameWorkspaceSchema,
+  updateWorkspaceSchema,
+  localDate,
+  localWeekStart,
+  localDayStartUtc,
+  utcOffsetMinutes,
+  DEFAULT_TIMEZONE,
   createInviteSchema,
   createStatusSchema,
   patchCommentSchema,
@@ -91,7 +96,7 @@ import { buildEmail, buildInviteEmail, buildResetEmail, emailConfigured, sendEma
 import { RESET_TTL_MINUTES, newResetToken, plausibleToken, resetExpiry, sha256Hex } from "./reset";
 import { contentDisposition, fromChunks, isBlockedName, safeName, sniffKind, toChunks } from "./attachments";
 import { groupsFor, type LiveEvent } from "./live";
-import { pushConfigured, pushToUser, runPushReminders, sendPendingPushes, vapidFor } from "./pushJobs";
+import { pushConfigured, pushToUser, runPushReminders, sendPendingPushes, vapidFor, workspaceTimezones } from "./pushJobs";
 import { pushEndpointAllowed } from "./push";
 import { OTP_MAX_ATTEMPTS, OTP_MAX_RESENDS, OTP_RESEND_GAP_SEC, buildCodeEmail, hashCode, maskEmail, newChallengeId, newCode, safeEqual } from "./otp";
 
@@ -103,7 +108,8 @@ export interface Env {
   /** "log" (local development only): record pushes in push_log instead of sending them. */
   PUSH_PROVIDER?: string;
   /** Time of day (UTC, "HH:MM") from which deadline reminders are pushed. Default "03:30" (9:00 in India). */
-  PUSH_REMINDER_UTC?: string;
+  /** Local time ("HH:MM", in each workspace's time zone) from which deadline reminders are pushed. Default 09:00. */
+  PUSH_REMINDER_LOCAL?: string;
   /** Claude connector: storage for OAuth clients, grants and tokens (hashed). Without it, connecting is switched off. */
   OAUTH_KV?: KVNamespace;
   /** Claude connector: the OAuth helpers, put here by the provider in worker.ts for every request it passes to the app. */
@@ -310,7 +316,7 @@ async function automationStmts(c: AppCtx, wid: string, listId: string, taskId: s
         out.push(db.prepare("UPDATE tasks SET priority = ? WHERE id = ?").bind(a.action_value, taskId));
         break;
       case "set_due_in_days":
-        out.push(db.prepare("UPDATE tasks SET due_date = date('now', ?) WHERE id = ?").bind(`+${parseInt(a.action_value, 10) || 0} days`, taskId));
+        out.push(db.prepare("UPDATE tasks SET due_date = ? WHERE id = ?").bind(localDate(await wsTimezone(c.env, wid), new Date(), parseInt(a.action_value, 10) || 0), taskId));
         break;
       case "set_status":
         out.push(db.prepare(
@@ -673,7 +679,7 @@ app.use("/api/*", async (c, next) => {
 app.get("/api/me", async (c: AppCtx) => {
   const row = await one<any>(c, "SELECT id, email, name, email_mode, onboarding_tour_at, onboarding_hidden_at FROM users WHERE id = ?", c.get("userId"));
   const { results } = await c.env.DB.prepare(
-    "SELECT w.id, w.name, m.role FROM memberships m JOIN workspaces w ON w.id = m.workspace_id WHERE m.user_id = ? ORDER BY w.name",
+    "SELECT w.id, w.name, m.role, w.timezone FROM memberships m JOIN workspaces w ON w.id = m.workspace_id WHERE m.user_id = ? ORDER BY w.name",
   ).bind(row.id).all();
   return c.json({
     user: { id: row.id, email: row.email, name: row.name },
@@ -1075,20 +1081,19 @@ app.get("/api/workspaces/:wid/tree", async (c: AppCtx) => {
   return c.json({ spaces: tree });
 });
 
-// Renaming the workspace. Only the owner can, since the name is what everyone in it sees on every page.
+// Workspace settings: its name and time zone. Only the owner can change them, since everyone in it is affected.
 app.patch("/api/workspaces/:wid", async (c: AppCtx) => {
   const wid = param(c, "wid");
   const role = await need(c, wid);
-  if (role !== "owner") throw new HTTPException(403, { message: "Only the owner can rename the workspace" });
-  const { name } = await parse(c, renameWorkspaceSchema);
-  const ws = await one<{ name: string }>(c, "SELECT name FROM workspaces WHERE id = ?", wid);
-  if (ws.name !== name) {
-    await c.env.DB.batch([
-      c.env.DB.prepare("UPDATE workspaces SET name = ? WHERE id = ?").bind(name, wid),
-      logActivity(c, wid, "workspace", wid, "renamed", { from: ws.name, to: name }),
-    ]);
-  }
-  return c.json({ id: wid, name });
+  if (role !== "owner") throw new HTTPException(403, { message: "Only the owner can change the workspace settings" });
+  const body = await parse(c, updateWorkspaceSchema);
+  const ws = await one<{ name: string; timezone: string }>(c, "SELECT name, timezone FROM workspaces WHERE id = ?", wid);
+  const name = body.name ?? ws.name, timezone = body.timezone ?? ws.timezone;
+  const stmts: D1PreparedStatement[] = [];
+  if (name !== ws.name) stmts.push(logActivity(c, wid, "workspace", wid, "renamed", { from: ws.name, to: name }));
+  if (timezone !== ws.timezone) stmts.push(logActivity(c, wid, "workspace", wid, "timezone_changed", { from: ws.timezone, to: timezone }));
+  if (stmts.length) await c.env.DB.batch([c.env.DB.prepare("UPDATE workspaces SET name = ?, timezone = ? WHERE id = ?").bind(name, timezone, wid), ...stmts]);
+  return c.json({ id: wid, name, timezone });
 });
 
 app.get("/api/workspaces/:wid/members", async (c: AppCtx) => {
@@ -2482,11 +2487,13 @@ app.get("/api/workspaces/:wid/dashboard", async (c: AppCtx) => {
   if (listId) { scope = " AND l.id = ?"; args.push(listId); } else if (spaceId) { scope = " AND l.space_id = ?"; args.push(spaceId); }
   const from = `FROM tasks t JOIN statuses s ON s.id = t.status_id JOIN lists l ON l.id = t.list_id
                 WHERE t.workspace_id = ? AND t.parent_id IS NULL AND l.archived_at IS NULL${scope}`;
-  const today = new Date().toISOString().slice(0, 10);
-  const weekOut = new Date(Date.now() + 7 * 864e5).toISOString().slice(0, 10);
+  // "Today" and "this week" follow the workspace's time zone, not UTC.
+  const tz = await wsTimezone(c.env, wid);
+  const nowAt = new Date();
+  const today = localDate(tz, nowAt), weekOut = localDate(tz, nowAt, 7), soonTo = localDate(tz, nowAt, 2);
   const db = c.env.DB;
-  const soonTo = new Date(Date.now() + 2 * 864e5).toISOString().slice(0, 10);
-  const mondayUtc = (() => { const x = new Date(); x.setUTCHours(0, 0, 0, 0); x.setUTCDate(x.getUTCDate() - ((x.getUTCDay() + 6) % 7)); return x.toISOString(); })();
+  const mondayUtc = localDayStartUtc(tz, localWeekStart(tz, nowAt)).toISOString();
+  const offset = `${utcOffsetMinutes(tz, nowAt) >= 0 ? "+" : ""}${utcOffsetMinutes(tz, nowAt)} minutes`;
   const [counts, byStatus, byAssignee, weeks, time, weekTime, soon] = await db.batch([
     db.prepare(
       `SELECT
@@ -2504,8 +2511,8 @@ app.get("/api/workspaces/:wid/dashboard", async (c: AppCtx) => {
        ${from.replace("WHERE", "JOIN task_assignees a ON a.task_id = t.id JOIN users u ON u.id = a.user_id WHERE")} GROUP BY a.user_id, u.name ORDER BY open DESC, u.name`,
     ).bind(...args),
     db.prepare(
-      `SELECT date(t.completed_at, 'weekday 0', '-6 days') AS week_start, count(*) AS n ${from} AND t.completed_at >= date('now', '-56 days') GROUP BY week_start`,
-    ).bind(...args),
+      `SELECT date(t.completed_at, ?, 'weekday 0', '-6 days') AS week_start, count(*) AS n ${from} AND t.completed_at >= date('now', '-63 days') GROUP BY week_start`,
+    ).bind(offset, ...args),
     db.prepare(
       `SELECT te.user_id, u.name, SUM(te.duration_sec) AS sec FROM time_entries te JOIN tasks t ON t.id = te.task_id JOIN lists l ON l.id = t.list_id JOIN users u ON u.id = te.user_id
        WHERE t.workspace_id = ? AND te.duration_sec IS NOT NULL AND te.started_at >= datetime('now', '-30 days')${scope} GROUP BY te.user_id, u.name ORDER BY sec DESC`,
@@ -2522,8 +2529,7 @@ app.get("/api/workspaces/:wid/dashboard", async (c: AppCtx) => {
   const k = (counts.results[0] ?? {}) as any;
   const unassignedOpen = k.unassigned ?? 0;
   const weekMap = new Map((weeks.results as any[]).map((w) => [w.week_start as string, w.n as number]));
-  const monday = (d: Date) => { const x = new Date(d); x.setUTCDate(x.getUTCDate() - ((x.getUTCDay() + 6) % 7)); return x.toISOString().slice(0, 10); };
-  const completedByWeek = Array.from({ length: 8 }, (_, i) => { const ws = monday(new Date(Date.now() - (7 - i) * 7 * 864e5)); return { weekStart: ws, count: weekMap.get(ws) ?? 0 }; });
+  const completedByWeek = Array.from({ length: 8 }, (_, i) => { const ws = localWeekStart(tz, new Date(nowAt.getTime() - (7 - i) * 7 * 864e5)); return { weekStart: ws, count: weekMap.get(ws) ?? 0 }; });
   const timeByUser = (time.results as any[]).map((r) => ({ userId: r.user_id, name: r.name, seconds: r.sec }));
   return c.json({
     openTasks: k.open ?? 0, overdue: k.overdue ?? 0, dueThisWeek: k.week ?? 0, unassigned: unassignedOpen, completedLast7: k.done7 ?? 0,
@@ -2697,20 +2703,29 @@ app.post("/api/spaces/:id/lists-from-template", async (c: AppCtx) => {
   return c.json({ id: listId }, 201);
 });
 
+/** A workspace's time zone (India time if the row predates time zones). */
+export async function wsTimezone(env: Env, wid: string): Promise<string> {
+  const r = await env.DB.prepare("SELECT timezone FROM workspaces WHERE id = ?").bind(wid).first<{ timezone: string | null }>();
+  return r?.timezone || DEFAULT_TIMEZONE;
+}
+
 app.notFound((c) => c.json({ error: { message: "Not found" } }, 404));
 
 /** Daily job (Cloudflare Cron Trigger, free): due-soon and overdue reminders, de-duplicated per task and person. */
-export async function runReminders(env: Env) {
-  const today = new Date().toISOString().slice(0, 10);
-  const tomorrow = new Date(Date.now() + 864e5).toISOString().slice(0, 10);
+export async function runReminders(env: Env, at: Date = new Date()) {
+  for (const tz of await workspaceTimezones(env)) await runRemindersFor(env, tz, at);
+}
+async function runRemindersFor(env: Env, tz: string, at: Date) {
+  const today = localDate(tz, at), tomorrow = localDate(tz, at, 1);
+  const inZone = " AND t.workspace_id IN (SELECT id FROM workspaces WHERE timezone = ?)";
   const base = `INSERT OR IGNORE INTO notifications (id, user_id, workspace_id, type, task_id, actor_id, dedupe_key)
     SELECT lower(hex(randomblob(16))), ta.user_id, t.workspace_id, ?, t.id, NULL, ? || ':' || t.id || ':' || ta.user_id
     FROM tasks t JOIN task_assignees ta ON ta.task_id = t.id JOIN statuses s ON s.id = t.status_id AND s.category != 'done'
     JOIN lists rl ON rl.id = t.list_id AND rl.archived_at IS NULL
     JOIN users ru ON ru.id = ta.user_id AND ru.placeholder = 0`; // archived work and name-only people get no reminders
   await env.DB.batch([
-    env.DB.prepare(`${base} WHERE t.due_date >= ? AND t.due_date <= ?`).bind("due_soon", "due_soon", today, tomorrow),
-    env.DB.prepare(`${base} WHERE t.due_date < ?`).bind("overdue", "overdue", today),
+    env.DB.prepare(`${base} WHERE t.due_date >= ? AND t.due_date <= ?${inZone}`).bind("due_soon", "due_soon", today, tomorrow, tz),
+    env.DB.prepare(`${base} WHERE t.due_date < ?${inZone}`).bind("overdue", "overdue", today, tz),
   ]);
 }
 

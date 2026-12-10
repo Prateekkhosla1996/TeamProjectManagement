@@ -2,6 +2,13 @@
 // Email is separate and unchanged; these jobs never send email or add anything to the Inbox.
 import { buildPushRequest, loadVapid, type PushMessage, type PushSubscriptionRow, type Vapid } from "./push";
 import type { Env } from "./index";
+import { DEFAULT_TIMEZONE, localDate, localMinuteOfDay } from "@team-pm/shared";
+
+/** Every time zone some workspace uses, so scheduled jobs can work out each zone's "today". */
+export async function workspaceTimezones(env: Env): Promise<string[]> {
+  const { results } = await env.DB.prepare("SELECT DISTINCT timezone FROM workspaces").all<{ timezone: string }>();
+  return [...new Set(results.map((r) => r.timezone || DEFAULT_TIMEZONE))];
+}
 
 /** Notification types that are pushed as they happen. Comments are not (too noisy); reminders come from runPushReminders. */
 const PUSHED_TYPES = ["assigned", "mentioned"];
@@ -104,10 +111,10 @@ export async function sendPendingPushes(env: Env) {
   return requests;
 }
 
-/** "03:30" → minutes after midnight UTC. Reminders go out from this time each day (default 03:30 UTC = 9:00 in India). */
+/** "09:00" → minutes after local midnight. Reminders go out from this time each day, in each workspace's time zone. */
 const reminderMinute = (env: Env) => {
-  const m = /^(\d{1,2}):(\d{2})$/.exec(env.PUSH_REMINDER_UTC ?? "03:30");
-  return m ? Math.min(23, +m[1]) * 60 + Math.min(59, +m[2]) : 210;
+  const m = /^(\d{1,2}):(\d{2})$/.exec(env.PUSH_REMINDER_LOCAL ?? "09:00");
+  return m ? Math.min(23, +m[1]) * 60 + Math.min(59, +m[2]) : 540;
 };
 
 /**
@@ -117,9 +124,18 @@ const reminderMinute = (env: Env) => {
  */
 export async function runPushReminders(env: Env, now = new Date()) {
   if (!pushConfigured(env)) return 0;
-  if (now.getUTCHours() * 60 + now.getUTCMinutes() < reminderMinute(env)) return 0;
-  const day = (offset: number) => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + offset)).toISOString().slice(0, 10);
-  const today = day(0), tomorrow = day(1), yesterday = day(-1);
+  let requests = 0;
+  // Each time zone gets its reminders once its own clock passes the reminder time, with its own "today".
+  for (const tz of await workspaceTimezones(env)) {
+    if (requests >= MAX_SENDS_PER_RUN) break;
+    if (localMinuteOfDay(tz, now) < reminderMinute(env)) continue;
+    requests += await remindersFor(env, tz, now, MAX_SENDS_PER_RUN - requests);
+  }
+  return requests;
+}
+
+async function remindersFor(env: Env, tz: string, now: Date, budget: number) {
+  const today = localDate(tz, now), tomorrow = localDate(tz, now, 1), yesterday = localDate(tz, now, -1);
   const { results } = await env.DB.prepare(
     `SELECT t.id AS task_id, t.title, t.list_id, t.workspace_id, t.due_date, ta.user_id,
        CASE WHEN t.due_date = ?2 THEN 'tomorrow' WHEN t.due_date = ?1 THEN 'today' ELSE 'overdue' END AS kind
@@ -128,22 +144,22 @@ export async function runPushReminders(env: Env, now = new Date()) {
      JOIN statuses s ON s.id = t.status_id AND s.category != 'done'
      JOIN lists l ON l.id = t.list_id AND l.archived_at IS NULL
      JOIN users u ON u.id = ta.user_id AND u.placeholder = 0
-     WHERE t.due_date IN (?1, ?2, ?3)
+     WHERE t.due_date IN (?1, ?2, ?3) AND t.workspace_id IN (SELECT id FROM workspaces WHERE timezone = ?4)
        AND EXISTS (SELECT 1 FROM push_subscriptions p WHERE p.user_id = ta.user_id)
        AND NOT EXISTS (SELECT 1 FROM push_reminders_sent r WHERE r.key = (CASE WHEN t.due_date = ?2 THEN 'tomorrow' WHEN t.due_date = ?1 THEN 'today' ELSE 'overdue' END) || ':' || t.due_date || ':' || t.id || ':' || ta.user_id)
      ORDER BY t.due_date, t.id
      LIMIT 60`,
-  ).bind(today, tomorrow, yesterday).all<any>();
+  ).bind(today, tomorrow, yesterday, tz).all<any>();
   let requests = 0;
   for (const r of results) {
-    if (requests >= MAX_SENDS_PER_RUN) break;
+    if (requests >= budget) break;
     const key = `${r.kind}:${r.due_date}:${r.task_id}:${r.user_id}`;
     // Claim the reminder first, so overlapping runs never send it twice.
     const claimed = await env.DB.prepare("INSERT OR IGNORE INTO push_reminders_sent (key) VALUES (?) RETURNING key").bind(key).first();
     if (!claimed) continue;
     const title = r.kind === "tomorrow" ? "Due tomorrow" : r.kind === "today" ? "Due today" : "Overdue";
     const body = r.kind === "overdue" ? `"${clip(r.title, 120)}" was due ${shortDate(r.due_date)}` : `"${clip(r.title, 140)}"`;
-    requests += (await pushToUser(env, r.user_id, { title, body, url: taskUrl(r.workspace_id, r.list_id, r.task_id), tag: `due-${r.task_id}` }, MAX_SENDS_PER_RUN - requests, r.kind === "tomorrow" ? "normal" : "high")).requests;
+    requests += (await pushToUser(env, r.user_id, { title, body, url: taskUrl(r.workspace_id, r.list_id, r.task_id), tag: `due-${r.task_id}` }, budget - requests, r.kind === "tomorrow" ? "normal" : "high")).requests;
   }
   // Old claims are no longer needed once their day has passed.
   await env.DB.prepare("DELETE FROM push_reminders_sent WHERE sent_at < datetime('now', '-7 days')").run();

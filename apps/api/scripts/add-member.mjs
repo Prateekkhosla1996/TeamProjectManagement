@@ -109,5 +109,20 @@ check("a name over 80 characters is refused (400)", (await ren(owner, "x".repeat
 check("signed out is refused (401)", (await ren(null, "Nope")).status === 401);
 check("the name is unchanged after the refused attempts", (await call("GET", "/me", owner)).data.workspaces.find((w) => w.id === wid)?.name === "Netcom Learning Product Team");
 
+// ---------- workspace time zone (owner only) ----------
+const tz = (tok, timezone) => call("PATCH", `/workspaces/${wid}`, tok, { timezone });
+check("a workspace starts in India time", (await call("GET", "/me", owner)).data.workspaces.find((w) => w.id === wid)?.timezone === "Asia/Kolkata");
+r = await tz(owner, "America/New_York");
+check("the owner can change the time zone", r.status === 200 && r.data.timezone === "America/New_York" && r.data.name === "Netcom Learning Product Team");
+check("…and everyone sees it", (await call("GET", "/me", member)).data.workspaces.find((w) => w.id === wid)?.timezone === "America/New_York");
+check("an admin cannot change it (403)", (await tz(admin, "Europe/London")).status === 403);
+check("a member cannot change it (403)", (await tz(member, "Europe/London")).status === 403);
+check("a made-up time zone is refused (400)", (await tz(owner, "Mars/Olympus")).status === 400);
+check("an empty change is refused (400)", (await call("PATCH", `/workspaces/${wid}`, owner, {})).status === 400);
+r = await call("GET", `/workspaces/${wid}/dashboard`, owner);
+check("the dashboard still works in another time zone", r.status === 200 && r.data.completedByWeek.length === 8 && /^\d{4}-\d{2}-\d{2}$/.test(r.data.completedByWeek[7].weekStart));
+check("the dashboard's weeks start on Monday", r.data.completedByWeek.every((w) => new Date(w.weekStart + "T00:00:00Z").getUTCDay() === 1));
+check("changing it back works", (await tz(owner, "Asia/Kolkata")).data?.timezone === "Asia/Kolkata");
+
 console.log(failures ? `\n${failures} check(s) FAILED, ${passes} passed` : `\nAll ${passes} checks passed`);
 process.exit(failures ? 1 : 0);

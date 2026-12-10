@@ -88,8 +88,55 @@ export const MAX_LIST_TASKS = 2000;
 export const loginSchema = z.object({ email, password: z.string().min(1).max(200) });
 
 export const createInviteSchema = z.object({ role: z.enum(["admin", "member", "guest"]).default("member"), singleUse: z.boolean().default(false) });
-/** Renaming a workspace (owner only). */
-export const renameWorkspaceSchema = z.object({ name: z.string().trim().min(1, "Enter a name").max(80) });
+// ---------- time zones ----------
+/** New and existing workspaces start in India time; the owner can change it. */
+export const DEFAULT_TIMEZONE = "Asia/Kolkata";
+/** True for an IANA time zone name the runtime knows, such as "Asia/Kolkata" or "America/New_York". */
+export function isTimeZone(tz: string): boolean {
+  if (!tz || tz.length > 64) return false;
+  try { new Intl.DateTimeFormat("en-US", { timeZone: tz }); return true; } catch { return false; }
+}
+function zonedParts(at: Date, tz: string) {
+  const f = new Intl.DateTimeFormat("en-US", { timeZone: tz, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  const p = Object.fromEntries(f.formatToParts(at).map((x) => [x.type, x.value]));
+  return { y: +p.year, m: +p.month, d: +p.day, h: +p.hour % 24, min: +p.minute, s: +p.second };
+}
+const isoDay = (y: number, m: number, d: number) => new Date(Date.UTC(y, m - 1, d)).toISOString().slice(0, 10);
+/** The calendar date (YYYY-MM-DD) in a time zone at an instant, optionally some days later or earlier. */
+export function localDate(tz: string, at: Date = new Date(), offsetDays = 0): string {
+  const p = zonedParts(at, tz);
+  return isoDay(p.y, p.m, p.d + offsetDays);
+}
+/** Minutes since local midnight in a time zone (0–1439). */
+export function localMinuteOfDay(tz: string, at: Date = new Date()): number {
+  const p = zonedParts(at, tz);
+  return p.h * 60 + p.min;
+}
+/** How many minutes the zone is ahead of UTC at that instant (330 for India, -240 for New York in summer). */
+export function utcOffsetMinutes(tz: string, at: Date = new Date()): number {
+  const p = zonedParts(at, tz);
+  return Math.round((Date.UTC(p.y, p.m - 1, p.d, p.h, p.min, p.s) - Math.floor(at.getTime() / 1000) * 1000) / 60000);
+}
+/** The UTC instant at which a local calendar day (YYYY-MM-DD) begins in a time zone. */
+export function localDayStartUtc(tz: string, date: string): Date {
+  const wall = Date.parse(date + "T00:00:00Z");
+  let t = wall - utcOffsetMinutes(tz, new Date(wall)) * 60000;
+  t = wall - utcOffsetMinutes(tz, new Date(t)) * 60000; // once more, in case a clock change falls in between
+  return new Date(t);
+}
+/** The Monday (YYYY-MM-DD) of the local week containing an instant. */
+export function localWeekStart(tz: string, at: Date = new Date()): string {
+  const d = localDate(tz, at);
+  const dow = new Date(d + "T00:00:00Z").getUTCDay();
+  const [y, m, dd] = d.split("-").map(Number);
+  return isoDay(y, m, dd - ((dow + 6) % 7));
+}
+
+/** Workspace settings the owner can change: its name and its time zone. */
+export const updateWorkspaceSchema = z.object({
+  name: z.string().trim().min(1, "Enter a name").max(80).optional(),
+  timezone: z.string().refine(isTimeZone, "Choose a valid time zone").optional(),
+}).refine((b) => b.name !== undefined || b.timezone !== undefined, "Nothing to change");
 /** Add someone by email: they get an emailed invite (or, if they already have an account, are added at once). */
 export const addMemberSchema = z.object({
   email,
@@ -338,7 +385,7 @@ export interface MeResponse {
   email: { mode: EmailMode; available: boolean };
   onboarding: OnboardingState;
 }
-export interface Workspace { id: string; name: string; role: Role }
+export interface Workspace { id: string; name: string; role: Role; timezone: string }
 /** placeholder: a name-only person (no account, cannot sign in, gets no notifications); email is then "". */
 export interface Member { userId: string; name: string; email: string; role: Role; placeholder?: boolean }
 export interface Status { id: string; listId: string; name: string; category: StatusCategory; color: string; position: number }
