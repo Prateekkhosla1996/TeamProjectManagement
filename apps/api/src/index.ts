@@ -1793,24 +1793,42 @@ app.delete("/api/tasks/:id", async (c: AppCtx) => {
   return c.json({ ok: true });
 });
 
+// Open tasks for one person (default: yourself), plus what they finished in the last 7 days.
+// Admins and owners can also look at someone else's tasks (?who=<userId>), everyone's (?who=all), or unassigned ones
+// (?who=unassigned). Everyone else only ever sees their own.
+const TEAM_TASKS_LIMIT = 2000;
 app.get("/api/workspaces/:wid/my-tasks", async (c: AppCtx) => {
   const wid = param(c, "wid");
   const role = await need(c, wid);
+  const me = c.get("userId");
+  const who = c.req.query("who") || me;
+  if (who !== me && RANK[role] < RANK.admin) throw new HTTPException(403, { message: "Only admins and owners can see other people's tasks" });
+  if (who !== me && who !== "all" && who !== "unassigned") {
+    const m = await c.env.DB.prepare("SELECT 1 AS x FROM memberships WHERE workspace_id = ? AND user_id = ?").bind(wid, who).first();
+    if (!m) throw new HTTPException(404, { message: "That person is not in this workspace" });
+  }
+  // Which tasks: assigned to one person, to anyone, or to no one.
+  const scope = who === "all" ? "" : who === "unassigned" ? " AND NOT EXISTS (SELECT 1 FROM task_assignees ua WHERE ua.task_id = t.id)" : " AND EXISTS (SELECT 1 FROM task_assignees ta WHERE ta.task_id = t.id AND ta.user_id = ?1)";
   const guestScope = role === "guest" ? " AND t.list_id IN (SELECT l.id FROM lists l JOIN guest_spaces g ON g.space_id = l.space_id AND g.user_id = ?3)" : "";
+  const team = who === "all" || who === "unassigned";
   const stmt = c.env.DB.prepare(
-    `${TASK_SELECT} JOIN task_assignees ta ON ta.task_id = t.id AND ta.user_id = ?1
+    `${TASK_SELECT}
      JOIN statuses st ON st.id = t.status_id AND st.category != 'done'
      JOIN lists al ON al.id = t.list_id AND al.archived_at IS NULL
-     WHERE t.workspace_id = ?2${guestScope} ORDER BY (t.due_date IS NULL), t.due_date, t.position`,
+     JOIN spaces asp ON asp.id = al.space_id AND asp.archived_at IS NULL
+     WHERE t.workspace_id = ?2${scope}${guestScope} ORDER BY (t.due_date IS NULL), t.due_date, t.position LIMIT ${TEAM_TASKS_LIMIT + 1}`,
   );
   const done = c.env.DB.prepare(
-    `${TASK_SELECT} JOIN task_assignees ta ON ta.task_id = t.id AND ta.user_id = ?1
+    `${TASK_SELECT}
      JOIN statuses st ON st.id = t.status_id AND st.category = 'done'
      JOIN lists al ON al.id = t.list_id AND al.archived_at IS NULL
-     WHERE t.workspace_id = ?2${guestScope} AND t.completed_at >= datetime('now', '-7 days') ORDER BY t.completed_at DESC LIMIT 20`,
+     JOIN spaces asp ON asp.id = al.space_id AND asp.archived_at IS NULL
+     WHERE t.workspace_id = ?2${scope}${guestScope} AND t.completed_at >= datetime('now', '-7 days') ORDER BY t.completed_at DESC LIMIT ${team ? 100 : 20}`,
   );
-  const bindArgs = role === "guest" ? [c.get("userId"), wid, c.get("userId")] : [c.get("userId"), wid];
+  const bindArgs = role === "guest" ? [who, wid, me] : [who, wid];
   const [open, finished] = await c.env.DB.batch([stmt.bind(...bindArgs), done.bind(...bindArgs)]);
+  const truncated = open.results.length > TEAM_TASKS_LIMIT;
+  if (truncated) open.results.length = TEAM_TASKS_LIMIT;
   const tasks = (open.results as unknown as TaskRow[]).map(mapTask);
   const completed = (finished.results as unknown as TaskRow[]).map(mapTask);
   const ids = [...new Set([...tasks, ...completed].map((x) => x.listId))];
@@ -1826,7 +1844,7 @@ app.get("/api/workspaces/:wid/my-tasks", async (c: AppCtx) => {
     const { results: ss } = await c.env.DB.prepare(`SELECT s.id, s.name FROM statuses s JOIN lists l ON l.id = s.list_id WHERE l.workspace_id = ? AND s.id IN (${sids.map(() => "?").join(",")})`).bind(wid, ...sids).all<{ id: string; name: string }>();
     for (const x of ss) statusNames[x.id] = x.name;
   }
-  return c.json({ tasks, completed, listNames, statusNames });
+  return c.json({ tasks, completed, listNames, statusNames, truncated });
 });
 
 // ---------- checklist ----------

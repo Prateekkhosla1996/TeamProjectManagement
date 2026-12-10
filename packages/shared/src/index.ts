@@ -329,11 +329,16 @@ export interface DashboardData {
 }
 export interface MyTasksResponse {
   tasks: Task[];
-  /** My tasks finished in the last 7 days, newest first (at most 20). */
+  /** Tasks finished in the last 7 days, newest first (at most 20 for one person, 100 for everyone). */
   completed: Task[];
   /** Names of the lists the tasks above belong to. */
   listNames: Record<string, string>;
+  /** Names of the statuses the tasks above have. */
+  statusNames?: Record<string, string>;
+  /** True when there were more open tasks than could be returned (only likely for "everyone"). */
+  truncated?: boolean;
 }
+
 export interface ListDetail {
   list: ListInfo & { workspaceId: string };
   /** Dependency edges between tasks in this list (task is blocked by blockedById). */

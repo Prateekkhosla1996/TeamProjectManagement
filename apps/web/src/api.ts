@@ -116,7 +116,7 @@ export const api = {
   task: (id: string) => req<TaskDetail>("GET", `/tasks/${id}`),
   patchTask: (id: string, b: object) => req<{ task: Task }>("PATCH", `/tasks/${id}`, b),
   deleteTask: (id: string) => req("DELETE", `/tasks/${id}`),
-  myTasks: (wid: string) => req<MyTasksResponse>("GET", `/workspaces/${wid}/my-tasks`),
+  myTasks: (wid: string, who?: string) => req<MyTasksResponse>("GET", `/workspaces/${wid}/my-tasks${who ? `?who=${encodeURIComponent(who)}` : ""}`),
   comments: (taskId: string) => req<{ comments: Comment[] }>("GET", `/tasks/${taskId}/comments`),
   addComment: (taskId: string, b: { body: string; mentionIds: string[] }) => req<{ comment: Comment }>("POST", `/tasks/${taskId}/comments`, b),
   patchComment: (id: string, body: string) => req("PATCH", `/comments/${id}`, { body }),
