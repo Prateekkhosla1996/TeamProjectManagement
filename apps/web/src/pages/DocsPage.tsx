@@ -119,16 +119,16 @@ function DocEditor({ docId, wid, canEdit, isAdmin, spaceName }: { docId: string;
         </span>
       </div>
       {error && <p role="alert" className="mb-3 rounded-md bg-red-50 p-3 text-sm text-red-700">{error}</p>}
-      {saved && !editing && <p role="status" className="mb-3 text-sm text-green-700">Saved.</p>}
+      {saved && !editing && <p role="status" className="mb-3 text-sm text-on-success-container">Saved.</p>}
       {editing && base && doc.updatedAt !== base && (
-        <p role="status" className="mb-3 rounded-md bg-amber-50 p-3 text-sm text-amber-800">{doc.updatedByName} saved a newer version while you were editing. Your draft is kept; saving now will be refused so nothing is overwritten. Copy your changes, then cancel and reopen the doc.</p>
+        <p role="status" className="mb-3 rounded-md bg-warning-container p-3 text-sm text-on-warning-container">{doc.updatedByName} saved a newer version while you were editing. Your draft is kept; saving now will be refused so nothing is overwritten. Copy your changes, then cancel and reopen the doc.</p>
       )}
       {editing ? (
         <form onSubmit={(e) => { e.preventDefault(); save.mutate(); }} className="space-y-3">
           <input className="input text-xl font-semibold" value={title} onChange={(e) => setTitle(e.target.value)} aria-label="Doc title" maxLength={200} />
           <div className="grid gap-3 md:grid-cols-2">
             <textarea className="input min-h-[28rem] font-mono" value={body} onChange={(e) => setBody(e.target.value)} aria-label="Doc content (Markdown)" placeholder="Write in Markdown: # Heading, **bold**, - list, [link](https://…)" />
-            <div className="min-h-[28rem] overflow-y-auto rounded-md border border-slate-200 bg-white p-3" aria-label="Preview"><Markdown source={body || "*Nothing to preview yet.*"} /></div>
+            <div className="min-h-[28rem] overflow-y-auto rounded-md border border-slate-200 bg-surface-container-lowest p-3" aria-label="Preview"><Markdown source={body || "*Nothing to preview yet.*"} /></div>
           </div>
           <div className="flex gap-2">
             <button className="btn-primary" disabled={save.isPending}>{save.isPending ? "Saving…" : "Save"}</button>

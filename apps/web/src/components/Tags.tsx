@@ -43,7 +43,7 @@ export function TagField({ wid, tagIds, canEdit, onSet, onManage }: { wid: strin
           {unused.length > 0 && (
             <div className="mt-2 flex flex-wrap gap-1.5" role="group" aria-label="Add an existing tag">
               {unused.slice(0, 10).map((t) => (
-                <button key={t.id} type="button" className="chip gap-1.5 border border-dashed border-slate-300 bg-white text-slate-600 hover:bg-slate-50 pointer-coarse:py-1.5" onClick={() => onSet([...tagIds, t.id])}>
+                <button key={t.id} type="button" className="chip gap-1.5 border border-dashed border-slate-300 bg-surface-container-lowest text-slate-600 hover:bg-slate-50 pointer-coarse:py-1.5" onClick={() => onSet([...tagIds, t.id])}>
                   <span className="h-2 w-2 rounded-full" style={{ background: t.color }} aria-hidden="true" />+ {t.name}
                 </button>
               ))}
@@ -82,8 +82,8 @@ export function TagsManager({ wid, isAdmin, onClose, onChange }: { wid: string; 
   };
 
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-[rgb(31_35_40/0.22)] backdrop-blur-[2px] p-3" role="dialog" aria-modal="true" aria-labelledby="tags-title" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white fade-in p-5 shadow-xl">
+    <div className="fixed inset-0 z-50 grid place-items-center bg-scrim backdrop-blur-[2px] p-3" role="dialog" aria-modal="true" aria-labelledby="tags-title" onClick={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-2xl bg-surface-container-lowest fade-in p-5 shadow-xl">
         <div className="mb-3 flex items-center justify-between"><h2 id="tags-title" className="text-lg font-semibold">Tags</h2><button className="btn-ghost" onClick={onClose}>Close</button></div>
         <p className="mb-3 text-sm text-slate-600">Tags are shared by the whole workspace, so one tag works on every list. Add them to a task from its details panel.</p>
         {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}

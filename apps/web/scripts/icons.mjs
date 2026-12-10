@@ -13,7 +13,7 @@ const NAMES = [
   "arrow_forward", "chevron_left", "chevron_right", "bookmark", "label", "stop_circle", "content_copy",
   "mail", "bolt", "tune", "view_column", "delete", "edit", "link", "lock", "person_add", "schedule",
   "flag", "done_all", "attach_file", "notifications", "keyboard_arrow_down", "drag_indicator", "warning", "link_off", "drive_file_move", "send",
-  "person", "help", "key", "devices", "check", "event", "trending_up", "pie_chart", "history", "notifications_active", "mark_email_read", "visibility", "how_to_reg", "sell", "repeat", "subdirectory_arrow_right",
+  "person", "help", "key", "devices", "check", "event", "trending_up", "pie_chart", "history", "notifications_active", "mark_email_read", "visibility", "how_to_reg", "sell", "repeat", "subdirectory_arrow_right", "light_mode", "dark_mode", "contrast", "palette",
 ];
 
 const here = path.dirname(fileURLToPath(import.meta.url));

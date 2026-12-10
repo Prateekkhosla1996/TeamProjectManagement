@@ -232,7 +232,7 @@ export default function ListPage() {
         {d.list.archived && (
           <div role="status" className="mx-3 mt-3 sm:mx-5 flex flex-wrap items-center gap-3 rounded-panel bg-warning-container px-3 py-2 text-sm text-on-warning-container">
             <span>This list is archived and read-only. It is hidden from the sidebar, search, My Tasks and the dashboard.</span>
-            {isAdmin ? <button className="btn-ghost ml-auto bg-white" disabled={restoreList.isPending} onClick={() => restoreList.mutate()}>Restore list</button> : <span className="ml-auto text-xs">Ask an admin to restore it.</span>}
+            {isAdmin ? <button className="btn-ghost ml-auto bg-surface-container-lowest" disabled={restoreList.isPending} onClick={() => restoreList.mutate()}>Restore list</button> : <span className="ml-auto text-xs">Ask an admin to restore it.</span>}
           </div>
         )}
         {error && <p role="alert" className="mx-3 mt-3 sm:mx-5 text-sm text-red-600">{error}</p>}
@@ -246,15 +246,15 @@ export default function ListPage() {
           <div className="sticky top-2 z-20 mx-3 mt-3 flex flex-wrap items-center gap-2 rounded-panel bg-inverse-surface px-3 py-2 text-sm text-inverse-on-surface shadow-lg sm:mx-5">
             <strong>{selected.size} selected</strong>
             <select className="rounded bg-white/15 px-2 py-1" defaultValue="" onChange={(e) => e.target.value && bulk({ statusId: e.target.value })} aria-label="Set status">
-              <option value="" disabled>Set status…</option>{d.statuses.map((s) => <option className="text-black" key={s.id} value={s.id}>{s.name}</option>)}
+              <option value="" disabled>Set status…</option>{d.statuses.map((s) => <option className="bg-surface-container-lowest text-on-surface" key={s.id} value={s.id}>{s.name}</option>)}
             </select>
             <select className="rounded bg-white/15 px-2 py-1" defaultValue="" onChange={(e) => e.target.value && bulk({ assigneeIds: e.target.value === "none" ? [] : [e.target.value] })} aria-label="Set assignee">
-              <option value="" disabled>Assign…</option><option className="text-black" value="none">Unassigned</option>
-              {members.data?.members.map((m) => <option className="text-black" key={m.userId} value={m.userId}>{m.name}</option>)}
+              <option value="" disabled>Assign…</option><option className="bg-surface-container-lowest text-on-surface" value="none">Unassigned</option>
+              {members.data?.members.map((m) => <option className="bg-surface-container-lowest text-on-surface" key={m.userId} value={m.userId}>{m.name}</option>)}
             </select>
             {tags.length > 0 && (
               <select className="rounded bg-white/15 px-2 py-1" defaultValue="" aria-label="Add tag" onChange={(e) => { if (e.target.value) { addTagToSelected(e.target.value); e.target.value = ""; } }}>
-                <option value="" disabled>Add tag…</option>{tags.map((g) => <option className="text-black" key={g.id} value={g.id}>{g.name}</option>)}
+                <option value="" disabled>Add tag…</option>{tags.map((g) => <option className="bg-surface-container-lowest text-on-surface" key={g.id} value={g.id}>{g.name}</option>)}
               </select>
             )}
             <input type="date" className="rounded bg-white/15 px-2 py-1" aria-label="Set due date" onChange={(e) => e.target.value && bulk({ dueDate: e.target.value })} />

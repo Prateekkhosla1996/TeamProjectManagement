@@ -172,7 +172,7 @@ export function DependenciesSection({ taskId, detail, candidates, canEdit, onCha
   const options = candidates.filter((c) => !taken.has(c.id) && !c.parentId);
   const link = (r: { id: string; title: string; done: boolean }, onRemove?: () => void) => (
     <li key={r.id} className="flex items-center gap-2 text-sm">
-      <span className={`chip ${r.done ? "bg-green-50 text-green-700" : "bg-red-50 text-red-700"}`}>{r.done ? "Done" : "Open"}</span>
+      <span className={`chip ${r.done ? "bg-success-container text-on-success-container" : "bg-red-50 text-red-700"}`}>{r.done ? "Done" : "Open"}</span>
       <button className="truncate text-left hover:underline" onClick={() => openTask(r.id)}>{r.title}</button>
       {onRemove && canEdit && <button className="ml-auto text-slate-400 hover:text-red-600" onClick={onRemove} aria-label={`Remove dependency on ${r.title}`}>✕</button>}
     </li>
@@ -379,7 +379,7 @@ export function AttachmentsSection({ taskId, files, canEdit, isAdmin, onChange, 
       {preview && (
         <div className="fixed inset-0 z-[60] grid place-items-center bg-black/70 p-6" role="dialog" aria-modal="true" aria-label={`Preview of ${preview.name}`} onClick={() => setPreview(null)}>
           <figure className="max-h-full max-w-full" onClick={(e) => e.stopPropagation()}>
-            <img src={preview.url} alt={preview.name} className="max-h-[80vh] max-w-full rounded bg-white object-contain" />
+            <img src={preview.url} alt={preview.name} className="max-h-[80vh] max-w-full rounded bg-surface-container-lowest object-contain" />
             <figcaption className="mt-2 flex items-center justify-between gap-4 text-sm text-white"><span className="truncate">{preview.name}</span><button className="rounded bg-white/20 px-3 py-1 hover:bg-white/30" onClick={() => setPreview(null)}>Close</button></figcaption>
           </figure>
         </div>

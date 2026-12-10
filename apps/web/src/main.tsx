@@ -6,6 +6,9 @@ import App from "./App";
 import { AuthProvider } from "./auth";
 import ErrorBoundary from "./components/ErrorBoundary";
 import "./index.css";
+import { initTheme } from "./theme";
+
+initTheme();
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { staleTime: 10_000, retry: false, refetchOnWindowFocus: true } },

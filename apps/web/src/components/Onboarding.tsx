@@ -32,9 +32,9 @@ function stepsFor(role: Role, workspace: string, name: string): Step[] {
         <div className="grid gap-2" aria-hidden="true">
           <Box label="Space: Marketing" tone="bg-indigo-50 text-indigo-900 ring-indigo-200" />
           <div className="ml-4 grid gap-2">
-            <Box label="List: Launch plan" tone="bg-sky-50 text-sky-900 ring-sky-200" />
+            <Box label="List: Launch plan" tone="bg-tertiary-container text-on-tertiary-container ring-tertiary/25" />
             <div className="ml-4 grid gap-2">
-              <Box label="Task: Write the announcement" sub="Assignee · due date · priority · status" tone="bg-white text-slate-800 ring-slate-300" />
+              <Box label="Task: Write the announcement" sub="Assignee · due date · priority · status" tone="bg-surface-container-lowest text-slate-800 ring-slate-300" />
             </div>
           </div>
         </div>
@@ -106,8 +106,8 @@ export function WelcomeTour({ role, workspace, name, onClose }: { role: Role; wo
   }); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
-    <div className="fixed inset-0 z-[60] grid place-items-center bg-[rgb(31_35_40/0.26)] backdrop-blur-[2px] p-3" role="dialog" aria-modal="true" aria-labelledby="tour-title">
-      <div className="flex max-h-[90dvh] w-full max-w-lg flex-col rounded-2xl bg-white fade-in shadow-xl">
+    <div className="fixed inset-0 z-[60] grid place-items-center bg-scrim backdrop-blur-[2px] p-3" role="dialog" aria-modal="true" aria-labelledby="tour-title">
+      <div className="flex max-h-[90dvh] w-full max-w-lg flex-col rounded-2xl bg-surface-container-lowest fade-in shadow-xl">
         <div className="min-h-0 flex-1 overflow-y-auto p-5">
           <div className="mb-1 text-xs font-medium uppercase tracking-wide text-indigo-600" aria-live="polite">Step {i + 1} of {steps.length}</div>
           <h2 id="tour-title" className="mb-3 text-xl font-semibold">{step.title}</h2>
@@ -156,8 +156,8 @@ export function ChecklistDialog({ items, onClose, onTour, onHide }: { items: Che
     return () => window.removeEventListener("keydown", h);
   }, [onClose]);
   return (
-    <div className="fixed inset-0 z-[60] grid place-items-center bg-[rgb(31_35_40/0.22)] backdrop-blur-[2px] p-3" role="dialog" aria-modal="true" aria-labelledby="check-title" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-2xl bg-white fade-in p-5 shadow-xl">
+    <div className="fixed inset-0 z-[60] grid place-items-center bg-scrim backdrop-blur-[2px] p-3" role="dialog" aria-modal="true" aria-labelledby="check-title" onClick={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-2xl bg-surface-container-lowest fade-in p-5 shadow-xl">
         <div className="mb-1 flex items-center justify-between">
           <h2 id="check-title" className="text-lg font-semibold">Getting started</h2>
           <button className="btn-ghost" onClick={onClose}>Close</button>
@@ -168,11 +168,11 @@ export function ChecklistDialog({ items, onClose, onTour, onHide }: { items: Che
           </div>
           {done} of {items.length}
         </div>
-        {all && <p role="status" className="mb-3 rounded-md bg-green-50 p-3 text-sm text-green-800">Nicely done, you have tried the basics. You can hide this checklist now.</p>}
+        {all && <p role="status" className="mb-3 rounded-md bg-success-container p-3 text-sm text-on-success-container">Nicely done, you have tried the basics. You can hide this checklist now.</p>}
         <ul className="space-y-2">
           {items.map((it) => (
             <li key={it.key} className={`flex items-start gap-3 rounded-lg p-3 ring-1 ${it.done ? "bg-slate-50 ring-slate-200" : "ring-slate-300"}`}>
-              <span aria-hidden="true" className={`mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full text-xs ${it.done ? "bg-green-600 text-white" : "border border-slate-400"}`}>{it.done ? "✓" : ""}</span>
+              <span aria-hidden="true" className={`mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full text-xs ${it.done ? "bg-success text-white" : "border border-slate-400"}`}>{it.done ? "✓" : ""}</span>
               <div className="min-w-0 flex-1 text-sm">
                 <div className={`font-medium ${it.done ? "text-slate-500 line-through" : ""}`}><span className="sr-only">{it.done ? "Done: " : "To do: "}</span>{it.label}</div>
                 {!it.done && <div className="text-slate-600">{it.hint}</div>}

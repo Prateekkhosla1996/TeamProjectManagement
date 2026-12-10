@@ -112,11 +112,96 @@
   --shadow-xl: 0 20px 48px -12px rgb(31 35 40 / 0.18), 0 4px 12px -4px rgb(31 35 40 / 0.06);
   --shadow-lift: 0 4px 12px -2px rgb(31 35 40 / 0.08), 0 2px 4px -2px rgb(31 35 40 / 0.05);
 
+  /* The dimmed layer behind dialogs and the phone menu. */
+  --color-scrim: rgb(31 35 40 / 0.24);
+
   --ease-surface-enter: cubic-bezier(0.2, 0, 0, 1);
   --ease-surface-exit: cubic-bezier(0.3, 0, 1, 1);
 }
 
 :root { color-scheme: light; }
+
+/*
+  Dark theme: the same roles, re-tuned for a dark canvas. Surfaces step up in lightness as they come
+  forward (page < panel < card), text is off-white, and the accent colours are lifted so they stay
+  readable. The remapped slate / indigo / red scales are flipped so light-on-dark still reads right.
+  Chosen on Account or with the sun/moon button; "system" follows the device (see public/theme.js).
+*/
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --color-primary: #c25a32;
+  --color-on-primary: #ffffff;
+  --color-primary-container: #3a2219;
+  --color-on-primary-container: #f3b9a0;
+  --color-secondary: #86a3ff;
+  --color-on-secondary: #0f1730;
+  --color-secondary-container: #222c45;
+  --color-on-secondary-container: #c9d6ff;
+  --color-tertiary: #6cc3d1;
+  --color-tertiary-container: #16333a;
+  --color-on-tertiary-container: #a6dbe5;
+  --color-success: #5cc485;
+  --color-success-container: #17301f;
+  --color-on-success-container: #a7e3bb;
+  --color-warning: #e3aa4d;
+  --color-warning-container: #362a14;
+  --color-on-warning-container: #f1cf8e;
+  --color-error: #f08474;
+  --color-error-container: #3b1d19;
+  --color-on-error-container: #f6b4aa;
+  --color-surface: #141517;
+  --color-surface-container-lowest: #1c1d21;
+  --color-surface-container-low: #18191c;
+  --color-surface-container: #23252a;
+  --color-surface-container-high: #2b2d33;
+  --color-surface-container-highest: #34373d;
+  --color-on-surface: #e8e9eb;
+  --color-on-surface-variant: #a6aab2;
+  --color-outline: #4b4f57;
+  --color-outline-variant: #2c2e34;
+  /* The floating selection bar stays dark in both themes (a raised charcoal here). */
+  --color-inverse-surface: #34373e;
+  --color-inverse-on-surface: #f1f2f4;
+
+  --color-slate-50: #18191c;
+  --color-slate-100: #202226;
+  --color-slate-200: #2c2e34;
+  --color-slate-300: #3a3d44;
+  --color-slate-400: #6f747d;
+  --color-slate-500: #8e939c;
+  --color-slate-600: #a6aab2;
+  --color-slate-700: #c5c8cd;
+  --color-slate-800: #e1e3e6;
+  --color-slate-900: #f1f2f4;
+
+  --color-indigo-50: #1d2436;
+  --color-indigo-100: #222c45;
+  --color-indigo-200: #2f3d63;
+  --color-indigo-300: #4a5f99;
+  --color-indigo-400: #6d86d6;
+  --color-indigo-500: #7c9cff;
+  --color-indigo-600: #86a3ff;
+  --color-indigo-700: #a8bdff;
+  --color-indigo-800: #c9d6ff;
+  --color-indigo-900: #e3eaff;
+
+  --color-red-50: #2e1a18;
+  --color-red-100: #3b1d19;
+  --color-red-500: #f08474;
+  --color-red-600: #f08474;
+  --color-red-700: #f6b4aa;
+
+  --shadow-xs: 0 1px 2px rgb(0 0 0 / 0.3);
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.3), 0 1px 3px rgb(0 0 0 / 0.25);
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.25), 0 0 0 1px rgb(255 255 255 / 0.02);
+  --shadow-lift: 0 6px 16px -4px rgb(0 0 0 / 0.45);
+  /* Menus and dialogs get a faint light edge so they stand off the dark page. */
+  --shadow-lg: 0 10px 28px -6px rgb(0 0 0 / 0.55), 0 0 0 1px rgb(255 255 255 / 0.07);
+  --shadow-xl: 0 24px 56px -12px rgb(0 0 0 / 0.7), 0 0 0 1px rgb(255 255 255 / 0.08);
+  --color-scrim: rgb(0 0 0 / 0.55);
+}
+/* Smooth the switch between themes (but not on first paint). */
+:root.theme-switching, :root.theme-switching * { transition: background-color 200ms ease, border-color 200ms ease, color 120ms ease !important; }
 body {
   @apply bg-surface text-on-surface antialiased font-sans;
   font-feature-settings: "cv11", "ss01";
@@ -172,5 +257,11 @@ body {
   background:
     radial-gradient(60rem 30rem at 15% -10%, rgb(164 68 31 / 0.07), transparent 60%),
     radial-gradient(50rem 30rem at 110% 110%, rgb(52 96 217 / 0.06), transparent 60%),
+    var(--color-surface);
+}
+:root[data-theme="dark"] .auth-bg {
+  background:
+    radial-gradient(60rem 30rem at 15% -10%, rgb(194 90 50 / 0.12), transparent 60%),
+    radial-gradient(50rem 30rem at 110% 110%, rgb(134 163 255 / 0.08), transparent 60%),
     var(--color-surface);
 }

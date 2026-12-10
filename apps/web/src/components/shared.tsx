@@ -1,6 +1,7 @@
 import { useOutletContext } from "react-router-dom";
 import type { Priority, Role, Status, Tag, Task } from "@team-pm/shared";
 import { ICONS, type IconName } from "../icons";
+import { setThemePref, useTheme } from "../theme";
 
 /** A Material Symbols Outlined icon, drawn inline (decorative unless a label is given). */
 export function Icon({ name, size = 16, className = "", label }: { name: IconName; size?: number; className?: string; label?: string }) {
@@ -116,6 +117,18 @@ export function PageHeader({ title, badge, icon, children }: { title: string; ba
       {badge && <span className="rounded-full bg-surface-container-low px-2 py-0.5 text-label-sm text-on-surface-variant ring-1 ring-outline-variant/70 tabular-nums">{badge}</span>}
       {children && <div className="ml-auto flex flex-wrap items-center gap-2">{children}</div>}
     </header>
+  );
+}
+
+/** Switches between light and dark (an explicit choice; "match the device" is on Account). */
+export function ThemeToggle({ className = "" }: { className?: string }) {
+  const { theme } = useTheme();
+  const next = theme === "dark" ? "light" : "dark";
+  return (
+    <button type="button" onClick={() => setThemePref(next)} aria-label={`Switch to ${next} mode`} title={`Switch to ${next} mode`}
+      className={`grid h-8 w-8 shrink-0 place-items-center rounded-md text-slate-500 transition-colors hover:bg-surface-container hover:text-on-surface pointer-coarse:h-11 pointer-coarse:w-11 ${className}`}>
+      <Icon name={theme === "dark" ? "light_mode" : "dark_mode"} size={18} />
+    </button>
   );
 }
 

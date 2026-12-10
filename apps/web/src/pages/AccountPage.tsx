@@ -5,6 +5,8 @@ import type { EmailMode } from "@team-pm/shared";
 import { api } from "../api";
 import { pushState, turnOff, turnOn } from "../push";
 import { Avatar, Icon, PageHeader, timeAgo, SectionTitle } from "../components/shared";
+import { setThemePref, useTheme, type ThemePref } from "../theme";
+import type { IconName } from "../icons";
 import { useAuth } from "../auth";
 
 export const FEEDBACK_URL = "https://github.com/Prateekkhosla1996/TeamProjectManagement/issues/new";
@@ -29,7 +31,7 @@ export function EmailSettings() {
       <legend className="sr-only">Email notifications</legend>
       <SectionTitle icon="mail" title="Email notifications" />
       <p className="text-sm text-slate-600">Sent to <strong>{user?.email}</strong>. Only updates after you turn this on are emailed.</p>
-      {!email.available && <p role="status" className="rounded-md bg-amber-50 p-2 text-sm text-amber-800">Email is not set up on this server yet, so it cannot be turned on. An admin can enable it (see the operations guide).</p>}
+      {!email.available && <p role="status" className="rounded-md bg-warning-container p-2 text-sm text-on-warning-container">Email is not set up on this server yet, so it cannot be turned on. An admin can enable it (see the operations guide).</p>}
       <div className="space-y-2" role="radiogroup" aria-label="Email notification mode">
         {MODES.map((m) => (
           <label key={m.value} className={`flex cursor-pointer items-start gap-3 rounded-md p-2 ring-1 transition-colors ${email.mode === m.value ? "bg-secondary-container/60 ring-secondary/30" : "ring-outline-variant hover:bg-surface-container-low"} ${!email.available && m.value !== "off" ? "opacity-50" : ""}`}>
@@ -89,6 +91,7 @@ export default function AccountPage() {
           <Avatar name={user?.name ?? "?"} size="md" />
           <div className="min-w-0"><div className="truncate text-sm font-medium">{user?.name}</div><div className="truncate text-xs text-on-surface-variant">{user?.email}</div></div>
         </div>
+        <Appearance />
         <PushSettings />
         <EmailSettings />
         <HelpCard />
@@ -104,7 +107,7 @@ export default function AccountPage() {
               onChange={(e) => setForm({ ...form, newPassword: e.target.value })} />
             <span className="text-xs text-slate-500">At least 8 characters</span>
           </label>
-          {msg && <p role={msg.ok ? "status" : "alert"} className={`text-sm ${msg.ok ? "text-green-700" : "text-red-600"}`}>{msg.text}</p>}
+          {msg && <p role={msg.ok ? "status" : "alert"} className={`text-sm ${msg.ok ? "text-on-success-container" : "text-red-600"}`}>{msg.text}</p>}
           <button className="btn-primary" disabled={busy}>Update password</button>
         </form>
         <div className="flex items-center gap-4 text-sm">
@@ -174,7 +177,7 @@ function PushSettings() {
       <div className="mt-3 flex flex-wrap items-center gap-2">
         {state.isLoading && <span className="text-sm text-on-surface-variant">Checking this device…</span>}
         {s === "on" && <>
-          <span className="inline-flex items-center gap-1 text-sm font-medium text-green-700"><Icon name="check_circle" />On for this device</span>
+          <span className="inline-flex items-center gap-1 text-sm font-medium text-on-success-container"><Icon name="check_circle" />On for this device</span>
           <button className="btn-secondary" disabled={busy} onClick={() => run(async () => { const r = await api.pushTest(); if (!r.sent) throw new Error("The test could not be delivered. Turn push off and on again."); }, "Test sent. It should appear in a few seconds.")}>Send a test</button>
           <button className="btn-ghost" disabled={busy} onClick={() => run(turnOff, "Push notifications are off for this device.")}>Turn off</button>
         </>}
@@ -185,7 +188,7 @@ function PushSettings() {
         {s === "off-server" && <p className="text-sm text-on-surface-variant">Push notifications are not set up on this server yet.</p>}
         {state.isError && <p className="text-sm text-on-surface-variant">{(state.error as Error).message}</p>}
       </div>
-      {msg && <p role={msg.ok ? "status" : "alert"} className={`mt-2 text-sm ${msg.ok ? "text-green-700" : "text-red-600"}`}>{msg.text}</p>}
+      {msg && <p role={msg.ok ? "status" : "alert"} className={`mt-2 text-sm ${msg.ok ? "text-on-success-container" : "text-red-600"}`}>{msg.text}</p>}
       {!!devices.data?.devices.length && (
         <>
           <h3 className="mt-4 flex items-center gap-1.5 text-label-sm uppercase tracking-[0.08em] text-slate-500"><Icon name="devices" size={14} />Your devices with push on</h3>
@@ -203,6 +206,28 @@ function PushSettings() {
           </ul>
         </>
       )}
+    </section>
+  );
+}
+
+function Appearance() {
+  const { pref } = useTheme();
+  const opts: { value: ThemePref; label: string; icon: IconName }[] = [
+    { value: "light", label: "Light", icon: "light_mode" },
+    { value: "dark", label: "Dark", icon: "dark_mode" },
+    { value: "system", label: "Match device", icon: "contrast" },
+  ];
+  return (
+    <section className="card p-4">
+      <SectionTitle icon="palette" title="Appearance" hint="Saved on this device. Match device follows your computer or phone's light/dark setting." />
+      <div role="radiogroup" aria-label="Theme" className="mt-3 grid grid-cols-3 gap-2">
+        {opts.map((o) => (
+          <button key={o.value} type="button" role="radio" aria-checked={pref === o.value} onClick={() => setThemePref(o.value)}
+            className={`flex flex-col items-center gap-1.5 rounded-lg px-2 py-3 text-sm ring-1 transition-colors ${pref === o.value ? "bg-secondary-container/60 font-medium text-on-surface ring-secondary/40" : "text-on-surface-variant ring-outline-variant hover:bg-surface-container-low hover:text-on-surface"}`}>
+            <Icon name={o.icon} size={20} className={pref === o.value ? "text-secondary" : ""} />{o.label}
+          </button>
+        ))}
+      </div>
     </section>
   );
 }

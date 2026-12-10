@@ -37,7 +37,7 @@ export default function CalendarView({ tasks, canEdit, activeId, onOpen, onResch
     <button key={t.id} draggable={canEdit} onDragStart={(e) => { setDragId(t.id); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", t.id); }}
       onDragEnd={() => { setDragId(null); setOverDay(null); }} onClick={() => onOpen(t.id)} title={t.title}
       className={`block w-full truncate rounded px-1.5 py-0.5 text-left text-xs pointer-coarse:py-2 ${t.completedAt ? "bg-slate-100 text-slate-400 line-through" : "bg-indigo-50 text-indigo-900 hover:bg-indigo-100"} ${activeId === t.id ? "ring-2 ring-indigo-500" : ""} ${dragId === t.id ? "opacity-40" : ""}`}>
-      {t.priority === "urgent" || t.priority === "high" ? <span className={`mr-1 inline-block h-1.5 w-1.5 rounded-full ${t.priority === "urgent" ? "bg-red-500" : "bg-orange-500"}`} /> : null}
+      {t.priority === "urgent" || t.priority === "high" ? <span className={`mr-1 inline-block h-1.5 w-1.5 rounded-full ${t.priority === "urgent" ? "bg-red-500" : "bg-warning"}`} /> : null}
       {t.title}
     </button>
   );
@@ -47,7 +47,7 @@ export default function CalendarView({ tasks, canEdit, activeId, onOpen, onResch
     <div key={t.id} className="flex items-center gap-2">
       <div className="min-w-0 flex-1">{chip(t)}</div>
       {canEdit && <input type="date" aria-label={`Due date for ${t.title}`} value={t.dueDate ?? ""} onChange={(e) => onReschedule(t.id, e.target.value || null)}
-        className="hidden w-36 shrink-0 rounded-md border border-slate-300 bg-white px-2 py-1.5 text-base pointer-coarse:block" />}
+        className="hidden w-36 shrink-0 rounded-md border border-slate-300 bg-surface-container-lowest px-2 py-1.5 text-base pointer-coarse:block" />}
     </div>
   );
   const agenda = byDay.get(selected) ?? [];
@@ -71,7 +71,7 @@ export default function CalendarView({ tasks, canEdit, activeId, onOpen, onResch
                 onDragOver={(e) => { if (dragId) { e.preventDefault(); setOverDay(key); } }}
                 onDragLeave={() => setOverDay((o) => (o === key ? null : o))}
                 onDrop={(e) => { e.preventDefault(); drop(key); }}
-                className={`min-h-14 cursor-pointer space-y-0.5 p-1 sm:min-h-24 sm:cursor-default ${inMonth ? "bg-white" : "bg-slate-50 text-slate-400"} ${selected === key ? "ring-2 ring-inset ring-indigo-400 sm:ring-0" : ""} ${overDay === key ? "ring-2 ring-inset ring-indigo-400" : ""}`}>
+                className={`min-h-14 cursor-pointer space-y-0.5 p-1 sm:min-h-24 sm:cursor-default ${inMonth ? "bg-surface-container-lowest" : "bg-slate-50 text-slate-400"} ${selected === key ? "ring-2 ring-inset ring-indigo-400 sm:ring-0" : ""} ${overDay === key ? "ring-2 ring-inset ring-indigo-400" : ""}`}>
                 <div className={`mb-0.5 text-xs ${key === today ? "inline-grid h-5 w-5 place-items-center rounded-full bg-indigo-600 font-semibold text-white" : ""}`}>{d.getDate()}</div>
                 <div className="hidden sm:block">
                   {list.slice(0, 4).map(chip)}

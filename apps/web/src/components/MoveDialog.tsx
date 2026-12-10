@@ -41,7 +41,7 @@ export default function MoveDialog({ wid, kind, what, currentId, note, onMove, o
 
   const row = "flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm hover:bg-surface-container-high disabled:cursor-default disabled:opacity-60 pointer-coarse:py-3";
   return (
-    <div className="fixed inset-0 z-50 grid grid-cols-[minmax(0,1fr)] place-items-center bg-[rgb(31_35_40/0.22)] backdrop-blur-[2px] p-3" role="dialog" aria-modal="true" aria-labelledby="move-title"
+    <div className="fixed inset-0 z-50 grid grid-cols-[minmax(0,1fr)] place-items-center bg-scrim backdrop-blur-[2px] p-3" role="dialog" aria-modal="true" aria-labelledby="move-title"
       onMouseDown={(e) => { if (e.target === e.currentTarget && !busy) onClose(); }}>
       <div className="flex max-h-[80dvh] w-full min-w-0 max-w-md flex-col rounded-2xl bg-surface-container-lowest fade-in shadow-xl">
         <div className="flex items-center justify-between gap-2 border-b border-outline-variant px-4 py-3">

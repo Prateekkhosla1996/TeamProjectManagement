@@ -79,14 +79,14 @@ export default function TimelineView({ tasks, deps, statuses, canEdit, activeId,
   const t0 = todayIdx();
 
   if (scheduled.length === 0) {
-    return <p className="m-3 rounded-lg sm:m-6 bg-white p-6 text-center text-slate-500 ring-1 ring-slate-200">No tasks have a start or due date yet. Set dates on a task, or drag tasks onto the calendar, and they will appear here.</p>;
+    return <p className="m-3 rounded-lg sm:m-6 bg-surface-container-lowest p-6 text-center text-slate-500 ring-1 ring-slate-200">No tasks have a start or due date yet. Set dates on a task, or drag tasks onto the calendar, and they will appear here.</p>;
   }
 
   return (
     <div className="p-3 sm:p-6">
       <div className="mb-3 flex items-center gap-3 text-sm">
         <div className="flex rounded-md bg-slate-200 p-0.5" role="group" aria-label="Zoom">
-          {(["day", "week"] as const).map((z) => <button key={z} onClick={() => setZoom(z)} aria-pressed={zoom === z} className={`rounded px-3 py-1 capitalize pointer-coarse:py-2.5 ${zoom === z ? "bg-white font-medium shadow-sm" : "text-slate-600"}`}>{z}</button>)}
+          {(["day", "week"] as const).map((z) => <button key={z} onClick={() => setZoom(z)} aria-pressed={zoom === z} className={`rounded px-3 py-1 capitalize pointer-coarse:py-2.5 ${zoom === z ? "bg-surface-container-lowest font-medium shadow-sm" : "text-slate-600"}`}>{z}</button>)}
         </div>
         <button className="btn-ghost" onClick={() => scroller.current?.scrollTo({ left: Math.max(0, (t0 - first - 5) * dayW), behavior: "smooth" })}>Today</button>
         {unscheduled > 0 && <span className="text-slate-500">{unscheduled} task{unscheduled === 1 ? "" : "s"} without dates not shown</span>}

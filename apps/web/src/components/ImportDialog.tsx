@@ -148,8 +148,8 @@ export default function ImportDialog({ list, wid, onClose, onDone }: { list: Lis
   const canRun = !!prepared && prepared.tasks.length > 0 && mapping!.title >= 0;
 
   return (
-    <div className="fixed inset-0 z-50 grid grid-cols-[minmax(0,1fr)] place-items-center bg-[rgb(31_35_40/0.22)] backdrop-blur-[2px] p-3" role="dialog" aria-modal="true" aria-labelledby="import-title">
-      <div className="flex max-h-[92dvh] w-full min-w-0 max-w-2xl flex-col rounded-2xl bg-white fade-in shadow-xl">
+    <div className="fixed inset-0 z-50 grid grid-cols-[minmax(0,1fr)] place-items-center bg-scrim backdrop-blur-[2px] p-3" role="dialog" aria-modal="true" aria-labelledby="import-title">
+      <div className="flex max-h-[92dvh] w-full min-w-0 max-w-2xl flex-col rounded-2xl bg-surface-container-lowest fade-in shadow-xl">
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3">
           <h2 id="import-title" className="text-lg font-semibold">Import tasks into {list.list.name}</h2>
           <button className="btn-ghost" onClick={onClose} disabled={running}>{stage === "done" ? "Close" : "Cancel"}</button>
@@ -192,7 +192,7 @@ export default function ImportDialog({ list, wid, onClose, onDone }: { list: Lis
                   {prepared.noTitle > 0 && <li>{prepared.noTitle} row{prepared.noTitle === 1 ? " has" : "s have"} no task name and will be skipped.</li>}
                   {prepared.badDates > 0 && <li>{prepared.badDates} row{prepared.badDates === 1 ? " has" : "s have"} a date that cannot be read; that date is left empty. Dates like 03/04/2023 are read as month/day.</li>}
                   {statusPlan.map((s) => (
-                    <li key={s.from}>Status “{s.from}” ({s.n}) goes to <strong>{s.status.name}</strong>{s.how === "default" && <span className="text-amber-700"> (no match, so the first status is used)</span>}</li>
+                    <li key={s.from}>Status “{s.from}” ({s.n}) goes to <strong>{s.status.name}</strong>{s.how === "default" && <span className="text-on-warning-container"> (no match, so the first status is used)</span>}</li>
                   ))}
                   {mapping.status < 0 && <li>No status column: every task starts as <strong>{list.statuses[0]?.name}</strong>.</li>}
                   {badPriorities.size > 0 && <li>Unknown priorities are left as none: {[...badPriorities].slice(0, 5).join(", ")}</li>}
@@ -235,7 +235,7 @@ export default function ImportDialog({ list, wid, onClose, onDone }: { list: Lis
             <div role="status" className="space-y-2">
               {summary.failed
                 ? <p role="alert" className="rounded-md bg-red-50 p-3 text-red-700">The import stopped after {summary.created} task{summary.created === 1 ? "" : "s"}: {summary.failed}. Tasks already created stay in the list; fix the problem and import the remaining rows from a new file.</p>
-                : <p className="rounded-md bg-green-50 p-3 text-green-800">Imported {summary.created} task{summary.created === 1 ? "" : "s"}.</p>}
+                : <p className="rounded-md bg-success-container p-3 text-on-success-container">Imported {summary.created} task{summary.created === 1 ? "" : "s"}.</p>}
               <ul className="list-disc space-y-0.5 pl-5 text-slate-600">
                 {summary.w.statusDefaulted > 0 && <li>{summary.w.statusDefaulted} had a status that did not match, so they use the first status.</li>}
                 {summary.w.assigneesUnmatched > 0 && <li>{summary.w.assigneesUnmatched} assignee name{summary.w.assigneesUnmatched === 1 ? " was" : "s were"} not matched and skipped.</li>}

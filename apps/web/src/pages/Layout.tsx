@@ -12,7 +12,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
 import { useAuth } from "../auth";
 import { Splash } from "../App";
-import { Avatar, Icon } from "../components/shared";
+import { Avatar, Icon, ThemeToggle } from "../components/shared";
 
 export default function Layout() {
   const { wid = "" } = useParams();
@@ -151,7 +151,7 @@ export default function Layout() {
           <Icon name="inbox" size={20} />{!!unread && <span className="rounded-full bg-primary px-1.5 text-[11px] font-semibold text-on-primary tabular-nums">{unread}</span>}
         </NavLink>
       </header>
-      {drawer && <div className="fixed inset-0 z-40 bg-[rgb(31_35_40/0.22)] md:hidden" onClick={() => setDrawer(false)} aria-hidden="true" />}
+      {drawer && <div className="fixed inset-0 z-40 bg-scrim md:hidden" onClick={() => setDrawer(false)} aria-hidden="true" />}
       <aside aria-label="Menu" inert={phone && !drawer ? true : undefined}
         className={`fixed inset-y-0 left-0 z-50 flex w-72 max-w-[85vw] flex-col border-r border-outline-variant/80 bg-surface transition-transform duration-200 ease-surface-enter md:static md:z-auto md:w-60 md:max-w-none md:shrink-0 md:translate-x-0 ${drawer ? "translate-x-0" : "-translate-x-full"}`}>
         <div className="flex justify-end px-2 pt-2 md:hidden"><button className="btn-ghost" aria-label="Close menu" onClick={() => setDrawer(false)}><Icon name="close" size={20} /></button></div>
@@ -246,7 +246,7 @@ export default function Layout() {
               <Avatar name={user?.name ?? "?"} />
               <div className="min-w-0"><div className="truncate text-xs font-medium text-on-surface">{user?.name}</div><div className="text-xs capitalize text-on-surface-variant">{ws.role}</div></div>
             </div>
-            <NavLink to={`/w/${wid}/account`} className="grid h-8 w-8 shrink-0 place-items-center rounded-md text-slate-500 transition-colors hover:bg-surface-container hover:text-on-surface pointer-coarse:h-11 pointer-coarse:w-11" aria-label="Account settings" title="Account settings"><Icon name="settings" size={18} /></NavLink>
+            <div className="flex shrink-0 items-center"><ThemeToggle /><NavLink to={`/w/${wid}/account`} className="grid h-8 w-8 shrink-0 place-items-center rounded-md text-slate-500 transition-colors hover:bg-surface-container hover:text-on-surface pointer-coarse:h-11 pointer-coarse:w-11" aria-label="Account settings" title="Account settings"><Icon name="settings" size={18} /></NavLink></div>
           </div>
         </div>
       </aside>
