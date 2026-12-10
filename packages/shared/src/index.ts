@@ -88,6 +88,8 @@ export const MAX_LIST_TASKS = 2000;
 export const loginSchema = z.object({ email, password: z.string().min(1).max(200) });
 
 export const createInviteSchema = z.object({ role: z.enum(["admin", "member", "guest"]).default("member"), singleUse: z.boolean().default(false) });
+/** Renaming a workspace (owner only). */
+export const renameWorkspaceSchema = z.object({ name: z.string().trim().min(1, "Enter a name").max(80) });
 /** Add someone by email: they get an emailed invite (or, if they already have an account, are added at once). */
 export const addMemberSchema = z.object({
   email,

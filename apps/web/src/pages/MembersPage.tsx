@@ -61,6 +61,15 @@ export default function MembersPage() {
     onSuccess: (r) => { setError(""); setAdded(r); setAddEmail(""); setAddWho(""); reload(); qc.invalidateQueries({ queryKey: ["invites", wid] }); },
     onError: (e: Error) => { setAdded(null); setError(e.message); },
   });
+  // The owner can rename the workspace; everyone sees the new name on their next refresh.
+  const wsName = workspaces.find((w) => w.id === wid)?.name ?? "";
+  const [nameDraft, setNameDraft] = useState<string | null>(null);
+  const [nameSaved, setNameSaved] = useState(false);
+  const renameWs = useMutation({
+    mutationFn: (n: string) => api.renameWorkspace(wid, n),
+    onSuccess: async () => { setError(""); setNameDraft(null); setNameSaved(true); setTimeout(() => setNameSaved(false), 2500); await qc.invalidateQueries({ queryKey: ["me"] }); },
+    onError: (e: Error) => setError(e.message),
+  });
   const invites = useQuery({ queryKey: ["invites", wid], queryFn: () => api.invites(wid), enabled: isAdmin });
   const invite = useMutation({
     mutationFn: () => api.createInvite(wid, inviteRole, singleUse),
@@ -102,6 +111,15 @@ export default function MembersPage() {
             <button className="btn-ghost" onClick={() => setResetFor(null)}>Done</button>
           </div>
         </div>
+      )}
+      {myRole === "owner" && (
+        <section aria-labelledby="ws-name-heading" className="card p-4">
+          <SectionTitle id="ws-name-heading" icon="workspaces" title="Workspace name" hint="Shown to everyone in the workspace, at the top of the sidebar. Only the owner can change it." />
+          <form className="mt-3 flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); const n = (nameDraft ?? wsName).trim(); if (n && n !== wsName) renameWs.mutate(n); }}>
+            <input className="input min-w-56 flex-1" maxLength={80} required aria-label="Workspace name" value={nameDraft ?? wsName} onChange={(e) => setNameDraft(e.target.value)} />
+            <button className="btn-primary" disabled={renameWs.isPending || !(nameDraft ?? wsName).trim() || (nameDraft ?? wsName).trim() === wsName}><Icon name={nameSaved ? "check" : "edit"} />{nameSaved ? "Saved" : "Rename"}</button>
+          </form>
+        </section>
       )}
       {isAdmin && (
         <section aria-labelledby="add-heading" className="card p-4">

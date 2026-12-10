@@ -100,6 +100,7 @@ export const api = {
   addPerson:(wid: string, name: string) => req<Member>("POST", `/workspaces/${wid}/people`, { name }),
   renamePerson: (wid: string, uid: string, name: string) => req("PATCH", `/workspaces/${wid}/people/${uid}`, { name }),
   mergePerson: (wid: string, uid: string, intoUserId: string) => req("POST", `/workspaces/${wid}/people/${uid}/merge`, { intoUserId }),
+  renameWorkspace: (wid: string, name: string) => req<{ id: string; name: string }>("PATCH", `/workspaces/${wid}`, { name }),
   addMember: (wid: string, body: { email: string; name?: string; role: string }) => req<AddMemberResult>("POST", `/workspaces/${wid}/members/add`, body),
   invitePreview: (token: string) => req<InvitePreview>("GET", `/auth/invite/${encodeURIComponent(token)}`),
   createInvite: (wid: string, role: string, singleUse = false) => req<{ token: string }>("POST", `/workspaces/${wid}/invites`, { role, singleUse }),

@@ -28,6 +28,7 @@ import {
   checklistItemSchema,
   createCommentSchema,
   addMemberSchema,
+  renameWorkspaceSchema,
   createInviteSchema,
   createStatusSchema,
   patchCommentSchema,
@@ -1072,6 +1073,22 @@ app.get("/api/workspaces/:wid/tree", async (c: AppCtx) => {
     lists: (lists.results as any[]).filter((l) => l.space_id === s.id).map(mapList),
   }));
   return c.json({ spaces: tree });
+});
+
+// Renaming the workspace. Only the owner can, since the name is what everyone in it sees on every page.
+app.patch("/api/workspaces/:wid", async (c: AppCtx) => {
+  const wid = param(c, "wid");
+  const role = await need(c, wid);
+  if (role !== "owner") throw new HTTPException(403, { message: "Only the owner can rename the workspace" });
+  const { name } = await parse(c, renameWorkspaceSchema);
+  const ws = await one<{ name: string }>(c, "SELECT name FROM workspaces WHERE id = ?", wid);
+  if (ws.name !== name) {
+    await c.env.DB.batch([
+      c.env.DB.prepare("UPDATE workspaces SET name = ? WHERE id = ?").bind(name, wid),
+      logActivity(c, wid, "workspace", wid, "renamed", { from: ws.name, to: name }),
+    ]);
+  }
+  return c.json({ id: wid, name });
 });
 
 app.get("/api/workspaces/:wid/members", async (c: AppCtx) => {

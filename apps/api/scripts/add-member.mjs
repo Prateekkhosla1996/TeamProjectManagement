@@ -96,5 +96,18 @@ check("a revoked invite cannot be used", r.status === 400);
 // (Locally any domain is accepted; production limits addresses to the company domain with ALLOWED_EMAIL_DOMAINS.)
 check("an address with a different domain is accepted locally", (await add(owner, { email: `ext${RUN}@elsewhere.example`, role: "guest" })).status === 201);
 
+// ---------- renaming the workspace (owner only) ----------
+const ren = (tok, name) => call("PATCH", `/workspaces/${wid}`, tok, { name });
+r = await ren(owner, "  Netcom Learning Product Team  ");
+check("the owner can rename the workspace (trimmed)", r.status === 200 && r.data.name === "Netcom Learning Product Team");
+check("…and everyone sees the new name", (await call("GET", "/me", member)).data.workspaces.find((w) => w.id === wid)?.name === "Netcom Learning Product Team");
+check("an admin cannot rename it (403)", (await ren(admin, "Admin's pick")).status === 403);
+check("a member cannot rename it (403)", (await ren(member, "Member's pick")).status === 403);
+check("someone outside cannot rename it", [403, 404].includes((await ren(stranger, "Hijacked")).status));
+check("an empty name is refused (400)", (await ren(owner, "   ")).status === 400);
+check("a name over 80 characters is refused (400)", (await ren(owner, "x".repeat(81))).status === 400);
+check("signed out is refused (401)", (await ren(null, "Nope")).status === 401);
+check("the name is unchanged after the refused attempts", (await call("GET", "/me", owner)).data.workspaces.find((w) => w.id === wid)?.name === "Netcom Learning Product Team");
+
 console.log(failures ? `\n${failures} check(s) FAILED, ${passes} passed` : `\nAll ${passes} checks passed`);
 process.exit(failures ? 1 : 0);
