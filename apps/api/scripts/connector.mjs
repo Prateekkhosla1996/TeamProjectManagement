@@ -144,7 +144,7 @@ const tok3 = await tokenFor(new URL(c3.decision.data.redirectTo).searchParams.ge
 const rw = tok3.data?.access_token;
 check("a read-and-change connection gets the write scope", /write/.test(tok3.data?.scope ?? ""), tok3.text.slice(0, 200));
 const names3 = (await rpc(rw, "tools/list")).data.result.tools.map((t) => t.name);
-check("…and lists the change tools", ["create_task", "update_task", "add_comment"].every((n) => names3.includes(n)));
+check("…and lists the change tools", ["create_task", "update_task", "add_comment", "create_space", "create_list"].every((n) => names3.includes(n)));
 const created = await call(rw, "create_task", { listId, title: `From Claude ${RUN}`, description: "Made by the connector test", priority: "high", dueDate: "2027-01-15" });
 check("create_task creates a task with a description", !created.isError && created.out.created.title === `From Claude ${RUN}` && created.out.created.priority === "high", created.text.slice(0, 300));
 const tid = created.out?.created?.id;
@@ -155,6 +155,22 @@ check("update_task moves it by status name (any case) and assigns it", !upd.isEr
 const badStatus = await call(rw, "update_task", { taskId: tid, status: "Nope" });
 check("an unknown status lists the real ones", badStatus.isError && badStatus.text.includes(doneName), badStatus.text);
 check("update_task with nothing to change is refused", (await call(rw, "update_task", { taskId: tid })).isError);
+// ---------- creating spaces and lists ----------
+const ns = await call(rw, "create_space", { workspaceId: wid, name: `Claude space ${RUN}` });
+check("create_space creates a space", !ns.isError && ns.out.created.name === `Claude space ${RUN}` && !!ns.out.created.id, ns.text.slice(0, 300));
+const nl = await call(rw, "create_list", { spaceId: ns.out?.created?.id, name: `Claude list ${RUN}` });
+check("create_list creates a list in it, with the standard statuses", !nl.isError && nl.out.created.name === `Claude list ${RUN}` && nl.out.created.statuses.includes("To Do") && nl.out.created.statuses.includes("Done"), nl.text.slice(0, 300));
+const treeNow = (await call(rw, "list_spaces", { workspaceId: wid })).out;
+check("list_spaces shows the new space and list", treeNow.spaces.some((s) => s.id === ns.out?.created?.id && s.lists.some((l) => l.id === nl.out?.created?.id)));
+check("a task can be created in the new list", !(await call(rw, "create_task", { listId: nl.out?.created?.id, title: `In the new list ${RUN}` })).isError);
+check("create_space refuses an empty name", (await call(rw, "create_space", { workspaceId: wid, name: "" })).isError);
+check("create_list refuses a made-up space", (await call(rw, "create_list", { spaceId: "no-such-space", name: "x" })).isError);
+check("create_space refuses a bad workspace id", (await call(rw, "create_space", { workspaceId: "../me", name: "x" })).isError);
+const roSpace = await call(readToken, "create_space", { workspaceId: wid, name: "should not exist" });
+check("a read-only connection cannot create spaces", roSpace.isError && /read-only/.test(roSpace.text), roSpace.text);
+const roList = await call(readToken, "create_list", { spaceId: ns.out?.created?.id, name: "should not exist" });
+check("a read-only connection cannot create lists", roList.isError && /read-only/.test(roList.text), roList.text);
+
 const sp2 = (await http("POST", `/api/workspaces/${wid}/spaces`, { token: session, body: { name: "Moved to" } })).data;
 const list2 = (await http("POST", `/api/spaces/${sp2.id}/lists`, { token: session, body: { name: "Destination" } })).data.id;
 const mv = await call(rw, "update_task", { taskId: tid, listId: list2, status: doneName.toLowerCase() });
