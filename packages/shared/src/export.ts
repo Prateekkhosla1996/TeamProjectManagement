@@ -18,7 +18,7 @@ export function toCsv(rows: (string | number | null | undefined)[][]): string {
 /** Column names for exports. They match the names the importer recognises, so an export can be imported again. */
 export const EXPORT_HEADERS = [
   "Task ID", "Task name", "Description", "Status", "Priority", "Assignees", "Tags", "Start date", "Due date",
-  "Parent ID", "Estimate (min)", "Time tracked (min)", "Created", "Completed",
+  "Parent ID", "Estimate (min)", "Time tracked (min)", "Created", "Completed", "Assigned by",
 ] as const;
 
 /** A safe download name such as "team-pm-tasks-2026-12-01.csv". */

@@ -17,7 +17,7 @@ export function listToCsv(d: ListDetail, tasks: Task[], names: Map<string, strin
       t.id, t.title, t.description, status.get(t.statusId) ?? "", t.priority,
       t.assigneeIds.map((id) => names.get(id) ?? "").filter(Boolean).join("; "),
       t.tagIds.map((id) => tagNames.get(id) ?? "").filter(Boolean).join("; "),
-      t.startDate, t.dueDate, t.parentId, t.estimateMin, Math.round(t.trackedSec / 60), t.createdAt, t.completedAt,
+      t.startDate, t.dueDate, t.parentId, t.estimateMin, Math.round(t.trackedSec / 60), t.createdAt, t.completedAt, t.assignedByName ?? "",
       ...custom,
     ]);
   }

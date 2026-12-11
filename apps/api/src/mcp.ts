@@ -43,6 +43,7 @@ const obj = (properties: Record<string, unknown>, required: string[] = []) => ({
 const id = (what: string) => str(`The ${what} id`, { minLength: 1, maxLength: 64 });
 const DATE = { type: ["string", "null"], pattern: "^\\d{4}-\\d{2}-\\d{2}$", description: "YYYY-MM-DD, or null to clear" };
 const PRIORITY = { type: "string", enum: ["none", "low", "normal", "high", "urgent"] };
+const ASSIGNED_BY = { type: ["string", "null"], maxLength: 64, description: "Who asked for the task: a member's user id from list_members (usually an admin or a name-only person), or null to clear" };
 const ASSIGNEES = { type: "array", items: { type: "string" }, maxItems: 20, description: "Member user ids (from list_members). Replaces the current assignees." };
 
 /** A path segment from a caller: ids are uuids, so anything else is refused rather than escaped. */
@@ -58,6 +59,7 @@ function taskOut(t: any, statusName?: Map<string, string>, people?: Map<string, 
     id: t.id, title: t.title, status: statusName?.get(t.statusId) ?? t.statusId, priority: t.priority,
     dueDate: t.dueDate, startDate: t.startDate, done: !!t.completedAt,
     assignees: t.assigneeIds.map((a: string) => people?.get(a) ?? a),
+    ...(t.assignedById ? { assignedBy: t.assignedByName ?? people?.get(t.assignedById) ?? t.assignedById } : {}),
     ...(t.parentId ? { parentId: t.parentId } : {}),
     ...(t.subtaskCount ? { subtasks: `${t.subtaskDone}/${t.subtaskCount}` } : {}),
   };
@@ -177,7 +179,7 @@ export const TOOLS: Tool[] = [
     inputSchema: obj({
       listId: id("list"), title: str("Task title", { minLength: 1, maxLength: 300 }),
       description: str("Details, in Markdown", { maxLength: 20000 }), status: str("Status name (default: the list's first status)"),
-      priority: PRIORITY, dueDate: DATE, assigneeIds: ASSIGNEES, parentTaskId: str("Make it a subtask of this task id"),
+      priority: PRIORITY, dueDate: DATE, assigneeIds: ASSIGNEES, assignedById: ASSIGNED_BY, parentTaskId: str("Make it a subtask of this task id"),
     }, ["listId", "title"]),
     run: async (a, api) => {
       const l = await workspaceOfList(api, a.listId);
@@ -186,6 +188,7 @@ export const TOOLS: Tool[] = [
       if (a.priority) body.priority = a.priority;
       if (a.dueDate) body.dueDate = a.dueDate;
       if (a.assigneeIds) body.assigneeIds = a.assigneeIds;
+      if (a.assignedById) body.assignedById = seg(a.assignedById, "user");
       if (a.parentTaskId) body.parentId = seg(a.parentTaskId, "task");
       let { task } = await api("POST", `/lists/${l.list.id}/tasks`, body);
       if (a.description) task = (await api("PATCH", `/tasks/${task.id}`, { description: a.description })).task;
@@ -194,10 +197,10 @@ export const TOOLS: Tool[] = [
   },
   {
     name: "update_task", title: "Update a task", write: true,
-    description: "Change a task's title, description, status, priority, dates or assignees, or move it to another list (listId, from list_spaces; it can be in another space). Only the fields you pass change.",
+    description: "Change a task's title, description, status, priority, dates, assignees or who it was assigned by, or move it to another list (listId, from list_spaces; it can be in another space). Only the fields you pass change.",
     inputSchema: obj({
       taskId: id("task"), title: str("New title", { minLength: 1, maxLength: 300 }), description: str("New description (replaces the old one)", { maxLength: 20000 }),
-      status: str("Status name, e.g. Done. When moving, a status of the new list."), priority: PRIORITY, dueDate: DATE, startDate: DATE, assigneeIds: ASSIGNEES,
+      status: str("Status name, e.g. Done. When moving, a status of the new list."), priority: PRIORITY, dueDate: DATE, startDate: DATE, assigneeIds: ASSIGNEES, assignedById: ASSIGNED_BY,
       listId: str("Move the task to this list (a list id from list_spaces)", { minLength: 1, maxLength: 64 }),
     }, ["taskId"]),
     run: async (a, api) => {
@@ -208,6 +211,7 @@ export const TOOLS: Tool[] = [
       // Statuses are looked up in the list the task ends up in.
       const l = await workspaceOfList(api, (body.listId as string) ?? cur.listId);
       for (const k of ["title", "description", "priority", "dueDate", "startDate", "assigneeIds"]) if (a[k] !== undefined) body[k] = a[k];
+      if (a.assignedById !== undefined) body.assignedById = a.assignedById === null ? null : seg(a.assignedById, "user");
       if (a.status) body.statusId = statusIdFor(l.statuses, a.status);
       if (!Object.keys(body).length) throw new ToolError("Nothing to change: pass at least one field.");
       const { task } = await api("PATCH", `/tasks/${tid}`, body);

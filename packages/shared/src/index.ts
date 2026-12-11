@@ -204,6 +204,8 @@ export const createTaskSchema = z.object({
   dueDate: dateStr.optional(),
   assigneeIds: z.array(z.string()).max(20).optional(),
   tagIds: z.array(z.string()).max(20).optional(),
+  /** Who asked for the task: a workspace member or name-only person. */
+  assignedById: z.string().max(64).nullable().optional(),
 });
 
 // ---------- tags ----------
@@ -221,6 +223,8 @@ export const patchTaskSchema = z.object({
   dueDate: dateStr.optional(),
   assigneeIds: z.array(z.string()).max(20).optional(),
   tagIds: z.array(z.string()).max(20).optional(),
+  /** Who asked for the task (a member or name-only person), or null to clear. */
+  assignedById: z.string().max(64).nullable().optional(),
   listId: z.string().optional(),
   position: z.number().optional(),
   estimateMin: z.number().int().min(0).max(100_000).nullable().optional(),
@@ -424,6 +428,9 @@ export interface Task {
   blockedCount: number;
   trackedSec: number;
   attachmentCount: number;
+  /** Who asked for the task, and their name (kept even if they later leave the workspace). */
+  assignedById: string | null;
+  assignedByName: string | null;
 }
 export interface CustomField { id: string; listId: string; name: string; type: FieldType; options: string[]; position: number }
 export interface SavedView { id: string; listId: string; ownerId: string; name: string; config: ViewConfig; shared: boolean }

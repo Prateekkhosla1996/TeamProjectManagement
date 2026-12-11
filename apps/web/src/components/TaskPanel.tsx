@@ -37,6 +37,7 @@ export default function TaskPanel({ taskId, wid, statuses, canEdit, onClose, onC
   const [tab, setTab] = useState<"subtasks" | "checklist" | "time" | "files" | "fields">("subtasks");
   const [manageTags, setManageTags] = useState(false);
   const [newName, setNewName] = useState<string | null>(null);
+  const [newBy, setNewBy] = useState<string | null>(null);
   const [moving, setMoving] = useState(false);
   const navigate = useNavigate();
   const location = useLocation();
@@ -76,6 +77,17 @@ export default function TaskPanel({ taskId, wid, statuses, canEdit, onClose, onC
       await api.patchTask(taskId, { assigneeIds: ids });
     },
     onSuccess: () => { setNewName(null); qc.invalidateQueries({ queryKey: ["members", wid] }); done(); },
+    onError: fail,
+  });
+
+  // "Assigned by" a new name: reuse anyone already called that, otherwise add a name-only person.
+  const addBy = useMutation({
+    mutationFn: async (name: string) => {
+      const existing = members.data?.members.find((m) => m.role !== "guest" && m.name.trim().toLowerCase() === name.toLowerCase());
+      const id = existing?.userId ?? (await api.addPerson(wid, name)).userId;
+      await api.patchTask(taskId, { assignedById: id });
+    },
+    onSuccess: () => { setNewBy(null); qc.invalidateQueries({ queryKey: ["members", wid] }); done(); },
     onError: fail,
   });
 
@@ -177,6 +189,37 @@ export default function TaskPanel({ taskId, wid, statuses, canEdit, onClose, onC
                 </form>)}
           </div>
           {newName !== null && <p className="mt-1 text-xs text-on-surface-variant">For someone without an account. They can't sign in or get notifications; an admin can merge the name into their account when they join.</p>}
+        </div>
+
+        <div>
+          <label htmlFor="assigned-by" className={label}><Icon name="person" size={13} />Assigned by</label>
+          {newBy === null ? (() => {
+            // Admins, then name-only people. The current value is always offered, even if they are no longer one of those.
+            const all = members.data?.members ?? [];
+            const admins = all.filter((m) => !m.placeholder && (m.role === "owner" || m.role === "admin"));
+            const names = all.filter((m) => m.placeholder);
+            const known = new Set([...admins, ...names].map((m) => m.userId));
+            return (
+              <select id="assigned-by" className="input" disabled={ro} value={task.assignedById ?? ""} onChange={(e) => {
+                if (e.target.value === "__new") setNewBy("");
+                else patch.mutate({ assignedById: e.target.value || null });
+              }}>
+                <option value="">—</option>
+                {task.assignedById && !known.has(task.assignedById) && <option value={task.assignedById}>{task.assignedByName ?? "Someone"}</option>}
+                {admins.length > 0 && <optgroup label="Admins">{admins.map((m) => <option key={m.userId} value={m.userId}>{m.name}</option>)}</optgroup>}
+                {names.length > 0 && <optgroup label="Names without an account">{names.map((m) => <option key={m.userId} value={m.userId}>{m.name}</option>)}</optgroup>}
+                {myRole !== "guest" && <option value="__new">+ New name…</option>}
+              </select>
+            );
+          })() : (
+            <form className="flex items-center gap-1" onSubmit={(e) => { e.preventDefault(); if (newBy.trim()) addBy.mutate(newBy.trim()); }}>
+              <input id="assigned-by" autoFocus className="input" maxLength={80} placeholder="Name" aria-label="New name for Assigned by" value={newBy}
+                onChange={(e) => setNewBy(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); setNewBy(null); } }} />
+              <button className="btn-primary" disabled={!newBy.trim() || addBy.isPending}>Add</button>
+              <button type="button" className="btn-ghost !px-1.5" aria-label="Cancel" onClick={() => setNewBy(null)}><Icon name="close" size={16} /></button>
+            </form>
+          )}
+          {newBy !== null && <p className="mt-1 text-xs text-on-surface-variant">For someone without an account. They're added as a name only; an admin can merge it into their account when they join.</p>}
         </div>
 
         <TagField wid={wid} tagIds={task.tagIds} canEdit={canEdit} onSet={(ids) => patch.mutate({ tagIds: ids })} onManage={ro ? undefined : () => setManageTags(true)} />

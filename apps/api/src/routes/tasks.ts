@@ -113,13 +113,14 @@ export function registerTasks(app: App) {
     await validateAssignees(c, l.workspace_id, assignees);
     const tagIds = [...new Set(b.tagIds ?? [])];
     await validateTags(c, l.workspace_id, tagIds);
+    if (b.assignedById) await validateAssignees(c, l.workspace_id, [b.assignedById]);
 
     const id = uid();
     const pos = await c.env.DB.prepare("SELECT COALESCE(MAX(position),0)+1000 AS p FROM tasks WHERE list_id = ?").bind(l.id).first<{ p: number }>();
     await c.env.DB.batch([
       c.env.DB.prepare(
-        "INSERT INTO tasks (id, workspace_id, list_id, parent_id, title, status_id, priority, due_date, position, created_by, completed_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-      ).bind(id, l.workspace_id, l.id, b.parentId ?? null, b.title, statusId, b.priority ?? "none", b.dueDate ?? null, pos!.p, c.get("userId"), completedAt),
+        "INSERT INTO tasks (id, workspace_id, list_id, parent_id, title, status_id, priority, due_date, position, created_by, completed_at, assigned_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+      ).bind(id, l.workspace_id, l.id, b.parentId ?? null, b.title, statusId, b.priority ?? "none", b.dueDate ?? null, pos!.p, c.get("userId"), completedAt, b.assignedById ?? null),
       ...assignees.map((u) => c.env.DB.prepare("INSERT INTO task_assignees (task_id, user_id) VALUES (?,?)").bind(id, u)),
       ...tagIds.map((g) => c.env.DB.prepare("INSERT INTO task_tags (task_id, tag_id) VALUES (?,?)").bind(id, g)),
       ...watchStmts(c, id, [c.get("userId"), ...assignees]),
@@ -303,6 +304,10 @@ export function registerTasks(app: App) {
       stmts.push(...watchStmts(c, t.id, added), ...notifyStmts(c, t.workspace_id, added, "assigned", t.id));
     }
 
+    // "Assigned by" must be someone in this workspace when set. Their role is not checked, so a value stays valid after a role change.
+    if (b.assignedById) await validateAssignees(c, t.workspace_id, [b.assignedById]);
+    const assignedBy = b.assignedById === undefined ? t.assigned_by : b.assignedById;
+
     if (b.tagIds) {
       const ids = [...new Set(b.tagIds)];
       await validateTags(c, t.workspace_id, ids);
@@ -329,11 +334,11 @@ export function registerTasks(app: App) {
     stmts.push(
       c.env.DB.prepare(
         `UPDATE tasks SET title = ?, description = ?, status_id = ?, list_id = ?, priority = ?, start_date = ?, due_date = ?,
-         position = ?, completed_at = ?, updated_at = ?, estimate_min = ?, recurrence = ?, parent_id = ?, repeat_weekdays = ?, repeat_monthday = ? WHERE id = ?`,
+         position = ?, completed_at = ?, updated_at = ?, estimate_min = ?, recurrence = ?, parent_id = ?, repeat_weekdays = ?, repeat_monthday = ?, assigned_by = ? WHERE id = ?`,
       ).bind(
         b.title ?? t.title, b.description ?? t.description, statusId, listId, b.priority ?? t.priority,
         startDate, dueDate, b.position ?? t.position, completedAt, now(),
-        b.estimateMin === undefined ? t.estimate_min : b.estimateMin, recurrence, parentId, weekdays, monthDay, t.id,
+        b.estimateMin === undefined ? t.estimate_min : b.estimateMin, recurrence, parentId, weekdays, monthDay, assignedBy, t.id,
       ),
       logActivity(c, t.workspace_id, "task", t.id, "updated", moved ? { ...b, ...moved } : b),
     );
@@ -347,13 +352,13 @@ export function registerTasks(app: App) {
       const pos = await c.env.DB.prepare("SELECT COALESCE(MAX(position),0)+1000 AS p FROM tasks WHERE list_id = ?").bind(listId).first<{ p: number }>();
       stmts.push(
         c.env.DB.prepare(
-          `INSERT INTO tasks (id, workspace_id, list_id, title, description, status_id, priority, start_date, due_date, position, created_by, estimate_min, recurrence, repeat_weekdays, repeat_monthday)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+          `INSERT INTO tasks (id, workspace_id, list_id, title, description, status_id, priority, start_date, due_date, position, created_by, estimate_min, recurrence, repeat_weekdays, repeat_monthday, assigned_by)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         ).bind(
           spawnedId, t.workspace_id, listId, b.title ?? t.title, b.description ?? t.description, first!.id, b.priority ?? t.priority,
           // The start date keeps the same distance from the due date.
           startDate ? shiftDate(startDate, daysBetween(dueDate, nextDue)) : null, nextDue, pos!.p, c.get("userId"),
-          b.estimateMin === undefined ? t.estimate_min : b.estimateMin, recurrence, weekdays, monthDay,
+          b.estimateMin === undefined ? t.estimate_min : b.estimateMin, recurrence, weekdays, monthDay, assignedBy,
         ),
         c.env.DB.prepare("INSERT INTO task_assignees (task_id, user_id) SELECT ?, user_id FROM task_assignees WHERE task_id = ?").bind(spawnedId, t.id),
         c.env.DB.prepare("INSERT INTO task_watchers (task_id, user_id) SELECT ?, user_id FROM task_watchers WHERE task_id = ?").bind(spawnedId, t.id),

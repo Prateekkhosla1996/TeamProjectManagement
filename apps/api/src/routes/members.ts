@@ -128,6 +128,7 @@ export function registerMembers(app: App) {
       c.env.DB.prepare(`INSERT OR IGNORE INTO task_assignees (task_id, user_id) SELECT task_id, ?2 FROM task_assignees WHERE user_id = ?1 AND task_id IN (${mine})`).bind(target, intoUserId, wid),
       c.env.DB.prepare(`INSERT OR IGNORE INTO task_watchers (task_id, user_id) SELECT task_id, ?2 FROM task_watchers WHERE user_id = ?1 AND task_id IN (${mine})`).bind(target, intoUserId, wid),
       c.env.DB.prepare("UPDATE automations SET action_value = ?2 WHERE action_type = 'assign_user' AND action_value = ?1 AND workspace_id = ?3").bind(target, intoUserId, wid),
+      c.env.DB.prepare("UPDATE tasks SET assigned_by = ?2 WHERE assigned_by = ?1 AND workspace_id = ?3").bind(target, intoUserId, wid),
       c.env.DB.prepare("DELETE FROM users WHERE id = ? AND placeholder = 1").bind(target),
       logActivity(c, wid, "member", target, "placeholder_merged", { name: p.name, into: intoUserId }),
     ]);

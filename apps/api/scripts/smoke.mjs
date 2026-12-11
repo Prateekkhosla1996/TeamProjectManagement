@@ -1382,6 +1382,19 @@ check("they appear in the members list, flagged, with no email", npRow?.placehol
 const npTask = await mk(`for a name ${run}`);
 const npAsg = await call("PATCH", `/tasks/${npTask.id}`, freshMember, { assigneeIds: [npId] });
 check("they can be assigned a task", npAsg.status === 200 && npAsg.data?.task?.assigneeIds?.includes(npId), JSON.stringify(npAsg.data).slice(0, 200));
+// "Assigned by": an admin, a name-only person, or nobody; only people in this workspace.
+let ab = await call("PATCH", `/tasks/${npTask.id}`, freshMember, { assignedById: ownerId });
+check("Assigned by can be set to an admin", ab.status === 200 && ab.data.task.assignedById === ownerId && !!ab.data.task.assignedByName, JSON.stringify(ab.data).slice(0, 200));
+ab = await call("PATCH", `/tasks/${npTask.id}`, freshMember, { assignedById: npId });
+check("Assigned by can be a name-only person, with their name", ab.status === 200 && ab.data.task.assignedById === npId && ab.data.task.assignedByName === npName);
+check("other changes leave Assigned by alone", (await call("PATCH", `/tasks/${npTask.id}`, freshMember, { priority: "high" })).data.task.assignedById === npId);
+check("someone outside the workspace is refused (400)", (await call("PATCH", `/tasks/${npTask.id}`, freshMember, { assignedById: crypto.randomUUID() })).status === 400);
+check("a guest cannot set it (403)", (await call("PATCH", `/tasks/${npTask.id}`, guest, { assignedById: ownerId })).status === 403);
+ab = await call("PATCH", `/tasks/${npTask.id}`, freshMember, { assignedById: null });
+check("Assigned by can be cleared", ab.status === 200 && ab.data.task.assignedById === null && ab.data.task.assignedByName === null);
+ab = await call("POST", `/lists/${list0.id}/tasks`, freshMember, { title: `asked by ${run}`, assignedById: ownerId });
+check("a new task can be created with Assigned by", ab.status === 201 && ab.data.task.assignedById === ownerId);
+await call("PATCH", `/tasks/${npTask.id}`, freshMember, { assignedById: npId });
 check("their placeholder 'email' cannot be used to sign in (400)", (await call("POST", "/auth/login", null, { email: `placeholder:${npId}`, password: "!" })).status === 400);
 check("an admin cannot make them a password reset link (400)", (await call("POST", `/workspaces/${wid}/members/${npId}/reset-link`, owner)).status === 400);
 check("they cannot be given a role (400)", (await call("PATCH", `/workspaces/${wid}/members/${npId}`, owner, { role: "admin" })).status === 400);
@@ -1393,12 +1406,15 @@ const npMerge = await call("POST", `/workspaces/${wid}/people/${npId}/merge`, ow
 check("an admin can merge the name into a real member", npMerge.status === 200, JSON.stringify(npMerge.data));
 const npAfter = (await call("GET", `/tasks/${npTask.id}`, owner)).data.task;
 check("the merged name's tasks move to that member", npAfter.assigneeIds.includes(ownerId) && !npAfter.assigneeIds.includes(npId));
+check("so does Assigned by", npAfter.assignedById === ownerId, JSON.stringify([npAfter.assignedById, npAfter.assignedByName]));
 npMem = (await call("GET", `/workspaces/${wid}/members`, owner)).data.members;
 check("the name is gone after merging", !npMem.some((m) => m.userId === npId));
 const np2 = (await call("POST", `/workspaces/${wid}/people`, owner, { name: `Temp ${run}` })).data;
-await call("PATCH", `/tasks/${npTask.id}`, owner, { assigneeIds: [ownerId, np2.userId] });
+await call("PATCH", `/tasks/${npTask.id}`, owner, { assigneeIds: [ownerId, np2.userId], assignedById: np2.userId });
 check("an admin can remove a name-only person", (await call("DELETE", `/workspaces/${wid}/members/${np2.userId}`, owner)).status === 200);
-check("removing takes them off their tasks", !(await call("GET", `/tasks/${npTask.id}`, owner)).data.task.assigneeIds.includes(np2.userId));
+const npGone = (await call("GET", `/tasks/${npTask.id}`, owner)).data.task;
+check("removing takes them off their tasks", !npGone.assigneeIds.includes(np2.userId));
+check("and clears Assigned by", npGone.assignedById === null && npGone.assignedByName === null, JSON.stringify([npGone.assignedById, npGone.assignedByName]));
 
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nAll checks passed");
 process.exit(failures ? 1 : 0);
