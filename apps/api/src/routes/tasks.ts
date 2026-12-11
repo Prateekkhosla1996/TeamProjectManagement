@@ -93,13 +93,18 @@ export function registerTasks(app: App) {
     const b = await parse(c, createTaskSchema);
 
     let statusId = b.statusId;
+    let category: string;
     if (statusId) {
-      const ok = await c.env.DB.prepare("SELECT id FROM statuses WHERE id = ? AND list_id = ?").bind(statusId, l.id).first();
+      const ok = await c.env.DB.prepare("SELECT id, category FROM statuses WHERE id = ? AND list_id = ?").bind(statusId, l.id).first<{ category: string }>();
       if (!ok) throw new HTTPException(400, { message: "Invalid status" });
+      category = ok.category;
     } else {
-      const first = await c.env.DB.prepare("SELECT id FROM statuses WHERE list_id = ? ORDER BY position LIMIT 1").bind(l.id).first<{ id: string }>();
+      const first = await c.env.DB.prepare("SELECT id, category FROM statuses WHERE list_id = ? ORDER BY position LIMIT 1").bind(l.id).first<{ id: string; category: string }>();
       statusId = first!.id;
+      category = first!.category;
     }
+    // A task created straight into a done status is finished now (counts as completed on the dashboard and in My Tasks).
+    const completedAt = category === "done" ? now() : null;
     if (b.parentId) {
       const p = await c.env.DB.prepare("SELECT id FROM tasks WHERE id = ? AND list_id = ?").bind(b.parentId, l.id).first();
       if (!p) throw new HTTPException(400, { message: "Invalid parent task" });
@@ -113,8 +118,8 @@ export function registerTasks(app: App) {
     const pos = await c.env.DB.prepare("SELECT COALESCE(MAX(position),0)+1000 AS p FROM tasks WHERE list_id = ?").bind(l.id).first<{ p: number }>();
     await c.env.DB.batch([
       c.env.DB.prepare(
-        "INSERT INTO tasks (id, workspace_id, list_id, parent_id, title, status_id, priority, due_date, position, created_by) VALUES (?,?,?,?,?,?,?,?,?,?)",
-      ).bind(id, l.workspace_id, l.id, b.parentId ?? null, b.title, statusId, b.priority ?? "none", b.dueDate ?? null, pos!.p, c.get("userId")),
+        "INSERT INTO tasks (id, workspace_id, list_id, parent_id, title, status_id, priority, due_date, position, created_by, completed_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+      ).bind(id, l.workspace_id, l.id, b.parentId ?? null, b.title, statusId, b.priority ?? "none", b.dueDate ?? null, pos!.p, c.get("userId"), completedAt),
       ...assignees.map((u) => c.env.DB.prepare("INSERT INTO task_assignees (task_id, user_id) VALUES (?,?)").bind(id, u)),
       ...tagIds.map((g) => c.env.DB.prepare("INSERT INTO task_tags (task_id, tag_id) VALUES (?,?)").bind(id, g)),
       ...watchStmts(c, id, [c.get("userId"), ...assignees]),

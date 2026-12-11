@@ -218,6 +218,13 @@ const target = l0b.statuses.find((s) => s.id !== p2.statusId);
 r = await call("PATCH", `/tasks/${p2.id}`, owner, { statusId: target.id, position: 1 });
 check("board move updates status and position", r.data.task.statusId === target.id && r.data.task.position === 1);
 
+// A task created straight into a done status is finished at once; one in another status is not.
+const doneStatus = l0b.statuses.find((s) => s.category === "done");
+r = await call("POST", `/lists/${list0.id}/tasks`, owner, { title: "Born done", statusId: doneStatus.id });
+check("a task created as Done gets a completion time", r.status === 201 && !!r.data.task.completedAt, JSON.stringify(r.data.task ?? r.data).slice(0, 200));
+r = await call("POST", `/lists/${list0.id}/tasks`, owner, { title: "Born open" });
+check("a task created in the first status has none", r.status === 201 && r.data.task.completedAt === null);
+
 // Inbox reminders, from 9:00 in the workspace's time zone (India time here). 10:00 today, India time:
 const istDay = new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
 const dailyAt = (days = 0, hhmm = "10:00") => new Date(Date.parse(`${istDay}T${hhmm}:00Z`) - 330 * 60000 + days * 864e5).toISOString();
@@ -510,6 +517,7 @@ const kick = (await call("GET", `/lists/${auto}`, owner)).data.tasks.find((t) =>
 await call("POST", `/tasks/${kick.id}/checklist`, owner, { text: "Book room" });
 await call("POST", `/lists/${auto}/tasks`, owner, { title: "Agenda", parentId: kick.id });
 await call("POST", `/lists/${auto}/fields`, owner, { name: "Region", type: "dropdown", options: ["EU", "US"] });
+{ const st = (await call("GET", `/lists/${auto}`, owner)).data.statuses.find((x) => x.category === "done"); await call("POST", `/lists/${auto}/tasks`, owner, { title: "Wrap-up", statusId: st.id }); }
 r = await call("POST", `/lists/${auto}/save-template`, m2, { name: "Nope" });
 check("member cannot save templates (403)", r.status === 403);
 r = await call("POST", `/lists/${auto}/save-template`, owner, { name: "Project kickoff" });
@@ -521,6 +529,7 @@ r = await call("POST", `/spaces/${general.id}/lists-from-template`, m2, { templa
 check("member creates a list from a template", r.status === 201);
 const fromTpl = (await call("GET", `/lists/${r.data.id}`, m2)).data;
 check("template recreates statuses, fields and tasks", fromTpl.statuses.length === 4 && fromTpl.fields.length === 1 && fromTpl.tasks.some((t) => t.title === "Kickoff" && t.subtaskCount === 1));
+check("template tasks saved as Done are created finished, the others are not", fromTpl.tasks.find((t) => t.title === "Wrap-up")?.completedAt && !fromTpl.tasks.find((t) => t.title === "Kickoff")?.completedAt, JSON.stringify(fromTpl.tasks.map((t) => [t.title, t.completedAt])));
 check("template tasks carry no dates or assignees", fromTpl.tasks.every((t) => !t.dueDate && t.assigneeIds.length === 0));
 const kick2 = fromTpl.tasks.find((t) => t.title === "Kickoff");
 check("template checklist is copied", (await call("GET", `/tasks/${kick2.id}`, m2)).data.checklist.some((c) => c.text === "Book room"));

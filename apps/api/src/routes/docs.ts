@@ -151,15 +151,19 @@ export function registerDocs(app: App) {
     });
     data.fields.forEach((f, i) => stmts.push(db.prepare("INSERT INTO custom_fields (id, list_id, name, type, options, position) VALUES (?,?,?,?,?,?)").bind(uid(), listId, f.name, f.type, JSON.stringify(f.options), (i + 1) * 1000)));
     const firstStatus = statusIds.values().next().value as string;
+    // Tasks saved in a done status are created finished, like any other task that is Done.
+    const doneIds = new Set(data.statuses.filter((st) => st.category === "done").map((st) => statusIds.get(st.name)));
+    const doneAt = now();
+    const finishedAt = (sid: string) => (doneIds.has(sid) ? doneAt : null);
     data.tasks.forEach((t, i) => {
       const tid = uid();
       stmts.push(db.prepare(
-        "INSERT INTO tasks (id, workspace_id, list_id, title, description, status_id, priority, position, created_by, estimate_min) VALUES (?,?,?,?,?,?,?,?,?,?)",
-      ).bind(tid, wid, listId, t.title, t.description, statusIds.get(t.status) ?? firstStatus, t.priority, (i + 1) * 1000, me, t.estimateMin));
+        "INSERT INTO tasks (id, workspace_id, list_id, title, description, status_id, priority, position, created_by, estimate_min, completed_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+      ).bind(tid, wid, listId, t.title, t.description, statusIds.get(t.status) ?? firstStatus, t.priority, (i + 1) * 1000, me, t.estimateMin, finishedAt(statusIds.get(t.status) ?? firstStatus)));
       t.checklist.forEach((text, j) => stmts.push(db.prepare("INSERT INTO checklist_items (id, task_id, text, position) VALUES (?,?,?,?)").bind(uid(), tid, text, (j + 1) * 1000)));
       t.subtasks.forEach((st, j) => stmts.push(db.prepare(
-        "INSERT INTO tasks (id, workspace_id, list_id, parent_id, title, status_id, position, created_by) VALUES (?,?,?,?,?,?,?,?)",
-      ).bind(uid(), wid, listId, tid, st.title, statusIds.get(st.status) ?? firstStatus, (j + 1) * 1000, me)));
+        "INSERT INTO tasks (id, workspace_id, list_id, parent_id, title, status_id, position, created_by, completed_at) VALUES (?,?,?,?,?,?,?,?,?)",
+      ).bind(uid(), wid, listId, tid, st.title, statusIds.get(st.status) ?? firstStatus, (j + 1) * 1000, me, finishedAt(statusIds.get(st.status) ?? firstStatus))));
     });
     stmts.push(logActivity(c, wid, "list", listId, "created_from_template", { template: tpl.name }));
     // D1 batches are atomic; keep chunks modest so large templates stay within per-request limits.
