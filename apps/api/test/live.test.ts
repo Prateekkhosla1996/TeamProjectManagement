@@ -37,4 +37,13 @@ describe("groupsFor", () => {
     expect(groupsFor("POST", "/api/spaces/1/docs")).toEqual(["docs"]);
     expect(groupsFor("POST", "/api/tasks/1/docs")).toEqual(["content", "docs"]);
   });
+
+  it("only tag changes refresh the tag list; ordinary edits never refresh tags or the inbox", () => {
+    expect(groupsFor("POST", "/api/workspaces/1/tags")).toEqual(["tags", "content"]);
+    expect(groupsFor("PATCH", "/api/tags/1")).toEqual(["tags", "content"]);
+    expect(groupsFor("DELETE", "/api/tags/1")).toEqual(["tags", "content"]);
+    for (const [m, path] of [["PATCH", "/api/tasks/1"], ["POST", "/api/lists/1/tasks"], ["POST", "/api/tasks/1/comments"]])
+      expect(groupsFor(m, path)).not.toEqual(expect.arrayContaining(["tags"]));
+    expect(groupsFor("PATCH", "/api/tasks/1")).not.toContain("inbox"); // added by the server only when the write notified someone
+  });
 });

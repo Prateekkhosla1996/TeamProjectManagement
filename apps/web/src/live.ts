@@ -3,16 +3,19 @@ import { useQueryClient } from "@tanstack/react-query";
 import { getToken } from "./api";
 
 export type LiveStatus = "connecting" | "live" | "offline";
-type Group = "content" | "tree" | "members" | "docs";
+type Group = "content" | "tree" | "members" | "docs" | "inbox" | "tags";
 
 /** Which cached queries each kind of change makes stale. Only the ones currently on screen actually refetch. */
 const QUERY_KEYS: Record<Group, string[]> = {
-  content: ["list", "task", "comments", "time", "activity", "my-tasks", "tags", "dashboard", "notifications", "timer"],
+  // The inbox and tag list are not reloaded on every edit: the server says separately when they change.
+  content: ["list", "task", "comments", "time", "activity", "my-tasks", "dashboard", "timer"],
+  inbox: ["notifications"],
+  tags: ["tags"],
   tree: ["tree"],
   members: ["members", "guest-access", "invites", "me"],
   docs: ["docs", "doc"],
 };
-const ALL: Group[] = ["content", "tree", "members", "docs"];
+const ALL: Group[] = ["content", "tree", "members", "docs", "inbox", "tags"];
 const PING_EVERY_MS = 25_000;
 const PONG_WITHIN_MS = 10_000;
 const FALLBACK_POLL_MS = 30_000;

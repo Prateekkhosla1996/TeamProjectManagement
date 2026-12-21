@@ -279,7 +279,8 @@ export function registerHardening(app: App) {   // one chunk of a CSV import (a 
     }
     await next();
     // After any successful write, email instant-mode people about the notifications it created (off the request path).
-    if (c.req.method !== "GET" && c.res.status < 400 && emailConfigured(c.env)) {
+    // Only writes that created notifications can have anything to email, so others skip the check.
+    if (c.req.method !== "GET" && c.res.status < 400 && c.get("notified") && emailConfigured(c.env)) {
       try { c.executionCtx.waitUntil(sendPendingEmails(c.env, "instant", new URL(c.req.url).origin).catch((e) => console.error("instant email failed:", (e as Error).message))); } catch { /* no execution context (tests) */ }
     }
     // Push new assignments and mentions to people's devices (off the request path). The 10-minute job catches anything missed.
@@ -289,6 +290,7 @@ export function registerHardening(app: App) {   // one chunk of a CSV import (a 
     // Tell everyone in the workspace (off the request path) that something changed, so their screens refresh themselves.
     if (c.req.method !== "GET" && c.res.status < 400 && c.env.HUB && c.get("wsId")) {
       const g = groupsFor(c.req.method, c.req.path);
+      if (g.length && c.get("notified")) g.push("inbox");
       if (g.length) {
         const ev: LiveEvent = { g, space: c.get("spaceId"), at: Date.now() };
         try {
