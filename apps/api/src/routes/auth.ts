@@ -403,7 +403,8 @@ export function registerAuth(app: App) {
        sp.name AS space_name, l.name AS list_name, st.name AS status_name,
        (SELECT group_concat(u.name, '; ') FROM task_assignees ta JOIN users u ON u.id = ta.user_id WHERE ta.task_id = t.id) AS assignees,
        (SELECT group_concat(tg.name, '; ') FROM task_tags tt JOIN tags tg ON tg.id = tt.tag_id WHERE tt.task_id = t.id) AS tag_names,
-       (SELECT COALESCE(SUM(duration_sec), 0) FROM time_entries WHERE task_id = t.id) AS tracked_sec
+       (SELECT COALESCE(SUM(duration_sec), 0) FROM time_entries WHERE task_id = t.id) AS tracked_sec,
+       (SELECT name FROM users WHERE id = t.assigned_by) AS assigned_by_name
      FROM tasks t
      JOIN lists l ON l.id = t.list_id JOIN spaces sp ON sp.id = l.space_id JOIN statuses st ON st.id = t.status_id
      WHERE l.workspace_id = ?1 AND l.archived_at IS NULL AND sp.archived_at IS NULL
@@ -415,7 +416,7 @@ export function registerAuth(app: App) {
     for (const r of results) {
       rows.push([
         r.space_name, r.list_name, r.id, r.title, r.description, r.status_name, r.priority, r.assignees, r.tag_names,
-        r.start_date, r.due_date, r.parent_id, r.estimate_min, Math.round(r.tracked_sec / 60), r.created_at, r.completed_at,
+        r.start_date, r.due_date, r.parent_id, r.estimate_min, Math.round(r.tracked_sec / 60), r.created_at, r.completed_at, r.assigned_by_name ?? "",
       ]);
     }
     await logActivity(c, wid, "workspace", wid, "exported", { tasks: results.length }).run();

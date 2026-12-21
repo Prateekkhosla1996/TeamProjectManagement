@@ -1324,6 +1324,12 @@ await call("POST", `/lists/${exList}/tasks`, owner, { title: `Comma, "quote"\nne
 ex = await csvRes(owner);
 check("a title that starts with = is exported as text, not a formula", ex.text.includes(`"'=HYPERLINK(""http://evil.example"",""click"")"`) && !/(^|,)=HYPERLINK/m.test(ex.text));
 check("commas, quotes and line breaks survive", ex.text.includes(`"Comma, ""quote""\nnewline"`));
+{ const me = (await call("GET", "/me", owner)).data.user;
+  await call("POST", `/lists/${exList}/tasks`, owner, { title: `asked-export ${run}`, assignedById: me.id });
+  ex = await csvRes(owner);
+  const head = ex.text.slice(1).split("\r\n")[0].split(",");
+  const line = ex.text.split("\r\n").find((l) => l.includes(`asked-export ${run}`)) ?? "";
+  check("the Assigned by column is filled in", head.at(-1) === "Assigned by" && line.endsWith(`,${me.name}`), `${head.at(-1)} | ${line.slice(-60)}`); }
 const freshInv = (await call("POST", `/workspaces/${wid}/invites`, owner, { role: "member" })).data.token;
 const freshMember = (await callO("POST", "/auth/register", { email: `expm${run}@test.dev`, name: "Exp Member", password: "password123", inviteToken: freshInv }, `${otpIp}-m1`, { "X-Test-Otp": "0" })).data.token;
 check("a member cannot export the whole workspace (403)", (await csvRes(freshMember)).status === 403);
