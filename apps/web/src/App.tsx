@@ -2,6 +2,7 @@ import { Navigate, Route, Routes, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "./api";
 import { useAuth } from "./auth";
+import { LoadError } from "./components/shared";
 import AccountPage from "./pages/AccountPage";
 import ConnectPage, { PENDING_CONNECT } from "./pages/ConnectPage";
 import ArchivedPage from "./pages/ArchivedPage";
@@ -36,7 +37,7 @@ function WorkspaceIndex() {
 export const Splash = () => <div className="grid h-screen place-items-center text-slate-500">Loading…</div>;
 
 export default function App() {
-  const { signedIn, loading } = useAuth();
+  const { signedIn, loading, loadError, reload } = useAuth();
   return (
     <Routes>
       <Route path="/login" element={<AuthPage mode="login" />} />
@@ -47,6 +48,8 @@ export default function App() {
       <Route path="/connect" element={loading ? <Splash /> : <ConnectPage />} />
       {!signedIn ? (
         <Route path="*" element={<Navigate to="/login" replace />} />
+      ) : loadError ? (
+        <Route path="*" element={<div className="grid h-screen place-items-center p-4"><LoadError error={loadError} onRetry={reload} /></div>} />
       ) : loading ? (
         <Route path="*" element={<Splash />} />
       ) : (

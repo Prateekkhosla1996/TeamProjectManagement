@@ -8,14 +8,29 @@ export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message); }
 }
 
+/** Status 0 means no complete answer arrived: the device is offline, or the connection dropped partway. */
+export const isConnectionError = (e: unknown) => e instanceof ApiError && e.status === 0;
+const dropped = (method: string) => new ApiError(0, method === "GET"
+  ? "The connection dropped while loading. Check your internet and try again."
+  : "The connection dropped before the answer came back, so this may or may not have been saved. Refresh the page to check.");
+
+/** Sends a request and reads its JSON. A successful answer that is cut off is an error, never an empty result. */
+async function send(path: string, init: RequestInit & { method: string }): Promise<{ res: Response; data: any }> {
+  let res: Response;
+  try { res = await fetch(path, init); } catch { throw dropped(init.method); }
+  try { return { res, data: await res.json() }; } catch {
+    if (res.ok) throw dropped(init.method);
+    return { res, data: {} };
+  }
+}
+
 async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
   const token = getToken();
-  const res = await fetch(`/api${path}`, {
+  const { res, data } = await send(`/api${path}`, {
     method,
     headers: { ...(body !== undefined ? { "Content-Type": "application/json" } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
-  const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     if (res.status === 401 && token) { setToken(null); window.dispatchEvent(new Event("teampm:signout")); }
     throw new ApiError(res.status, data?.error?.message ?? `Request failed (${res.status})`);
@@ -43,12 +58,11 @@ async function exportWorkspace(wid: string, kind: "csv" | "backup" = "csv"): Pro
 /** Raw-body upload (not JSON). The browser sets Content-Length from the File, which the server requires. */
 async function uploadFile(taskId: string, file: File): Promise<Attachment> {
   const token = getToken();
-  const res = await fetch(`/api/tasks/${taskId}/attachments`, {
+  const { res, data } = await send(`/api/tasks/${taskId}/attachments`, {
     method: "POST",
     body: file,
     headers: { "Content-Type": "application/octet-stream", "X-File-Name": encodeURIComponent(file.name || "file"), ...(token ? { Authorization: `Bearer ${token}` } : {}) },
   });
-  const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     if (res.status === 401 && token) { setToken(null); window.dispatchEvent(new Event("teampm:signout")); }
     throw new ApiError(res.status, data?.error?.message ?? `Upload failed (${res.status})`);

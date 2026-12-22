@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
 import { useAuth } from "../auth";
 import Markdown from "../components/Markdown";
-import { Icon, timeAgo, useRole } from "../components/shared";
+import { Icon, LoadError, timeAgo, useRole } from "../components/shared";
 
 const fmt = (iso: string) => new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 
@@ -104,8 +104,8 @@ function DocEditor({ docId, wid, canEdit, isAdmin, spaceName }: { docId: string;
     onError: (e: Error) => setError(e.message),
   });
 
-  if (q.isLoading) return <div className="p-6 text-slate-500">Loading…</div>;
-  if (q.error || !doc) return <div className="p-6 text-red-600">{(q.error as Error)?.message ?? "Doc not found"}</div>;
+  if (q.isPending) return <div className="p-6 text-slate-500">Loading…</div>;
+  if (!doc) return <div className="p-3 sm:p-6"><LoadError error={q.error ?? new Error("Doc not found")} onRetry={() => q.refetch()} /></div>;
   const mine = doc.createdByName && user?.name === doc.createdByName;
 
   return (

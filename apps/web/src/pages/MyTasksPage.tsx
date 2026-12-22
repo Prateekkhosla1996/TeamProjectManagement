@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../auth";
 import type { Task } from "@team-pm/shared";
 import { api } from "../api";
-import { Avatar, AvatarStack, DueDate, Icon, PriorityChip, SkeletonRows, SpaceTile, formatDate, isOverdue, spaceOfList, useRole, PageHeader, EmptyState } from "../components/shared";
+import { Avatar, AvatarStack, DueDate, Icon, LoadError, PriorityChip, SkeletonRows, SpaceTile, formatDate, isOverdue, spaceOfList, useRole, PageHeader, EmptyState } from "../components/shared";
 import TaskPanel from "../components/TaskPanel";
 
 function bucket(t: Task): string {
@@ -140,8 +140,8 @@ export default function MyTasksPage() {
             {addError && <p role="alert" className="basis-full text-sm text-error">{addError}</p>}
           </form>
         )}
-        {q.isLoading && <SkeletonRows />}
-        {q.isError && <p role="alert" className="text-sm text-error">{(q.error as Error).message}</p>}
+        {q.isPending && <SkeletonRows />}
+        {q.isError && !q.data && <LoadError error={q.error} onRetry={() => q.refetch()} />}
         {q.data?.truncated && <p className="rounded-md bg-surface-container px-3 py-2 text-sm text-on-surface-variant">Showing the first {q.data.tasks.length} open tasks, soonest due first. Pick a person to see all of theirs.</p>}
         {q.data && grouped.length === 0 && !q.data.completed.length && <EmptyState icon={forMe ? "done_all" : "check_circle"} title={empty} />}
         {grouped.map(([label, tasks]) => (

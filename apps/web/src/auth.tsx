@@ -10,6 +10,9 @@ interface AuthState {
   email: { mode: EmailMode; available: boolean };
   onboarding: OnboardingState;
   loading: boolean;
+  /** Set when the account could not be loaded at all (not when a later refresh fails). */
+  loadError: Error | null;
+  reload: () => void;
   signedIn: boolean;
   signIn: (token: string) => Promise<void>;
   signOut: () => void;
@@ -57,7 +60,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         email: me.data?.email ?? { mode: "off", available: false },
         // Until /me arrives, assume "already seen" so nothing flashes on screen.
         onboarding: me.data?.onboarding ?? { tourSeen: true, checklistHidden: true },
-        loading: !!token && me.isLoading,
+        loading: !!token && me.isPending,
+        loadError: token && !me.data ? me.error : null,
+        reload: () => void me.refetch(),
         signedIn: !!token,
         signIn,
         signOut,

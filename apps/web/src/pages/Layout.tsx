@@ -207,6 +207,7 @@ export default function Layout() {
             </span>
           </div>
           {sideError && <p role="alert" className="rounded-md bg-error-container px-2 py-1 text-xs text-on-error-container">{sideError}</p>}
+          {tree.error && !tree.data && <p role="alert" className="px-2 text-xs text-on-surface-variant">Your spaces didn't load. <button className="font-medium text-secondary underline pointer-coarse:min-h-11" onClick={() => tree.refetch()}>Try again</button></p>}
           {tree.data?.spaces.map((s) => (
             <div key={s.id}>
               <div className="group flex items-center justify-between gap-0.5 rounded-md px-2 py-1 text-sm font-medium text-on-surface hover:bg-surface-container/70">

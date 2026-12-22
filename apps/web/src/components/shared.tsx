@@ -173,6 +173,18 @@ export function AvatarStack({ ids, names }: { ids: string[]; names: Map<string, 
   );
 }
 
+/** Shown when something could not be loaded, with a way to try again. */
+export function LoadError({ error, onRetry }: { error: unknown; onRetry: () => void }) {
+  return (
+    <div role="alert" className="card flex flex-col items-center gap-2 px-6 py-10 text-center">
+      <span className="grid h-12 w-12 place-items-center rounded-2xl bg-error-container text-on-error-container"><Icon name="link_off" size={22} /></span>
+      <p className="mt-1 text-sm font-medium text-on-surface">This didn't load</p>
+      <p className="max-w-sm text-sm text-on-surface-variant">{(error as Error)?.message ?? "Something went wrong."}</p>
+      <button className="btn-secondary mt-2" onClick={onRetry}><Icon name="repeat" />Try again</button>
+    </div>
+  );
+}
+
 /** Grey rows in the shape of a task list, shown while it loads. */
 export function SkeletonRows({ rows = 5 }: { rows?: number }) {
   return (

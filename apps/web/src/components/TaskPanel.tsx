@@ -6,7 +6,7 @@ import { api } from "../api";
 import { useAuth } from "../auth";
 import Comments from "./Comments";
 import { TagField, TagsManager } from "./Tags";
-import { Icon, SpaceTile, colorVar } from "./shared";
+import { Icon, LoadError, SpaceTile, colorVar } from "./shared";
 import MoveDialog from "./MoveDialog";
 import { ActivitySection, AttachmentsSection, DependenciesSection, DocsSection, FieldsSection, ScheduleSection, TimeSection } from "./TaskExtras";
 
@@ -91,7 +91,8 @@ export default function TaskPanel({ taskId, wid, statuses, canEdit, onClose, onC
     onError: fail,
   });
 
-  if (detail.isLoading || !task) return <aside className="fixed inset-0 z-30 w-full bg-surface-container-lowest p-6 text-slate-500 lg:static lg:z-auto lg:w-[26rem] lg:shrink-0 lg:border-l lg:border-outline-variant"><span role="status" aria-label="Loading" className="flex flex-col gap-4"><span className="skeleton h-4 w-32" /><span className="skeleton h-7 w-4/5" /><span className="skeleton h-24" /><span className="skeleton h-32" /></span></aside>;
+  if (!task && detail.error) return <aside aria-label="Task details" className="fixed inset-0 z-30 w-full bg-surface-container-lowest p-4 lg:static lg:z-auto lg:w-[26rem] lg:shrink-0 lg:border-l lg:border-outline-variant"><div className="mb-3 flex justify-end"><button className="btn-ghost !px-2" onClick={onClose} aria-label="Close panel"><Icon name="close" size={18} /></button></div><LoadError error={detail.error} onRetry={() => detail.refetch()} /></aside>;
+  if (!task) return <aside className="fixed inset-0 z-30 w-full bg-surface-container-lowest p-6 text-slate-500 lg:static lg:z-auto lg:w-[26rem] lg:shrink-0 lg:border-l lg:border-outline-variant"><span role="status" aria-label="Loading" className="flex flex-col gap-4"><span className="skeleton h-4 w-32" /><span className="skeleton h-7 w-4/5" /><span className="skeleton h-24" /><span className="skeleton h-32" /></span></aside>;
   const d = detail.data!;
   const ro = !canEdit;
   const toggleAssignee = (id: string) =>

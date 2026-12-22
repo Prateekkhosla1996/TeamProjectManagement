@@ -3,7 +3,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { formatDuration } from "@team-pm/shared";
 import { api } from "../api";
-import { Avatar, Icon, PageHeader, SkeletonRows, SpaceTile, StatusBar, colorVar, dueLabel, formatDate, spaceOfList, useRole } from "../components/shared";
+import { Avatar, Icon, LoadError, PageHeader, SkeletonRows, SpaceTile, StatusBar, colorVar, dueLabel, formatDate, spaceOfList, useRole } from "../components/shared";
 import type { IconName } from "../icons";
 
 function Stat({ label, value, tone, note, onClick, icon }: { label: string; value: number | string; tone: string; note?: React.ReactNode; onClick?: () => void; icon: IconName }) {
@@ -91,8 +91,8 @@ export default function DashboardPage() {
         </select>
       </PageHeader>
       <div className="p-3 sm:p-6">
-      {q.isLoading && <div className="space-y-4"><span className="skeleton block h-24 !rounded-panel" /><div className="grid grid-cols-2 gap-3 lg:grid-cols-5">{[0, 1, 2, 3, 4].map((i) => <span key={i} className="skeleton h-28 !rounded-panel" />)}</div><SkeletonRows /></div>}
-      {q.error && <p role="alert" className="text-red-600">{(q.error as Error).message}</p>}
+      {q.isPending && <div className="space-y-4"><span className="skeleton block h-24 !rounded-panel" /><div className="grid grid-cols-2 gap-3 lg:grid-cols-5">{[0, 1, 2, 3, 4].map((i) => <span key={i} className="skeleton h-28 !rounded-panel" />)}</div><SkeletonRows /></div>}
+      {q.error && !d && <LoadError error={q.error} onRetry={() => q.refetch()} />}
       {d && (
         <div className="space-y-4">
           <section aria-label="Summary" className="card wash p-5 sm:p-6">

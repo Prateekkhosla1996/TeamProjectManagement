@@ -17,7 +17,7 @@ import { EMPTY_FILTER, applyFilters } from "../components/filters";
 import { useAuth } from "../auth";
 import Board from "../components/Board";
 import { api } from "../api";
-import { AvatarStack, DueDate, EmptyState, Icon, PriorityChip, SkeletonRows, SpaceTile, StatusBar, StatusChip, StatusSelect, TagChips, colorVar, dueLabel, isOverdue, spaceOfList, useRole } from "../components/shared";
+import { AvatarStack, DueDate, EmptyState, Icon, LoadError, PriorityChip, SkeletonRows, SpaceTile, StatusBar, StatusChip, StatusSelect, TagChips, colorVar, dueLabel, isOverdue, spaceOfList, useRole } from "../components/shared";
 import type { IconName } from "../icons";
 import Menu from "../components/Menu";
 
@@ -136,9 +136,10 @@ export default function ListPage() {
     ];
   }, [list.data, groupBy, memberName, filtered]);
 
-  if (list.isLoading) return <div className="flex flex-col gap-6 p-3 sm:p-6"><span className="skeleton h-9 w-64" /><SkeletonRows /><SkeletonRows rows={3} /></div>;
-  if (list.error) return <div className="p-6 text-red-600">{(list.error as Error).message}</div>;
-  const d = list.data!;
+  // A failed refresh keeps the list already on screen; only a list that never arrived shows the error.
+  if (!list.data && list.error) return <div className="p-3 sm:p-6"><LoadError error={list.error} onRetry={() => list.refetch()} /></div>;
+  if (!list.data) return <div className="flex flex-col gap-6 p-3 sm:p-6"><span className="skeleton h-9 w-64" /><SkeletonRows /><SkeletonRows rows={3} /></div>;
+  const d = list.data;
   const progress = d.statuses.map((s) => ({ name: s.name, color: s.color, count: d.tasks.filter((t) => t.statusId === s.id).length }));
   const doneCount = d.tasks.filter((t) => t.completedAt).length;
   // Only the first group with tasks carries the column names, so they are there once and not repeated all the way down.

@@ -4,7 +4,7 @@ import { useAuth } from "../auth";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { NotificationItem } from "@team-pm/shared";
 import { api } from "../api";
-import { Avatar, EmptyState, Icon, PageHeader, SkeletonRows, timeAgo } from "../components/shared";
+import { Avatar, EmptyState, Icon, LoadError, PageHeader, SkeletonRows, timeAgo } from "../components/shared";
 
 type Filter = "all" | "unread" | "mentions";
 
@@ -49,7 +49,8 @@ export default function InboxPage() {
           Want these in your email too? <Link className="font-medium underline" to={`/w/${wid}/account`}>Turn on email notifications</Link>.
         </p>
       )}
-      {q.isLoading && <SkeletonRows />}
+      {q.isPending && <SkeletonRows />}
+      {q.isError && !q.data && <LoadError error={q.error} onRetry={() => q.refetch()} />}
       {q.data && (
         <div role="tablist" aria-label="Show" className="mb-3 inline-flex items-center gap-0.5 rounded-full bg-surface-container p-0.5">
           {tabs.map((t) => (
