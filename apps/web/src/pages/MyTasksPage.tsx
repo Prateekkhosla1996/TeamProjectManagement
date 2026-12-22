@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../auth";
 import type { Task } from "@team-pm/shared";
 import { api } from "../api";
-import { Avatar, Icon, PriorityChip, formatDate, isOverdue, useRole, PageHeader, EmptyState } from "../components/shared";
+import { Avatar, AvatarStack, DueDate, Icon, PriorityChip, SkeletonRows, SpaceTile, formatDate, isOverdue, spaceOfList, useRole, PageHeader, EmptyState } from "../components/shared";
 import TaskPanel from "../components/TaskPanel";
 
 function bucket(t: Task): string {
@@ -55,7 +55,7 @@ export default function MyTasksPage() {
   const open = q.data?.tasks.find((t) => t.id === taskId) ?? q.data?.completed.find((t) => t.id === taskId);
   const list = useQuery({ queryKey: ["list", open?.listId], queryFn: () => api.list(open!.listId), enabled: !!open });
   // "Add task" makes a task assigned to the person shown (me by default) in a list I choose (remembered on this device).
-  const tree = useQuery({ queryKey: ["tree", wid], queryFn: () => api.tree(wid), enabled: role !== "guest" });
+  const tree = useQuery({ queryKey: ["tree", wid], queryFn: () => api.tree(wid) });
   const lists = tree.data?.spaces.flatMap((sp) => sp.lists.map((l) => ({ id: l.id, name: l.name, space: sp.name }))) ?? [];
   const [adding, setAdding] = useState(false);
   const [title_, setTitle] = useState("");
@@ -72,21 +72,26 @@ export default function MyTasksPage() {
   const choosePerson = (v: string) => { setAdding(false); setParams(v ? { who: v } : {}); };
   const chooseGroup = (g: "due" | "person") => { setGroupBy(g); try { localStorage.setItem("teampm.mytasks.group", g); } catch { /* private mode */ } };
 
-  const row = (t: Task, done = false) => (
+  const row = (t: Task, done = false) => {
+    const space = spaceOfList(tree.data?.spaces, t.listId);
+    return (
     <button key={t.id} onClick={() => keep({ task: t.id })}
-      className={`flex min-h-10 w-full items-center gap-3 border-b border-outline-variant px-3 py-2 text-left text-sm transition-colors duration-100 last:border-0 sm:px-4 ${open?.id === t.id ? "bg-secondary-container text-on-secondary-container" : "hover:bg-surface-container-low"}`}>
+      className={`flex min-h-12 w-full items-center gap-3 border-b border-outline-variant px-3 py-2 text-left text-sm transition-colors duration-100 last:border-0 sm:px-4 ${open?.id === t.id ? "bg-secondary-container text-on-secondary-container" : "hover:bg-surface-container-low"}`}>
+      {space && <SpaceTile space={space} className={`h-7 w-7 rounded-lg text-xs ${done ? "opacity-60" : ""}`} />}
       <span className="min-w-0 flex-1">
-        <span className={`block truncate ${done ? "text-on-surface-variant line-through" : ""}`}>{t.title}</span>
+        <span className={`line-clamp-2 sm:block sm:truncate ${done ? "text-on-surface-variant line-through" : ""}`}>{t.title}</span>
         <span className="block truncate text-xs text-on-surface-variant">
-          {q.data?.listNames[t.listId] ?? ""}
+          {space && <>{space.name} / </>}{q.data?.listNames[t.listId] ?? ""}
           {!forMe && !byPerson && t.assigneeIds.length > 0 && <> · {t.assigneeIds.map((id) => nameOf.get(id) ?? "Former member").join(", ")}</>}
         </span>
       </span>
       {byPerson && !done && <span className={`hidden w-20 text-xs sm:block ${t.dueDate && isOverdue(t) ? "font-medium text-error" : "text-on-surface-variant"}`}>{t.dueDate ? bucket(t) : ""}</span>}
-      {!done && <PriorityChip priority={t.priority} />}
-      <span className={`w-14 text-right text-xs tabular-nums ${!done && isOverdue(t) ? "font-semibold text-error" : "text-on-surface-variant"}`}>{done && t.completedAt ? formatDate(t.completedAt.slice(0, 10)) : formatDate(t.dueDate)}</span>
+      {!done && <PriorityChip priority={t.priority} className={t.priority === "high" || t.priority === "urgent" ? "" : "max-sm:hidden"} />}
+      {!forMe && !byPerson && <span className="hidden sm:block"><AvatarStack ids={t.assigneeIds} names={nameOf} /></span>}
+      <span className="shrink-0 text-right text-xs sm:w-20 text-on-surface-variant tabular-nums">{done && t.completedAt ? formatDate(t.completedAt.slice(0, 10)) : <DueDate task={t} />}</span>
     </button>
-  );
+    );
+  };
   const reload = () => { qc.invalidateQueries({ queryKey: ["my-tasks", wid] }); qc.invalidateQueries({ queryKey: ["list"] }); };
   const canAdd = role !== "guest" && lists.length > 0 && who !== "all";
   const empty = forMe ? "Nothing assigned to you. Nice." : who === "all" ? "No open tasks in this workspace." : who === "unassigned" ? "Every open task has someone assigned." : `Nothing assigned to ${personName}.`;
@@ -97,7 +102,7 @@ export default function MyTasksPage() {
         <PageHeader title={title} icon={forMe ? "check_circle" : who === "all" ? "group" : who === "unassigned" ? "person_add" : "person"} badge={q.data ? `${q.data.tasks.length}${q.data.truncated ? "+" : ""} open` : undefined}>
           {canAdd && <button className="btn-primary" aria-expanded={adding} onClick={() => setAdding((a) => !a)}><Icon name="add" />Add task</button>}
         </PageHeader>
-        <div className="flex flex-col gap-4 p-3 sm:p-5">
+        <div className="flex flex-col gap-5 p-3 sm:p-6">
         {isAdmin && (
           <div className="flex flex-wrap items-end gap-3">
             <label className="w-full sm:w-64"><span className="mb-1 block text-label-sm text-on-surface-variant">Show tasks for</span>
@@ -135,7 +140,7 @@ export default function MyTasksPage() {
             {addError && <p role="alert" className="basis-full text-sm text-error">{addError}</p>}
           </form>
         )}
-        {q.isLoading && <p className="text-slate-500">Loading…</p>}
+        {q.isLoading && <SkeletonRows />}
         {q.isError && <p role="alert" className="text-sm text-error">{(q.error as Error).message}</p>}
         {q.data?.truncated && <p className="rounded-md bg-surface-container px-3 py-2 text-sm text-on-surface-variant">Showing the first {q.data.tasks.length} open tasks, soonest due first. Pick a person to see all of theirs.</p>}
         {q.data && grouped.length === 0 && !q.data.completed.length && <EmptyState icon={forMe ? "done_all" : "check_circle"} title={empty} />}

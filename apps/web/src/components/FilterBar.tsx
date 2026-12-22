@@ -41,7 +41,7 @@ export default function FilterBar({ filter, onChange, statuses, members, tags, o
   const selected = views.find((v) => v.id === activeView);
 
   return (
-    <div className="relative flex flex-wrap items-center gap-1.5 border-b border-outline-variant bg-surface px-3 py-1.5 sm:static sm:px-5" role="search" aria-label="Filter tasks">
+    <div className="relative flex flex-wrap items-center gap-1.5 px-3 pt-1 pb-2.5 sm:static sm:px-6" role="search" aria-label="Filter tasks">
       <span className="relative flex w-full items-center sm:w-44"><Icon name="search" size={14} className="pointer-events-none absolute left-2.5 text-on-surface-variant" />
       <input type="search" className="input !rounded-full !py-1 !pl-7 sm:!text-xs" placeholder="Filter by title…" aria-label="Filter by title" value={filter.text} onChange={(e) => set({ text: e.target.value })} /></span>
       <Menu label="Status" count={filter.statusIds.length}>

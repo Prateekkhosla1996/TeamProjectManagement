@@ -17,7 +17,7 @@ import { EMPTY_FILTER, applyFilters } from "../components/filters";
 import { useAuth } from "../auth";
 import Board from "../components/Board";
 import { api } from "../api";
-import { Avatar, Icon, PriorityChip, StatusChip, TagChips, formatDate, isOverdue, useRole } from "../components/shared";
+import { AvatarStack, DueDate, EmptyState, Icon, PriorityChip, SkeletonRows, SpaceTile, StatusBar, StatusChip, StatusSelect, TagChips, colorVar, dueLabel, isOverdue, spaceOfList, useRole } from "../components/shared";
 import type { IconName } from "../icons";
 import Menu from "../components/Menu";
 
@@ -63,6 +63,8 @@ export default function ListPage() {
   const list = useQuery({ queryKey: ["list", lid], queryFn: () => api.list(lid) });
   const archived = !!list.data?.list.archived;
   const canEdit = role !== "guest" && !archived; // an archived list is read-only until an admin restores it
+  const tree = useQuery({ queryKey: ["tree", wid], queryFn: () => api.tree(wid) });
+  const space = spaceOfList(tree.data?.spaces, lid);
   const members = useQuery({ queryKey: ["members", wid], queryFn: () => api.members(wid) });
   const memberName = useMemo(() => new Map(members.data?.members.map((m) => [m.userId, m.name])), [members.data]);
   const { tags, byId: tagsById } = useTags(wid);
@@ -134,9 +136,13 @@ export default function ListPage() {
     ];
   }, [list.data, groupBy, memberName, filtered]);
 
-  if (list.isLoading) return <div className="p-6 text-slate-500">Loading…</div>;
+  if (list.isLoading) return <div className="flex flex-col gap-6 p-3 sm:p-6"><span className="skeleton h-9 w-64" /><SkeletonRows /><SkeletonRows rows={3} /></div>;
   if (list.error) return <div className="p-6 text-red-600">{(list.error as Error).message}</div>;
   const d = list.data!;
+  const progress = d.statuses.map((s) => ({ name: s.name, color: s.color, count: d.tasks.filter((t) => t.statusId === s.id).length }));
+  const doneCount = d.tasks.filter((t) => t.completedAt).length;
+  // Only the first group with tasks carries the column names, so they are there once and not repeated all the way down.
+  const firstFull = groups.find((g) => g.tasks.length)?.key;
 
   /** Warn before finishing a task that still has unfinished blockers. */
   const confirmUnblocked = (taskId: string, statusId: string) => {
@@ -168,10 +174,19 @@ export default function ListPage() {
   return (
     <div className="flex h-full">
       <section className="min-w-0 flex-1 overflow-y-auto">
-        <div className="top-0 z-10 md:sticky">
-        <header className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-2 border-b border-outline-variant/80 bg-surface-container-lowest/85 px-3 py-2.5 backdrop-blur-md sm:px-6">
-          <span className="icon-tile h-8 w-8 bg-primary-container text-primary"><Icon name="format_list_bulleted" size={18} /></span>
-          <h1 className="mr-auto min-w-0 truncate text-headline-md text-on-surface">{d.list.name}</h1>
+        <div className="top-0 z-10 border-b border-outline-variant bg-surface-container-lowest/90 backdrop-blur-md md:sticky">
+        <header className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 pt-3 pb-2 sm:px-6">
+          {space ? <SpaceTile space={space} className="h-10 w-10 rounded-xl text-lg" /> : <span className="icon-tile h-10 w-10 !rounded-xl"><Icon name="format_list_bulleted" size={20} /></span>}
+          <div className="mr-auto min-w-0 flex-1 sm:flex-none">
+            {space && <p className="truncate text-xs text-on-surface-variant">{space.name}</p>}
+            <h1 className="truncate text-headline-md text-on-surface">{d.list.name}</h1>
+          </div>
+          {d.tasks.length > 0 && !d.truncated && (
+            <div className="order-last flex basis-full items-center gap-2.5 sm:order-none sm:basis-auto" title={progress.filter((s) => s.count).map((s) => `${s.name}: ${s.count}`).join("\n")}>
+              <StatusBar parts={progress} className="h-2 flex-1 sm:w-32 sm:flex-none" />
+              <span className="whitespace-nowrap text-xs text-on-surface-variant tabular-nums"><strong className="font-semibold text-on-surface">{doneCount}</strong> of {d.tasks.length} done</span>
+            </div>
+          )}
           <Menu label="List actions" button={<Icon name="more_horiz" size={18} />} className="btn-ghost !px-2"
             items={[
               canEdit && { label: "Import CSV…", icon: <Icon name="upload" />, onClick: () => setShowImport(true) },
@@ -202,16 +217,16 @@ export default function ListPage() {
               if (el.value.trim()) { create.mutate({ title: el.value.trim() }); el.value = ""; }
             }}>
               <input ref={addRef} className="input w-full sm:w-56" placeholder="New task title" aria-label="New task title" aria-keyshortcuts="c" />
-              <button className="btn-primary shrink-0" title="Add task (press C to start typing)"><Icon name="add" />Add task<kbd className="hidden rounded-sm bg-on-primary-container px-1 py-0.5 font-mono text-[11px] leading-[14px] sm:inline">C</kbd></button>
+              <button className="btn-primary shrink-0" title="Add task (press C to start typing)"><Icon name="add" />Add task<kbd className="hidden rounded-sm bg-black/25 px-1 py-0.5 font-mono text-[11px] leading-[14px] sm:inline">C</kbd></button>
             </form>
           )}
         </header>
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-outline-variant bg-surface-container-lowest px-3 py-1.5 sm:px-5">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1 sm:px-6">
           <div className="-mx-1 max-w-full overflow-x-auto px-1">
             <div className="inline-flex items-center gap-0.5 rounded-full bg-surface-container p-0.5" role="tablist" aria-label="View">
               {VIEWS.map((v) => (
                 <button key={v.id} role="tab" aria-selected={view === v.id} onClick={() => setView(v.id)}
-                  className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium transition-colors duration-100 pointer-coarse:min-h-10 ${view === v.id ? "bg-surface-container-lowest text-on-surface ring-1 ring-outline-variant" : "text-on-surface-variant hover:text-on-surface"}`}>
+                  className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium transition-colors duration-100 pointer-coarse:min-h-10 ${view === v.id ? "bg-surface-container-lowest font-semibold text-on-surface shadow-sm [&>svg]:text-primary" : "text-on-surface-variant hover:text-on-surface"}`}>
                   <Icon name={v.icon} size={14} />{v.label}
                 </button>
               ))}
@@ -285,16 +300,26 @@ export default function ListPage() {
         ) : view === "calendar" ? (
           <CalendarView tasks={filtered} canEdit={canEdit} activeId={taskId} onOpen={openTask} onReschedule={(id, date) => reschedule.mutate({ id, date })} />
         ) : (
-        <div className="flex flex-col gap-4 p-3 sm:p-5">
-          {groups.map((g) => (
-            <section key={g.key} aria-label={`${g.label}, ${g.tasks.length} task${g.tasks.length === 1 ? "" : "s"}`} className="flex flex-col gap-1">
-              <div className="flex items-center gap-2 px-1">
-                <span className="h-2.5 w-2.5 rounded-full ring-4" style={{ background: g.color, ["--tw-ring-color" as string]: g.color + "22" }} aria-hidden="true" />
-                <h2 className="text-sm font-semibold text-on-surface">{g.label}</h2>
-                <span className="rounded-full bg-surface-container-low px-2 ring-1 ring-outline-variant/70 py-0.5 font-mono text-[11px] leading-[14px] font-medium text-on-surface-variant tabular-nums">{g.tasks.length}</span>
+        <div className="@container flex flex-col gap-5 p-3 sm:p-6">
+          {d.tasks.length === 0 ? <EmptyState icon="format_list_bulleted" title="This list is ready for its first task" hint={canEdit ? "Type a title in the box at the top, or press C to start typing." : "Tasks will show up here once someone adds them."} />
+            : filtered.length === 0 && <EmptyState icon="search" title="No tasks match these filters" hint="Try fewer filters, or clear them to see the whole list."><button className="btn-secondary mt-2" onClick={() => setFilter(EMPTY_FILTER)}>Clear filters</button></EmptyState>}
+          {(filtered.length > 0 || groupBy === "status") && groups.map((g) => g.tasks.length === 0 ? (groupBy === "status" && (filtered.length > 0 || d.tasks.length === 0) && (
+            // An empty status takes one slim line, so the lists with work in them stand out.
+            <section key={g.key} aria-label={`${g.label}, no tasks`} className="flex min-h-9 items-center gap-3 rounded-panel border border-dashed border-outline-variant pl-3">
+              <GroupPill label={g.label} color={g.color} count={0} />
+              {canEdit ? <QuickAdd slim onAdd={(title) => create.mutate({ title, statusId: g.statusId })} /> : <span className="text-xs text-on-surface-variant">No tasks here</span>}
+            </section>
+          )) : (
+            <section key={g.key} aria-label={`${g.label}, ${g.tasks.length} task${g.tasks.length === 1 ? "" : "s"}`} className="flex flex-col gap-2">
+              <div className="flex items-end gap-3 pr-[17px] pl-0.5">
+                <GroupPill label={g.label} color={g.color} count={g.tasks.length} />
+                {g.key === firstFull && (
+                  <span className="ml-auto hidden items-center gap-3 text-label-sm text-on-surface-variant sm:flex" aria-hidden="true">
+                    <span className={`${COL.status} pl-2`}>Status</span><span className={`${COL.priority} pl-2`}>Priority</span><span className={COL.people}>Assignees</span><span className={COL.due}>Due</span>
+                  </span>
+                )}
               </div>
               <div className="card overflow-hidden">
-                {g.tasks.length === 0 && <div className="flex items-center gap-2 px-4 py-3 text-sm text-slate-400"><Icon name="check" size={14} />No tasks here</div>}
                 {g.tasks.map((t) => (
                   <TaskRow key={t.id} task={t} selected={selected.has(t.id)} canEdit={canEdit}
                     onSelect={() => toggle(t.id)} onOpen={() => openTask(t.id)} active={t.id === taskId}
@@ -332,11 +357,23 @@ export default function ListPage() {
   );
 }
 
-function QuickAdd({ onAdd }: { onAdd: (title: string) => void }) {
+/** Widths shared by the task rows and the column names above them. In a narrow space (task panel open) priority makes way for the title. */
+const COL = { status: "w-28 shrink-0 @2xl:w-32", priority: "hidden w-20 shrink-0 @2xl:block", people: "w-16 shrink-0 @2xl:w-20", due: "w-20 shrink-0 text-right @2xl:w-24" };
+
+function GroupPill({ label, color, count }: { label: string; color: string; count: number }) {
+  return (
+    <h2 className="tint tint-ink inline-flex min-w-0 shrink-0 items-center gap-2 rounded-full py-1 pr-1.5 pl-2.5 text-xs font-semibold" style={colorVar(color)}>
+      <span className="fill h-2 w-2 shrink-0 rounded-full" aria-hidden="true" /><span className="truncate">{label}</span>
+      <span className="min-w-5 rounded-full bg-surface-container-lowest/80 px-1.5 text-center text-[11px] leading-[18px] tabular-nums">{count}</span>
+    </h2>
+  );
+}
+
+function QuickAdd({ onAdd, slim = false }: { onAdd: (title: string) => void; slim?: boolean }) {
   const [v, setV] = useState("");
   return (
-    <form className="border-t border-outline-variant" onSubmit={(e) => { e.preventDefault(); if (v.trim()) { onAdd(v.trim()); setV(""); } }}>
-      <input className="w-full bg-transparent px-3 py-2 text-sm outline-none placeholder:text-on-surface-variant hover:placeholder:text-primary focus:bg-surface-container-low sm:px-4 pointer-coarse:min-h-11" placeholder="+ Add task" value={v}
+    <form className={slim ? "min-w-0 flex-1" : "border-t border-outline-variant"} onSubmit={(e) => { e.preventDefault(); if (v.trim()) { onAdd(v.trim()); setV(""); } }}>
+      <input className="w-full rounded-b-panel bg-transparent px-3 py-2 text-sm outline-none placeholder:text-on-surface-variant hover:placeholder:text-primary focus:bg-surface-container-low sm:px-4 pointer-coarse:min-h-11" placeholder="+ Add task" value={v}
         onChange={(e) => setV(e.target.value)} aria-label="Add task to this status" />
     </form>
   );
@@ -349,7 +386,7 @@ function TaskRow(p: {
 }) {
   const t = p.task;
   return (
-    <div className={`flex min-h-10 flex-wrap items-center gap-x-3 gap-y-1 border-b border-outline-variant px-3 py-1.5 text-sm transition-colors duration-100 last:border-0 sm:px-4 ${p.active ? "bg-secondary-container text-on-secondary-container" : "hover:bg-surface-container-low"}`}>
+    <div className={`flex min-h-11 flex-wrap items-center sm:flex-nowrap gap-x-3 gap-y-1 border-b border-outline-variant px-3 py-1.5 text-sm transition-colors duration-100 last:border-0 sm:px-4 ${p.active ? "bg-secondary-container text-on-secondary-container" : "hover:bg-surface-container-low"}`}>
       {p.canEdit && <input type="checkbox" className="h-4 w-4 accent-primary" checked={p.selected} onChange={p.onSelect} aria-label={`Select ${t.title}`} />}
       <button className="min-w-0 flex-1 basis-[10rem] break-words text-left sm:truncate pointer-coarse:py-2" onClick={p.onOpen}>
         <span className={t.completedAt ? "text-on-surface-variant line-through" : p.active ? "font-medium" : ""}>{t.title}</span>
@@ -363,21 +400,18 @@ function TaskRow(p: {
         <span className="min-w-0 flex-1 truncate tabular-nums">
           {[p.status?.name,
             t.priority !== "none" ? t.priority[0].toUpperCase() + t.priority.slice(1) : "",
-            t.dueDate ? (isOverdue(t) ? `Overdue ${formatDate(t.dueDate)}` : formatDate(t.dueDate)) : "",
+            t.dueDate && !t.completedAt && !isOverdue(t) ? dueLabel(t.dueDate) : "",
             t.subtaskCount ? `${t.subtaskDone}/${t.subtaskCount} subtasks` : ""].filter(Boolean).join(" · ")}
         </span>
-        <span className="flex -space-x-1">{t.assigneeIds.slice(0, 3).map((id) => <Avatar key={id} name={p.names.get(id) ?? "?"} />)}</span>
+        {isOverdue(t) && <DueDate task={t} />}
+        <AvatarStack ids={t.assigneeIds} names={p.names} />
       </button>
       <span className="hidden sm:contents">
-      {t.tagIds.length > 0 && <TagChips ids={t.tagIds} byId={p.tagsById} max={2} />}
-      {p.canEdit ? (
-        <select className="rounded-md border border-transparent bg-transparent px-1 py-0.5 text-xs text-on-surface-variant hover:border-outline-variant hover:bg-surface-container-lowest pointer-coarse:min-h-10 pointer-coarse:border-slate-300 pointer-coarse:text-sm" value={t.statusId} onChange={(e) => p.onStatus(e.target.value)} aria-label="Status">
-          {p.statuses.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-        </select>
-      ) : <StatusChip status={p.status} />}
-      <span className="sm:w-16 sm:text-center"><PriorityChip priority={t.priority as Priority} /></span>
-      <div className="flex -space-x-1 sm:w-16">{t.assigneeIds.slice(0, 3).map((id) => <Avatar key={id} name={p.names.get(id) ?? "?"} />)}</div>
-      <span className={`text-xs tabular-nums sm:w-14 sm:text-right ${isOverdue(t) ? "font-semibold text-error" : "text-on-surface-variant"}`}>{formatDate(t.dueDate)}</span>
+      {t.tagIds.length > 0 && <span className="hidden @3xl:block"><TagChips ids={t.tagIds} byId={p.tagsById} max={2} /></span>}
+      <span className={COL.status}>{p.canEdit ? <StatusSelect statuses={p.statuses} value={t.statusId} onChange={p.onStatus} label={`Status of ${t.title}`} /> : <StatusChip status={p.status} />}</span>
+      <span className={COL.priority}><PriorityChip priority={t.priority as Priority} /></span>
+      <span className={COL.people}><AvatarStack ids={t.assigneeIds} names={p.names} /></span>
+      <span className={COL.due}><DueDate task={t} /></span>
       </span>
     </div>
   );

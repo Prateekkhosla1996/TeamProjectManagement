@@ -6,7 +6,7 @@ import { api } from "../api";
 import { useAuth } from "../auth";
 import Comments from "./Comments";
 import { TagField, TagsManager } from "./Tags";
-import { Icon } from "./shared";
+import { Icon, SpaceTile, colorVar } from "./shared";
 import MoveDialog from "./MoveDialog";
 import { ActivitySection, AttachmentsSection, DependenciesSection, DocsSection, FieldsSection, ScheduleSection, TimeSection } from "./TaskExtras";
 
@@ -91,7 +91,7 @@ export default function TaskPanel({ taskId, wid, statuses, canEdit, onClose, onC
     onError: fail,
   });
 
-  if (detail.isLoading || !task) return <aside className="fixed inset-0 z-30 w-full bg-surface-container-lowest p-6 text-slate-500 lg:static lg:z-auto lg:w-[26rem] lg:shrink-0 lg:border-l lg:border-outline-variant">Loading…</aside>;
+  if (detail.isLoading || !task) return <aside className="fixed inset-0 z-30 w-full bg-surface-container-lowest p-6 text-slate-500 lg:static lg:z-auto lg:w-[26rem] lg:shrink-0 lg:border-l lg:border-outline-variant"><span role="status" aria-label="Loading" className="flex flex-col gap-4"><span className="skeleton h-4 w-32" /><span className="skeleton h-7 w-4/5" /><span className="skeleton h-24" /><span className="skeleton h-32" /></span></aside>;
   const d = detail.data!;
   const ro = !canEdit;
   const toggleAssignee = (id: string) =>
@@ -114,7 +114,7 @@ export default function TaskPanel({ taskId, wid, statuses, canEdit, onClose, onC
       <div className="flex items-center justify-between gap-2 px-4 pt-3">
         {task.parentId
           ? <button className="inline-flex items-center gap-1 text-xs font-medium text-secondary hover:underline pointer-coarse:min-h-11" onClick={() => setParams({ task: task.parentId! })}><Icon name="arrow_back" size={14} />Parent task</button>
-          : <span className="min-w-0 truncate text-xs font-medium text-on-surface-variant">{where ?? listQ.data?.list.name ?? "Task"}</span>}
+          : <span className="flex min-w-0 items-center gap-2 text-xs font-medium text-on-surface-variant">{space && <SpaceTile space={space} />}<span className="truncate">{where ?? listQ.data?.list.name ?? "Task"}</span></span>}
         <span className="flex shrink-0 items-center">
           {!ro && <button className="btn-ghost !px-2" onClick={() => setMoving(true)} aria-label="Move to another list" title="Move to another list or space"><Icon name="drive_file_move" size={18} /><span className="hidden sm:inline">Move</span></button>}
           <button className="btn-ghost !px-2" onClick={onClose} aria-label="Close panel"><Icon name="close" size={18} /></button>
@@ -147,14 +147,15 @@ export default function TaskPanel({ taskId, wid, statuses, canEdit, onClose, onC
 
         <div className="grid grid-cols-2 gap-3">
           <label className="min-w-0"><span className={label}><Icon name="check_circle" size={13} />Status</span>
-          <select className="input" disabled={ro} value={task.statusId} onChange={(e) => {
+          <span className="relative block" style={colorVar(statuses.find((s) => s.id === task.statusId)?.color ?? "#94a3b8")}><span className="fill pointer-events-none absolute top-1/2 left-3 h-2.5 w-2.5 -translate-y-1/2 rounded-full" aria-hidden="true" />
+          <select className="input tint tint-ink !pl-7 font-medium [&>option]:bg-surface-container-lowest [&>option]:text-on-surface" disabled={ro} value={task.statusId} onChange={(e) => {
             const toDone = statuses.find((s) => s.id === e.target.value)?.category === "done";
             const open = d.blockedBy.filter((b) => !b.done).length;
             if (toDone && !task.completedAt && open > 0 && !confirm(`This task is still blocked by ${open} unfinished task(s). Mark it done anyway?`)) return;
             patch.mutate({ statusId: e.target.value });
           }}>
             {statuses.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-          </select></label>
+          </select></span></label>
           <label className="min-w-0"><span className={label}><Icon name="flag" size={13} />Priority</span>
           <select className="input" disabled={ro} value={task.priority} onChange={(e) => patch.mutate({ priority: e.target.value })}>
             {PRIORITIES.map((p) => <option key={p} value={p}>{p[0].toUpperCase() + p.slice(1)}</option>)}

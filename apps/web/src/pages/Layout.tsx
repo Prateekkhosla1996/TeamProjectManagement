@@ -12,7 +12,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
 import { useAuth } from "../auth";
 import { Splash } from "../App";
-import { Avatar, Icon, ThemeToggle } from "../components/shared";
+import { Avatar, Icon, SpaceTile, ThemeToggle, colorVar, spaceColor, spaceOfList } from "../components/shared";
 
 export default function Layout() {
   const { wid = "" } = useParams();
@@ -22,7 +22,13 @@ export default function Layout() {
   const ws = workspaces.find((w) => w.id === wid);
   const tree = useQuery({ queryKey: ["tree", wid], queryFn: () => api.tree(wid), enabled: !!ws });
   const canEdit = ws && ws.role !== "guest";
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  // Which spaces are folded is remembered per workspace, on this device.
+  const foldKey = `teampm.folded.${wid}`;
+  const [collapsed, setCollapsedState] = useState<Record<string, boolean>>(() => { try { return JSON.parse(localStorage.getItem(foldKey) ?? "{}") ?? {}; } catch { return {}; } });
+  const setCollapsed = (next: Record<string, boolean>) => {
+    setCollapsedState(next);
+    try { localStorage.setItem(foldKey, JSON.stringify(next)); } catch { /* storage may be unavailable; the choice then lasts until the page closes */ }
+  };
   const [searching, setSearching] = useState(false);
   // On a phone the sidebar is a slide-out menu instead of a permanent column.
   const phone = useIsPhone();
@@ -71,6 +77,10 @@ export default function Layout() {
 
   const pathname = useLocation().pathname;
   useEffect(() => setDrawer(false), [pathname]); // choosing anything closes the menu
+  // Opening a list (from search, a notification, a link) unfolds its space, so the sidebar always shows where you are.
+  const activeSpace = spaceOfList(tree.data?.spaces, /\/l\/([^/]+)/.exec(pathname)?.[1] ?? "")?.id;
+  useEffect(() => { if (activeSpace && collapsed[activeSpace]) setCollapsed({ ...collapsed, [activeSpace]: false }); }, [pathname, activeSpace]); // eslint-disable-line react-hooks/exhaustive-deps
+  const allFolded = !!tree.data?.spaces.length && tree.data.spaces.every((s) => collapsed[s.id]);
   useEffect(() => {
     if (!drawer) return;
     const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setDrawer(false); };
@@ -131,7 +141,7 @@ export default function Layout() {
 
   const ask = (label: string) => window.prompt(label)?.trim();
   const link = ({ isActive }: { isActive: boolean }) =>
-    `flex items-center gap-2.5 rounded-md px-2 py-1.5 text-sm transition-colors duration-150 pointer-coarse:py-2.5 ${isActive ? "bg-surface-container-lowest font-medium text-on-surface shadow-xs ring-1 ring-outline-variant/80 [&>svg]:text-primary" : "text-on-surface-variant hover:bg-surface-container/70 hover:text-on-surface [&>svg]:text-slate-400 hover:[&>svg]:text-on-surface-variant"}`;
+    `flex items-center gap-2.5 rounded-md px-2 py-1.5 text-sm transition-colors duration-150 pointer-coarse:py-2.5 ${isActive ? "bg-primary-container font-semibold text-on-primary-container [&>svg]:text-primary" : "text-on-surface-variant hover:bg-surface-container/70 hover:text-on-surface [&>svg]:text-slate-400 hover:[&>svg]:text-on-surface-variant"}`;
   const wsInitials = ws.name.split(/\s+/).filter(Boolean).map((p) => p[0]).slice(0, 2).join("").toUpperCase() || "W";
   const liveLabel = live === "live" ? "Live" : live === "connecting" ? "Connecting…" : "Reconnecting…";
 
@@ -140,7 +150,7 @@ export default function Layout() {
     {movingList && (
       <MoveDialog wid={wid} kind="list" what={`the list “${movingList.name}”`} currentId={movingList.spaceId}
         onClose={() => setMovingList(null)}
-        onMove={async (to) => { await api.patchList(movingList.id, { spaceId: to }); await afterChange(); setCollapsed((c) => ({ ...c, [to]: false })); }} />
+        onMove={async (to) => { await api.patchList(movingList.id, { spaceId: to }); await afterChange(); setCollapsed({ ...collapsed, [to]: false }); }} />
     )}
     <div className="flex h-dvh flex-col bg-surface md:flex-row">
       <header className="flex items-center gap-1 border-b border-outline-variant bg-surface-container-lowest px-2 py-1.5 md:hidden">
@@ -187,10 +197,14 @@ export default function Layout() {
           <NavLink to={`/w/${wid}/docs`} className={link}><Icon name="description" size={17} />Docs</NavLink>
           <NavLink to={`/w/${wid}/members`} className={link}><Icon name="group" size={17} />Members</NavLink>
           {isAdmin && <NavLink to={`/w/${wid}/archived`} className={link}><Icon name="inventory_2" size={17} />Archived</NavLink>}
-          <div className="!mt-5 flex items-center justify-between px-2 pb-1 text-label-sm uppercase tracking-[0.08em] text-slate-400">
+          <div className="!mt-5 flex items-center justify-between px-2 pb-1 text-label-sm uppercase tracking-[0.08em] text-on-surface-variant">
             Spaces
+            <span className="flex items-center">
+            {(tree.data?.spaces.length ?? 0) > 1 && <button className="grid h-6 w-6 place-items-center rounded text-on-surface-variant hover:bg-surface-container hover:text-on-surface pointer-coarse:h-10 pointer-coarse:w-10" title={allFolded ? "Unfold all spaces" : "Fold all spaces"} aria-label={allFolded ? "Unfold all spaces" : "Fold all spaces"}
+              onClick={() => setCollapsed(allFolded ? {} : Object.fromEntries(tree.data!.spaces.map((s) => [s.id, true])))}><Icon name="keyboard_arrow_down" className={`transition-transform duration-150 ${allFolded ? "-rotate-90" : ""}`} /></button>}
             {canEdit && <button className="grid h-6 w-6 place-items-center rounded text-on-surface-variant hover:bg-surface-container hover:text-on-surface pointer-coarse:h-10 pointer-coarse:w-10" title="New space" aria-label="New space"
               onClick={() => { const n = ask("Space name"); if (n) addSpace.mutate(n); }}><Icon name="add" /></button>}
+            </span>
           </div>
           {sideError && <p role="alert" className="rounded-md bg-error-container px-2 py-1 text-xs text-on-error-container">{sideError}</p>}
           {tree.data?.spaces.map((s) => (
@@ -201,9 +215,10 @@ export default function Layout() {
                 ) : (
                 <button className="flex min-w-0 flex-1 items-center gap-2 text-left pointer-coarse:min-h-10" onClick={() => setCollapsed({ ...collapsed, [s.id]: !collapsed[s.id] })}
                   aria-expanded={!collapsed[s.id]} title={s.name}>
-                  <span className="grid h-5 w-5 shrink-0 place-items-center rounded-md" style={{ background: s.color + "1f" }}><span className="h-2 w-2 rounded-full" style={{ background: s.color }} /></span>
+                  <SpaceTile space={s} />
                   <span className="line-clamp-2 break-words leading-snug">{s.name}</span>
-                  <Icon name="keyboard_arrow_down" size={14} className={`hidden text-slate-400 transition-transform duration-150 group-hover:block ${collapsed[s.id] ? "-rotate-90" : ""}`} />
+                  <Icon name="keyboard_arrow_down" size={14} className={`text-on-surface-variant transition-transform duration-150 ${collapsed[s.id] ? "-rotate-90" : "hidden group-hover:block"}`} />
+                  {collapsed[s.id] && s.lists.length > 0 && <span className="ml-auto text-label-sm text-on-surface-variant tabular-nums group-hover:hidden" title={`${s.lists.length} list${s.lists.length === 1 ? "" : "s"}`}>{s.lists.length}</span>}
                 </button>
                 )}
                 {canEdit && renaming?.id !== s.id && <ItemMenu label={s.name} onRename={() => setRenaming({ id: s.id, draft: s.name })} onArchive={isAdmin ? () => archiveSpace(s) : undefined} />}
@@ -212,18 +227,18 @@ export default function Layout() {
                 {canEdit && <button className="hidden h-6 w-6 shrink-0 place-items-center rounded text-on-surface-variant hover:bg-surface-container-high focus:grid group-hover:grid group-focus-within:grid pointer-coarse:grid pointer-coarse:h-10 pointer-coarse:w-10" title="New list" aria-label={`New list in ${s.name}`}
                   onClick={() => { const n = ask("List name"); if (n) addList.mutate({ spaceId: s.id, name: n }); }}><Icon name="add" /></button>}
               </div>
-              {!collapsed[s.id] && s.lists.map((l) => (
-                <div key={l.id} className="group ml-3 flex items-center">
+              {!collapsed[s.id] && s.lists.length > 0 && <div className="mb-1.5 ml-[1.05rem] border-l-2 pl-1.5" style={{ ...colorVar(spaceColor(s)), borderColor: "color-mix(in srgb, var(--c) 30%, transparent)" }}>{s.lists.map((l) => (
+                <div key={l.id} className="group flex items-center">
                   {renaming?.id === l.id ? (
                     <div className="min-w-0 flex-1 px-1 py-0.5">{renameInput("list", l.id, l.name)}</div>
                   ) : (
                     <>
-                      <NavLink to={`/w/${wid}/l/${l.id}`} className={(a) => link(a) + " min-w-0 flex-1"} title={l.name}><Icon name="format_list_bulleted" size={15} /><span className="line-clamp-2 break-words leading-snug">{l.name}</span></NavLink>
+                      <NavLink to={`/w/${wid}/l/${l.id}`} className={(a) => link(a) + " min-w-0 flex-1"} title={l.name}><span className="line-clamp-2 break-words leading-snug">{l.name}</span></NavLink>
                       {canEdit && <ItemMenu label={l.name} onRename={() => setRenaming({ id: l.id, draft: l.name })} onMove={() => setMovingList({ id: l.id, name: l.name, spaceId: s.id })} onArchive={isAdmin ? () => archiveList(l) : undefined} />}
                     </>
                   )}
                 </div>
-              ))}
+              ))}</div>}
             </div>
           ))}
         </nav>

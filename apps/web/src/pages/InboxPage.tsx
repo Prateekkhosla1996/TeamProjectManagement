@@ -4,7 +4,7 @@ import { useAuth } from "../auth";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { NotificationItem } from "@team-pm/shared";
 import { api } from "../api";
-import { Avatar, EmptyState, Icon, PageHeader, timeAgo } from "../components/shared";
+import { Avatar, EmptyState, Icon, PageHeader, SkeletonRows, timeAgo } from "../components/shared";
 
 type Filter = "all" | "unread" | "mentions";
 
@@ -43,23 +43,23 @@ export default function InboxPage() {
       <PageHeader title="Inbox" icon="inbox" badge={q.data?.unread ? `${q.data.unread} unread` : undefined}>
         <button className="btn-secondary" disabled={!q.data?.unread} onClick={() => readAll.mutate()}><Icon name="done_all" />Mark all read</button>
       </PageHeader>
-      <div className="max-w-3xl p-3 sm:p-5">
+      <div className="max-w-4xl p-3 sm:p-6">
       {email.available && email.mode === "off" && (
         <p className="mb-4 max-w-2xl rounded-panel bg-secondary-container p-3 text-sm text-on-secondary-container">
           Want these in your email too? <Link className="font-medium underline" to={`/w/${wid}/account`}>Turn on email notifications</Link>.
         </p>
       )}
-      {q.isLoading && <p className="text-slate-500">Loading…</p>}
+      {q.isLoading && <SkeletonRows />}
       {q.data && (
         <div role="tablist" aria-label="Show" className="mb-3 inline-flex items-center gap-0.5 rounded-full bg-surface-container p-0.5">
           {tabs.map((t) => (
             <button key={t.id} role="tab" aria-selected={filter === t.id} onClick={() => setFilter(t.id)}
-              className={`rounded-full px-3 py-1 text-xs font-medium tabular-nums transition-colors duration-100 pointer-coarse:min-h-10 ${filter === t.id ? "bg-surface-container-lowest text-on-surface ring-1 ring-outline-variant" : "text-on-surface-variant hover:text-on-surface"}`}>{t.label}</button>
+              className={`rounded-full px-3 py-1 text-xs font-medium tabular-nums transition-colors duration-100 pointer-coarse:min-h-10 ${filter === t.id ? "bg-surface-container-lowest font-semibold text-on-surface shadow-sm" : "text-on-surface-variant hover:text-on-surface"}`}>{t.label}</button>
           ))}
         </div>
       )}
       {q.data && shown.length === 0 && <EmptyState icon={filter === "all" ? "mark_email_read" : "inbox"} title={filter === "all" ? "You're all caught up." : filter === "unread" ? "Nothing unread." : "No one has mentioned you yet."} />}
-      <div className="overflow-hidden rounded-panel empty:hidden border border-outline-variant bg-surface-container-lowest ">
+      <div className="card overflow-hidden empty:hidden">
         {shown.map((n) => (
           <button key={n.id} onClick={() => open(n)} className={`flex w-full items-start gap-3 border-b border-outline-variant px-3 py-3 text-left text-sm transition-colors duration-100 last:border-0 hover:bg-surface-container-low sm:px-4 ${n.read ? "" : "bg-primary-container/40"}`}>
             <span className={`mt-2.5 h-2 w-2 shrink-0 rounded-full ${n.read ? "bg-transparent" : "bg-primary"}`} aria-label={n.read ? "Read" : "Unread"} />
@@ -67,7 +67,7 @@ export default function InboxPage() {
             <span className="min-w-0 flex-1">
               <span className="block">
                 <span className={n.type === "overdue" ? "text-error" : "text-on-surface-variant"}>{TEXT[n.type](n)} </span>
-                <strong className="font-medium text-on-surface">{n.taskTitle}</strong>
+                <strong className={`text-on-surface ${n.read ? "font-medium" : "font-semibold"}`}>{n.taskTitle}</strong>
               </span>
               {n.snippet && <span className="mt-1 block truncate rounded-md bg-surface-container-low px-2 py-1 text-xs text-on-surface-variant">“{n.snippet}”</span>}
               <span className="mt-0.5 block truncate text-xs text-on-surface-variant">{n.spaceName} / {n.listName}</span>

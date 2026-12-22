@@ -1,6 +1,6 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { PRIORITIES, type CustomField, type Priority, type Status, type Tag, type Task, formatDuration } from "@team-pm/shared";
-import { Avatar, Icon, PriorityChip, TagChips, formatDate, isOverdue } from "./shared";
+import { AvatarStack, DueDate, Icon, PriorityChip, StatusChip, StatusSelect, TagChips, formatDate } from "./shared";
 
 interface Props {
   tasks: Task[];
@@ -99,9 +99,9 @@ export default function TableView(p: Props) {
   // A plain function (not a component) so the heading buttons are not remounted, and keyboard focus kept, after each sort.
   const th = (id: string, children: ReactNode, k?: SortKey, className = "") => (
     <th key={id} scope="col" aria-sort={k && sort?.key === k ? (sort.dir === 1 ? "ascending" : "descending") : k ? "none" : undefined}
-      className={`whitespace-nowrap border-b border-slate-200 bg-slate-50 px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-slate-500 ${className}`}>
+      className={`whitespace-nowrap border-b border-slate-200 bg-slate-50 px-3 py-2 text-left text-label-sm text-on-surface-variant ${className}`}>
       {k ? (
-        <button type="button" className="inline-flex items-center gap-1 uppercase tracking-wide hover:text-slate-800 pointer-coarse:min-h-11" onClick={() => toggleSort(k)}>
+        <button type="button" className="inline-flex items-center gap-1 hover:text-on-surface pointer-coarse:min-h-11" onClick={() => toggleSort(k)}>
           {children}<span aria-hidden="true" className="w-3 text-indigo-600">{sort?.key === k ? (sort.dir === 1 ? "↑" : "↓") : ""}</span>
         </button>
       ) : children}
@@ -168,8 +168,8 @@ export default function TableView(p: Props) {
                   {show("status") && (
                   <td className="px-3 py-1.5">
                     {p.canEdit
-                      ? <select className="rounded border border-transparent bg-transparent text-xs hover:border-slate-300 pointer-coarse:min-h-10 pointer-coarse:border-slate-300 pointer-coarse:text-sm" aria-label={`Status of ${t.title}`} value={t.statusId} onChange={(e) => p.onStatus(t.id, e.target.value)}>{p.statuses.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
-                      : <span className="chip" style={{ background: (st?.color ?? "#64748b") + "26", color: st?.color }}>{st?.name}</span>}
+                      ? <StatusSelect statuses={p.statuses} value={t.statusId} onChange={(v) => p.onStatus(t.id, v)} label={`Status of ${t.title}`} />
+                      : <StatusChip status={st} />}
                   </td>)}
                   {show("priority") && (
                   <td className="px-3 py-1.5">
@@ -180,12 +180,11 @@ export default function TableView(p: Props) {
                   {show("assignee") && (
                   <td className="px-3 py-1.5">
                     <div className="flex items-center gap-1">
-                      <span className="flex -space-x-1">{t.assigneeIds.slice(0, 3).map((id) => <Avatar key={id} name={p.names.get(id) ?? "?"} />)}</span>
+                      <AvatarStack ids={t.assigneeIds} names={p.names} />
                       {t.assigneeIds.length === 1 && <span className="truncate text-xs text-slate-600">{p.names.get(t.assigneeIds[0])}</span>}
-                      {t.assigneeIds.length > 3 && <span className="text-xs text-slate-500">+{t.assigneeIds.length - 3}</span>}
                     </div>
                   </td>)}
-                  {show("due") && <td className={`whitespace-nowrap px-3 py-1.5 text-xs ${isOverdue(t) ? "font-semibold text-red-600" : "text-slate-600"}`}>{formatDate(t.dueDate)}</td>}
+                  {show("due") && <td className="whitespace-nowrap px-3 py-2"><DueDate task={t} /></td>}
                   {show("tags") && <td className="px-3 py-1.5"><TagChips ids={t.tagIds} byId={p.tagsById} max={2} /></td>}
                   {p.fields.filter((f) => show("f:" + f.id)).map((f) => <td key={f.id} className="max-w-[12rem] truncate px-3 py-1.5 text-xs text-slate-600" title={fieldText(f, p.values[t.id]?.[f.id])}>{fieldText(f, p.values[t.id]?.[f.id])}</td>)}
                   {show("created") && <td className="whitespace-nowrap px-3 py-1.5 text-xs text-slate-500">{formatDate(t.createdAt.slice(0, 10))}</td>}

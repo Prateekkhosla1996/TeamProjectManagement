@@ -245,6 +245,23 @@ body {
 @utility card {
   @apply rounded-panel border border-outline-variant/80 bg-surface-container-lowest shadow-card;
 }
+/*
+  Colour that carries meaning (a space, a status, a tag) comes from data, so it is passed in as --c.
+  Fills are mixed into the surface and ink is mixed into the text colour, which keeps contrast in both themes.
+*/
+@utility tint { background-color: color-mix(in srgb, var(--c) 13%, var(--color-surface-container-lowest)); }
+@utility tint-soft { background-color: color-mix(in srgb, var(--c) 6%, var(--color-surface-container-low)); }
+@utility tint-ink { color: color-mix(in srgb, var(--c) 45%, var(--color-on-surface)); }
+@utility fill { background-color: var(--c); }
+/* A placeholder block shown while a page loads. */
+@utility skeleton { @apply rounded-md bg-surface-container-high motion-safe:animate-pulse; }
+/* The dashboard's opening summary: the brand colour as a soft wash. */
+@utility wash {
+  background:
+    radial-gradient(40rem 16rem at 0% 0%, color-mix(in srgb, var(--color-primary) 13%, transparent), transparent 70%),
+    radial-gradient(36rem 16rem at 100% 100%, color-mix(in srgb, var(--color-secondary) 9%, transparent), transparent 70%),
+    var(--color-surface-container-lowest);
+}
 /* A small round tile holding an icon, used beside section titles and in empty states. */
 @utility icon-tile {
   @apply grid shrink-0 place-items-center rounded-lg bg-surface-container text-on-surface-variant;

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { formatDuration, type Priority, type Status, type Tag, type Task, describeRepeat } from "@team-pm/shared";
-import { Avatar, Icon, PriorityChip, TagChips, formatDate, isOverdue } from "./shared";
+import { AvatarStack, DueDate, Icon, PriorityChip, TagChips, colorVar } from "./shared";
 
 interface Props {
   statuses: Status[];
@@ -44,14 +44,14 @@ export default function Board({ statuses, tasks, names, tagsById, canEdit, activ
         const col = tasks.filter((t) => t.statusId === s.id).sort((a, b) => a.position - b.position);
         return (
           <div key={s.id} role="group" aria-label={`${s.name} column`}
-            className={`flex w-[82vw] max-w-xs shrink-0 snap-start flex-col gap-2 rounded-panel bg-surface-container-low p-2 sm:w-72 sm:max-w-none ${overCol === s.id && dragId ? "ring-2 ring-secondary" : ""}`}
+            className={`flex w-[82vw] max-w-xs shrink-0 snap-start flex-col gap-2 rounded-2xl tint-soft p-2 sm:w-72 sm:max-w-none ${overCol === s.id && dragId ? "ring-2 ring-secondary" : ""}`} style={colorVar(s.color)}
             onDragOver={(e) => { if (dragId) { e.preventDefault(); setOverCol(s.id); } }}
             onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) { setOverCol(null); setOverCard(null); } }}
             onDrop={(e) => { e.preventDefault(); drop(s.id, overCard); }}>
-            <div className="flex items-center gap-2 px-1 pt-1">
-              <span className="h-2 w-2 rounded-full" style={{ background: s.color }} aria-hidden="true" />
-              <h2 className="text-sm font-semibold text-on-surface">{s.name}</h2>
-              <span className="rounded-full bg-surface-container-highest px-2 py-0.5 font-mono text-[11px] leading-[14px] font-medium text-on-surface-variant tabular-nums">{col.length}</span>
+            <div className="flex items-center gap-2 px-1.5 py-1">
+              <span className="fill h-2.5 w-2.5 rounded-full" aria-hidden="true" />
+              <h2 className="tint-ink text-sm font-semibold">{s.name}</h2>
+              <span className="tint tint-ink ml-auto min-w-6 rounded-full px-2 py-0.5 text-center text-[11px] leading-[14px] font-semibold tabular-nums">{col.length}</span>
             </div>
             <div className="flex-1 space-y-2">
               {col.map((t) => (
@@ -62,7 +62,7 @@ export default function Board({ statuses, tasks, names, tagsById, canEdit, activ
                     onDragEnd={() => { setDragId(null); setOverCol(null); setOverCard(null); }}
                     onDragOver={(e) => { if (dragId) { e.preventDefault(); e.stopPropagation(); setOverCol(s.id); setOverCard(t.id); } }}
                     onClick={() => onOpen(t.id)} onKeyDown={(e) => e.key === "Enter" && onOpen(t.id)}
-                    className={`flex cursor-pointer flex-col gap-2 rounded-panel border bg-surface-container-lowest p-3 text-sm transition-colors duration-100 ${canEdit ? "active:cursor-grabbing" : ""} ${dragId === t.id ? "opacity-40" : ""} ${activeId === t.id ? "border-secondary ring-1 ring-secondary" : "border-outline-variant hover:border-outline"}`}>
+                    className={`flex cursor-pointer flex-col gap-2 rounded-panel border bg-surface-container-lowest p-3 text-sm shadow-sm transition-[border-color,box-shadow,transform] duration-150 motion-safe:hover:-translate-y-px hover:shadow-lift ${canEdit ? "active:cursor-grabbing" : ""} ${dragId === t.id ? "opacity-40" : ""} ${activeId === t.id ? "border-secondary ring-1 ring-secondary" : "border-outline-variant/60 hover:border-outline"}`}>
                     <div className={`font-medium text-pretty ${t.completedAt ? "text-on-surface-variant line-through" : "text-on-surface"}`}>{t.title}</div>
                     {t.tagIds.length > 0 && <TagChips ids={t.tagIds} byId={tagsById} max={3} />}
                     <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -72,8 +72,8 @@ export default function Board({ statuses, tasks, names, tagsById, canEdit, activ
                       {t.recurrence && <span className="inline-flex text-slate-500" title={`Repeats ${describeRepeat(t)}`} aria-label={`Repeats ${describeRepeat(t)}`}><Icon name="repeat" size={13} /></span>}
                       {t.subtaskCount > 0 && <span className="inline-flex items-center gap-0.5 text-on-surface-variant tabular-nums" title="Subtasks done"><Icon name="check_circle" size={12} />{t.subtaskDone}/{t.subtaskCount} subtasks</span>}
                       {t.trackedSec > 0 && <span className="inline-flex items-center gap-0.5 text-on-surface-variant tabular-nums" title="Time tracked"><Icon name="schedule" size={12} />{formatDuration(t.trackedSec)}</span>}
-                      {t.dueDate && <span className={`inline-flex items-center gap-1 tabular-nums ${isOverdue(t) ? "font-semibold text-error" : "text-on-surface-variant"}`}><Icon name="calendar_today" size={12} />{formatDate(t.dueDate)}</span>}
-                      <span className="ml-auto flex -space-x-1">{t.assigneeIds.slice(0, 3).map((id) => <Avatar key={id} name={names.get(id) ?? "?"} />)}</span>
+                      <DueDate task={t} icon />
+                      <span className="ml-auto"><AvatarStack ids={t.assigneeIds} names={names} /></span>
                     </div>
                                         {/* Fingers cannot drag cards, so touch screens get a plain "move to" control instead. */}
                     {canEdit && (

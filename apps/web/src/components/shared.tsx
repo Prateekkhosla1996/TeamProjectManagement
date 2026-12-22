@@ -1,5 +1,6 @@
+import type { CSSProperties } from "react";
 import { useOutletContext } from "react-router-dom";
-import type { Priority, Role, Status, Tag, Task } from "@team-pm/shared";
+import type { Priority, Role, SpaceNode, Status, Tag, Task } from "@team-pm/shared";
 import { ICONS, type IconName } from "../icons";
 import { setThemePref, useTheme } from "../theme";
 
@@ -15,10 +16,33 @@ export function Icon({ name, size = 16, className = "", label }: { name: IconNam
 
 export const useRole = () => useOutletContext<{ role: Role }>().role;
 
+/** Passes a colour from the data to the tint / tint-ink / fill utilities. */
+export const colorVar = (color: string) => ({ "--c": color }) as CSSProperties;
+
+const DEFAULT_SPACE_COLOR = "#6366f1";
+/** White text on any of these has a contrast of at least 5:1. */
+const SPACE_COLORS = ["#b84a22", "#2f62d0", "#0b766c", "#8f5e00", "#7c4dbd", "#b83a64", "#3d7528", "#0a6f94", "#a23b9b", "#5558c9"];
+
+/** A space's colour. Spaces that never had one chosen get a steady colour from their id, so each is easy to recognise. */
+export function spaceColor(s: Pick<SpaceNode, "id" | "color">) {
+  if (s.color && s.color.toLowerCase() !== DEFAULT_SPACE_COLOR) return s.color;
+  let h = 1160; // a starting value that spreads neighbouring spaces well
+  for (const ch of s.id) h = Math.imul(h ^ ch.charCodeAt(0), 16777619) >>> 0;
+  return SPACE_COLORS[(h >>> 8) % SPACE_COLORS.length];
+}
+
+/** The space's first letter on a tile of its colour. */
+export function SpaceTile({ space, className = "h-5 w-5 rounded-md text-[11px]" }: { space: Pick<SpaceNode, "id" | "color" | "name">; className?: string }) {
+  return <span className={`fill grid shrink-0 place-items-center font-semibold text-white uppercase ${className}`} style={colorVar(spaceColor(space))} aria-hidden="true">{[...space.name.trim()][0] ?? "?"}</span>;
+}
+
+/** Finds the space a list belongs to. */
+export const spaceOfList = (spaces: SpaceNode[] | undefined, listId: string) => spaces?.find((s) => s.lists.some((l) => l.id === listId));
+
 export const PRIORITY_STYLE: Record<Priority, string> = {
   none: "bg-surface-container-low text-slate-500",
   low: "bg-tertiary-container/70 text-on-tertiary-container",
-  normal: "bg-surface-container-low text-on-surface-variant",
+  normal: "text-on-surface-variant",
   high: "bg-warning-container text-on-warning-container",
   urgent: "bg-error-container text-on-error-container",
 };
@@ -40,8 +64,33 @@ export function PriorityChip({ priority, className = "" }: { priority: Priority;
 export function StatusChip({ status }: { status?: Status }) {
   if (!status) return null;
   return (
-    <span className="chip" style={{ background: status.color + "1a", color: status.color }}>
-      <span className="h-1.5 w-1.5 rounded-full" style={{ background: status.color }} aria-hidden="true" />{status.name}
+    <span className="chip tint tint-ink gap-1.5" style={colorVar(status.color)}>
+      <span className="fill h-2 w-2 shrink-0 rounded-full" aria-hidden="true" />{status.name}
+    </span>
+  );
+}
+
+/** The same status pill as a control: the browser's own menu, so it works with a keyboard, on phones and inside clipped cards. */
+export function StatusSelect({ statuses, value, onChange, label }: { statuses: Status[]; value: string; onChange: (id: string) => void; label: string }) {
+  const s = statuses.find((x) => x.id === value);
+  return (
+    <span className="relative inline-flex max-w-full items-center" style={colorVar(s?.color ?? "#94a3b8")}>
+      <span className="fill pointer-events-none absolute left-2 h-2 w-2 rounded-full" aria-hidden="true" />
+      <select className="tint tint-ink field-sizing-content max-w-full cursor-pointer appearance-none truncate rounded-full py-0.5 pr-6 pl-5.5 text-xs font-medium transition-shadow duration-150 hover:shadow-[inset_0_0_0_1px_var(--c)] pointer-coarse:min-h-10 pointer-coarse:text-sm"
+        value={value} onChange={(e) => onChange(e.target.value)} aria-label={label}>
+        {statuses.map((x) => <option key={x.id} className="bg-surface-container-lowest text-on-surface" value={x.id}>{x.name}</option>)}
+      </select>
+      <Icon name="keyboard_arrow_down" size={14} className="tint-ink pointer-events-none absolute right-1.5" />
+    </span>
+  );
+}
+
+/** How far along a list is: one bar split by status, in the statuses' own colours. */
+export function StatusBar({ parts, className = "h-2" }: { parts: { name: string; color: string; count: number }[]; className?: string }) {
+  const shown = parts.filter((p) => p.count > 0);
+  return (
+    <span className={`flex gap-0.5 overflow-hidden rounded-full ${shown.length ? "" : "bg-surface-container-high"} ${className}`} role="img" aria-label={shown.map((p) => `${p.name}: ${p.count}`).join(", ") || "No tasks yet"}>
+      {shown.map((p, i) => <span key={i} className="fill min-w-1" style={{ ...colorVar(p.color), flexGrow: p.count, flexBasis: 0 }} title={`${p.name}: ${p.count}`} />)}
     </span>
   );
 }
@@ -49,8 +98,8 @@ export function StatusChip({ status }: { status?: Status }) {
 /** A tag shown as a small label. The colour is a dot, so the text always keeps good contrast. */
 export function TagChip({ tag, onRemove }: { tag: Tag; onRemove?: () => void }) {
   return (
-    <span className={`chip max-w-[10rem] gap-1.5 bg-surface-container text-on-surface-variant ${onRemove ? "pointer-coarse:py-0" : ""}`}>
-      <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: tag.color }} aria-hidden="true" />
+    <span className={`chip tint tint-ink max-w-[10rem] gap-1.5 ${onRemove ? "pointer-coarse:py-0" : ""}`} style={colorVar(tag.color)}>
+      <span className="fill h-1.5 w-1.5 shrink-0 rounded-full" aria-hidden="true" />
       <span className="truncate">{tag.name}</span>
       {onRemove && <button type="button" className="-mr-1 rounded px-1 text-slate-500 hover:text-red-600 pointer-coarse:min-h-10 pointer-coarse:min-w-10" aria-label={`Remove tag ${tag.name}`} onClick={onRemove}>{"✕"}</button>}
     </span>
@@ -77,6 +126,21 @@ export function formatDate(d: string | null) {
   return new Date(d + "T00:00:00").toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
+/** "3 days late", "Today", "Tomorrow", then the date. */
+export function dueLabel(due: string, today = new Date().toISOString().slice(0, 10)) {
+  const days = Math.round((Date.parse(due) - Date.parse(today)) / 864e5);
+  if (days < 0) return `${-days} day${days === -1 ? "" : "s"} late`;
+  return days === 0 ? "Today" : days === 1 ? "Tomorrow" : formatDate(due);
+}
+
+/** A task's due date in words, red when late and amber when it is close. Hover shows the exact date. */
+export function DueDate({ task, icon = false }: { task: Pick<Task, "dueDate" | "completedAt">; icon?: boolean }) {
+  if (!task.dueDate) return null;
+  const label = task.completedAt ? formatDate(task.dueDate) : dueLabel(task.dueDate);
+  const tone = isOverdue(task) ? "font-semibold text-error" : !task.completedAt && (label === "Today" || label === "Tomorrow") ? "font-semibold text-warning" : "text-on-surface-variant";
+  return <span className={`inline-flex items-center gap-1 whitespace-nowrap text-xs tabular-nums ${tone}`} title={`Due ${formatDate(task.dueDate)}`}>{icon && <Icon name="calendar_today" size={12} />}{label}</span>;
+}
+
 const AVATAR_TONES = [
   "bg-secondary-container text-on-secondary-container",
   "bg-primary-container text-on-primary-container",
@@ -96,6 +160,34 @@ export function Avatar({ name, size = "sm" }: { name: string; size?: "sm" | "md"
   const tone = AVATAR_TONES[h % AVATAR_TONES.length];
   const dims = size === "md" ? "h-8 w-8 text-xs" : "h-6 w-6 text-[10px]";
   return <span title={name} className={`grid shrink-0 place-items-center rounded-full font-semibold tracking-tight ring-2 ring-surface-container-lowest ${dims} ${tone}`}>{initials(name)}</span>;
+}
+
+/** Up to three people side by side, then "+2". */
+export function AvatarStack({ ids, names }: { ids: string[]; names: Map<string, string> }) {
+  if (!ids.length) return null;
+  return (
+    <span className="flex items-center -space-x-0.5">
+      {ids.slice(0, 3).map((id) => <Avatar key={id} name={names.get(id) ?? "?"} />)}
+      {ids.length > 3 && <span className="!ml-1 text-xs text-on-surface-variant tabular-nums" title={ids.slice(3).map((id) => names.get(id) ?? "?").join(", ")}>+{ids.length - 3}</span>}
+    </span>
+  );
+}
+
+/** Grey rows in the shape of a task list, shown while it loads. */
+export function SkeletonRows({ rows = 5 }: { rows?: number }) {
+  return (
+    <div role="status" aria-label="Loading" className="flex flex-col gap-2">
+      <span className="skeleton h-5 w-28" />
+      <div className="card overflow-hidden">
+        {Array.from({ length: rows }, (_, i) => (
+          <div key={i} className="flex h-11 items-center gap-3 border-b border-outline-variant px-4 last:border-0">
+            <span className="skeleton h-3.5" style={{ width: `${[38, 27, 44, 31, 35][i % 5]}%` }} />
+            <span className="skeleton ml-auto h-5 w-20 !rounded-full" /><span className="skeleton h-6 w-6 !rounded-full" />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
 }
 
 /** The product mark shown above the sign-in, sign-up and password screens. */
@@ -149,8 +241,8 @@ export function SectionTitle({ icon, title, hint, id, children }: { icon: IconNa
 /** A calm, centred empty state with an icon. */
 export function EmptyState({ icon, title, hint, children }: { icon: IconName; title: string; hint?: React.ReactNode; children?: React.ReactNode }) {
   return (
-    <div className="card flex flex-col items-center gap-2 px-6 py-10 text-center">
-      <span className="icon-tile mb-1 h-11 w-11 rounded-full"><Icon name={icon} size={22} /></span>
+    <div className="card wash flex flex-col items-center gap-2 px-6 py-12 text-center">
+      <span className="icon-tile mb-1 h-12 w-12 !rounded-2xl !bg-primary-container !text-primary"><Icon name={icon} size={22} /></span>
       <p className="text-sm font-medium text-on-surface">{title}</p>
       {hint && <p className="max-w-sm text-sm text-on-surface-variant">{hint}</p>}
       {children}
