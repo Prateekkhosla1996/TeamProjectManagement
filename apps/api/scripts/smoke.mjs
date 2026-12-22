@@ -1340,6 +1340,13 @@ check("commas, quotes and line breaks survive", ex.text.includes(`"Comma, ""quot
   const p1 = (await call("POST", `/lists/${exList}/tasks`, owner, { title: `parent ${run}` })).data.task;
   await call("POST", `/lists/${exList}/tasks`, owner, { title: `child ${run}`, parentId: p1.id });
   r = await call("GET", `/lists/${exList}/subtasks`, owner);
+  await call("PATCH", `/tasks/${p1.id}`, owner, { assigneeIds: [ownerId, m2Id] });
+  const c2 = (await call("POST", `/lists/${exList}/tasks`, owner, { title: `inherits ${run}`, parentId: p1.id })).data.task;
+  check("a new subtask starts with its parent's assignees", [ownerId, m2Id].every((u) => c2.assigneeIds.includes(u)) && c2.assigneeIds.length === 2, JSON.stringify(c2.assigneeIds));
+  const c3 = (await call("POST", `/lists/${exList}/tasks`, owner, { title: `own people ${run}`, parentId: p1.id, assigneeIds: [] })).data.task;
+  check("unless other assignees (even none) are given", c3.assigneeIds.length === 0);
+  const top = (await call("POST", `/lists/${exList}/tasks`, owner, { title: `top ${run}` })).data.task;
+  check("an ordinary task still starts unassigned", top.assigneeIds.length === 0);
   check("a list's subtasks can be loaded for its export", r.status === 200 && r.data.tasks.some((t) => t.title === `child ${run}` && t.parentId === p1.id), JSON.stringify(r.data).slice(0, 160));
   check("an outsider cannot load them (404)", (await call("GET", `/lists/${exList}/subtasks`, outsider)).status === 404);
   check("the workspace export includes subtasks too", (await csvRes(owner)).text.includes(`child ${run}`));

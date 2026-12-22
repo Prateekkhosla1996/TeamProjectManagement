@@ -105,11 +105,17 @@ export function registerTasks(app: App) {
     }
     // A task created straight into a done status is finished now (counts as completed on the dashboard and in My Tasks).
     const completedAt = category === "done" ? now() : null;
+    let inherited: string[] = [];
     if (b.parentId) {
       const p = await c.env.DB.prepare("SELECT id FROM tasks WHERE id = ? AND list_id = ?").bind(b.parentId, l.id).first();
       if (!p) throw new HTTPException(400, { message: "Invalid parent task" });
+      // A new subtask starts with its parent's assignees unless others are given (change them on the subtask afterwards).
+      if (b.assigneeIds === undefined) {
+        const { results } = await c.env.DB.prepare("SELECT user_id FROM task_assignees WHERE task_id = ?").bind(b.parentId).all<{ user_id: string }>();
+        inherited = results.map((r) => r.user_id);
+      }
     }
-    const assignees = [...new Set(b.assigneeIds ?? [])];
+    const assignees = [...new Set(b.assigneeIds ?? inherited)];
     await validateAssignees(c, l.workspace_id, assignees);
     const tagIds = [...new Set(b.tagIds ?? [])];
     await validateTags(c, l.workspace_id, tagIds);
