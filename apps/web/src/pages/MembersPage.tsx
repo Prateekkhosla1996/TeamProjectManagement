@@ -302,7 +302,7 @@ export default function MembersPage() {
           <div className="space-y-4 text-sm">
             <div>
               <p className="mb-2 text-on-surface-variant">
-                <strong className="font-medium text-on-surface">All tasks (CSV).</strong> One spreadsheet of every task: space, list, status, assignees, tags, dates and time tracked. Opens in Excel or Google Sheets. Archived spaces and lists are left out. To export one list, use the Export button on that list.
+                <strong className="font-medium text-on-surface">All tasks (CSV).</strong> One spreadsheet of every task: space, list, status, assignees, tags, dates and time tracked. Opens in Excel or Google Sheets. Archived spaces and lists are left out. Created and Completed times are in the workspace time zone. To export one list, use the Export button on that list.
               </p>
               <button className="btn-secondary" disabled={!!exporting} onClick={() => runExport("csv")}><Icon name="download" />
                 {exporting === "csv" ? "Preparing…" : "Export all tasks (CSV)"}

@@ -37,3 +37,21 @@ export const BACKUP_SECTIONS = [
 export type BackupSection = (typeof BACKUP_SECTIONS)[number];
 export const BACKUP_FORMAT = "team-pm-backup";
 export const BACKUP_VERSION = 1;
+
+/**
+ * A stored time ("2026-12-21 10:15:00" or "2026-12-21T10:15:00.000Z", both UTC) as "YYYY-MM-DD HH:mm" in the workspace's
+ * time zone, so exports show the day and time the team actually saw. Empty for no value; unparseable text is kept as it is.
+ */
+export function exportTime(value: string | null | undefined, timeZone: string): string {
+  if (!value) return "";
+  const at = new Date(value.includes("T") ? value : `${value.replace(" ", "T")}Z`);
+  if (Number.isNaN(at.getTime())) return value;
+  let parts: Intl.DateTimeFormatPart[];
+  try {
+    parts = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(at);
+  } catch {
+    parts = new Intl.DateTimeFormat("en-CA", { timeZone: "UTC", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(at);
+  }
+  const p = (t: string) => parts.find((x) => x.type === t)?.value ?? "";
+  return `${p("year")}-${p("month")}-${p("day")} ${p("hour")}:${p("minute")}`;
+}

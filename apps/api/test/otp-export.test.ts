@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { csvCell, exportFileName, parseCsv, toCsv, detectMapping, EXPORT_HEADERS } from "@team-pm/shared";
+import { csvCell, exportFileName, parseCsv, toCsv, detectMapping, EXPORT_HEADERS, exportTime } from "@team-pm/shared";
 import { buildCodeEmail, hashCode, maskEmail, newChallengeId, newCode, safeEqual } from "../src/otp";
 
 describe("CSV export", () => {
@@ -83,5 +83,18 @@ describe("one-time codes", () => {
     expect(m.html).not.toContain("<b>Eve</b>");
     expect(m.text).toContain("sign in to Team PM");
     expect(buildCodeEmail({ recipientName: "A", code: "000000", minutes: 10, purpose: "register" }).text).toContain("finish creating your Team PM account");
+  });
+});
+
+describe("exportTime", () => {
+  it("shows both stored formats in the workspace time zone, the same way", () => {
+    expect(exportTime("2026-12-21 20:00:00", "Asia/Kolkata")).toBe("2026-12-22 01:30"); // after 6:30 pm IST is the next day
+    expect(exportTime("2026-12-21T20:00:00.000Z", "Asia/Kolkata")).toBe("2026-12-22 01:30");
+    expect(exportTime("2026-12-21 20:00:00", "America/New_York")).toBe("2026-12-21 15:00");
+  });
+  it("is empty for no value and falls back to UTC for a bad zone", () => {
+    expect(exportTime(null, "Asia/Kolkata")).toBe("");
+    expect(exportTime("2026-12-21 20:00:00", "Not/AZone")).toBe("2026-12-21 20:00");
+    expect(exportTime("garbage", "UTC")).toBe("garbage");
   });
 });

@@ -395,9 +395,11 @@ export interface Member { userId: string; name: string; email: string; role: Rol
 export interface Status { id: string; listId: string; name: string; category: StatusCategory; color: string; position: number }
 export interface ListInfo { id: string; spaceId: string; name: string; position: number; archived?: boolean }
 export interface ArchivedData {
-  spaces: { id: string; name: string; color: string; archivedAt: string; listCount: number }[];
-  lists: { id: string; name: string; spaceId: string; spaceName: string; archivedAt: string }[];
+  spaces: { id: string; name: string; color: string; archivedAt: string; listCount: number; taskCount: number }[];
+  lists: { id: string; name: string; spaceId: string; spaceName: string; archivedAt: string; taskCount: number }[];
 }
+/** What a permanent delete of archived items removed. */
+export interface PurgeResult { spaces: number; lists: number; tasks: number }
 export interface SpaceNode { id: string; name: string; color: string; position: number; lists: ListInfo[] }
 export interface ChecklistItem { id: string; taskId: string; text: string; done: boolean; position: number }
 export interface Task {

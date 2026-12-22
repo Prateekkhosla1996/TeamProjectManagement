@@ -1,9 +1,9 @@
 // Sign-up, sign-in, emailed codes, password reset, the sign-in check for everything after it, and the signed-in person's account.
 // Split out of index.ts; see index.ts for the order the parts are registered in.
-import { now, uid, seedStatuses, rateLimit, clientIp, parse, one, param, need, logActivity } from "../core";
+import { wsTimezone, now, uid, seedStatuses, rateLimit, clientIp, parse, one, param, need, logActivity } from "../core";
 import type { Env, AppCtx, App } from "../core";
 import { runLocalDaily } from "../jobs";
-import { parseAllowedDomains, emailDomainAllowed, domainPolicyMessage, OTP_TTL_MINUTES, registerSchema, verifyCodeSchema, resendCodeSchema, loginSchema, forgotSchema, resetSchema, onboardingSchema, emailPrefsSchema, EXPORT_HEADERS, toCsv, exportFileName, BACKUP_SECTIONS, BACKUP_FORMAT, BACKUP_VERSION, changePasswordSchema } from "@team-pm/shared";
+import { parseAllowedDomains, emailDomainAllowed, domainPolicyMessage, OTP_TTL_MINUTES, registerSchema, verifyCodeSchema, resendCodeSchema, loginSchema, forgotSchema, resetSchema, onboardingSchema, emailPrefsSchema, EXPORT_HEADERS, toCsv, exportFileName, exportTime, BACKUP_SECTIONS, BACKUP_FORMAT, BACKUP_VERSION, changePasswordSchema } from "@team-pm/shared";
 import type { Role, OtpChallenge, BackupSection, EmailMode } from "@team-pm/shared";
 import { HTTPException } from "hono/http-exception";
 import { emailConfigured, sendEmail, buildResetEmail } from "../email";
@@ -413,10 +413,11 @@ export function registerAuth(app: App) {
     ).bind(wid, MAX_EXPORT_ROWS + 1).all<any>();
     if (results.length > MAX_EXPORT_ROWS) throw new HTTPException(413, { message: `This workspace has more than ${MAX_EXPORT_ROWS.toLocaleString("en-US")} tasks. Export one list at a time instead.` });
     const rows = [["Space", "List", ...EXPORT_HEADERS] as (string | number | null)[]];
+    const tz = await wsTimezone(c.env, wid); // Created and Completed in the team's own time zone
     for (const r of results) {
       rows.push([
         r.space_name, r.list_name, r.id, r.title, r.description, r.status_name, r.priority, r.assignees, r.tag_names,
-        r.start_date, r.due_date, r.parent_id, r.estimate_min, Math.round(r.tracked_sec / 60), r.created_at, r.completed_at, r.assigned_by_name ?? "",
+        r.start_date, r.due_date, r.parent_id, r.estimate_min, Math.round(r.tracked_sec / 60), exportTime(r.created_at, tz), exportTime(r.completed_at, tz), r.assigned_by_name ?? "",
       ]);
     }
     await logActivity(c, wid, "workspace", wid, "exported", { tasks: results.length }).run();

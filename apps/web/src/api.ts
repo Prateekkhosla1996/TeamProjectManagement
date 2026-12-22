@@ -1,4 +1,4 @@
-import type { OtpChallenge, InviteInfo, ImportResult, ImportRow, ArchivedData, Attachment, EmailMode, MeResponse, MyTasksResponse, OnboardingProgress, OnboardingState, ActivityItem, DashboardData, DocFull, DocSummary, TemplateInfo, TimeEntry, ViewConfig, Comment, ListDetail, Member, NotificationItem, SearchResult, SpaceNode, Tag, Task, TaskDetail, User, Workspace, AddMemberResult, InvitePreview } from "@team-pm/shared";
+import type { OtpChallenge, InviteInfo, ImportResult, ImportRow, ArchivedData, PurgeResult, Attachment, EmailMode, MeResponse, MyTasksResponse, OnboardingProgress, OnboardingState, ActivityItem, DashboardData, DocFull, DocSummary, TemplateInfo, TimeEntry, ViewConfig, Comment, ListDetail, Member, NotificationItem, SearchResult, SpaceNode, Tag, Task, TaskDetail, User, Workspace, AddMemberResult, InvitePreview } from "@team-pm/shared";
 
 const TOKEN_KEY = "teampm.token";
 export const getToken = () => localStorage.getItem(TOKEN_KEY);
@@ -85,6 +85,10 @@ export const api = {
   setEmailMode: (mode: EmailMode) => req<{ mode: EmailMode; available: boolean }>("PUT", "/me/email", { mode }),
   tree: (wid: string) => req<{ spaces: SpaceNode[] }>("GET", `/workspaces/${wid}/tree`),
   archived: (wid: string) => req<ArchivedData>("GET", `/workspaces/${wid}/archived`),
+  listSubtasks: (listId: string) => req<{ tasks: Task[]; values: Record<string, Record<string, string>> }>("GET", `/lists/${listId}/subtasks`),
+  deleteArchived: (wid: string) => req<PurgeResult>("DELETE", `/workspaces/${wid}/archived`),
+  deleteSpace: (id: string) => req<PurgeResult>("DELETE", `/spaces/${id}`),
+  deleteList: (id: string) => req<PurgeResult>("DELETE", `/lists/${id}`),
   members: (wid: string) => req<{ members: Member[] }>("GET", `/workspaces/${wid}/members`),
   setMemberRole: (wid: string, uid: string, role: string) => req("PATCH", `/workspaces/${wid}/members/${uid}`, { role }),
   removeMember: (wid: string, uid: string) => req("DELETE", `/workspaces/${wid}/members/${uid}`),

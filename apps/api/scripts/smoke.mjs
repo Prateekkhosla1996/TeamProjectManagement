@@ -1330,6 +1330,20 @@ check("commas, quotes and line breaks survive", ex.text.includes(`"Comma, ""quot
   const head = ex.text.slice(1).split("\r\n")[0].split(",");
   const line = ex.text.split("\r\n").find((l) => l.includes(`asked-export ${run}`)) ?? "";
   check("the Assigned by column is filled in", head.at(-1) === "Assigned by" && line.endsWith(`,${me.name}`), `${head.at(-1)} | ${line.slice(-60)}`); }
+{ // Created and Completed: one format, in the workspace time zone
+  ex = await csvRes(owner);
+  const lines = ex.text.slice(1).split("\r\n").filter(Boolean);
+  const head = lines[0].split(","), ci = head.indexOf("Created");
+  const created = lines.slice(1).map((l) => l.split(",")[ci + (l.split(",").length - head.length)]).filter(Boolean);
+  check("Created is written as YYYY-MM-DD HH:mm", lines.length > 2 && /\d{4}-\d{2}-\d{2} \d{2}:\d{2},/.test(lines.slice(1).join("\n")) && !/\d{2}:\d{2}:\d{2}\.\d{3}Z/.test(ex.text), created.slice(0, 2).join(" | ")); }
+{ // the list export's subtasks
+  const p1 = (await call("POST", `/lists/${exList}/tasks`, owner, { title: `parent ${run}` })).data.task;
+  await call("POST", `/lists/${exList}/tasks`, owner, { title: `child ${run}`, parentId: p1.id });
+  r = await call("GET", `/lists/${exList}/subtasks`, owner);
+  check("a list's subtasks can be loaded for its export", r.status === 200 && r.data.tasks.some((t) => t.title === `child ${run}` && t.parentId === p1.id), JSON.stringify(r.data).slice(0, 160));
+  check("an outsider cannot load them (404)", (await call("GET", `/lists/${exList}/subtasks`, outsider)).status === 404);
+  check("the workspace export includes subtasks too", (await csvRes(owner)).text.includes(`child ${run}`));
+}
 const freshInv = (await call("POST", `/workspaces/${wid}/invites`, owner, { role: "member" })).data.token;
 const freshMember = (await callO("POST", "/auth/register", { email: `expm${run}@test.dev`, name: "Exp Member", password: "password123", inviteToken: freshInv }, `${otpIp}-m1`, { "X-Test-Otp": "0" })).data.token;
 check("a member cannot export the whole workspace (403)", (await csvRes(freshMember)).status === 403);
@@ -1421,6 +1435,48 @@ check("an admin can remove a name-only person", (await call("DELETE", `/workspac
 const npGone = (await call("GET", `/tasks/${npTask.id}`, owner)).data.task;
 check("removing takes them off their tasks", !npGone.assigneeIds.includes(np2.userId));
 check("and clears Assigned by", npGone.assignedById === null && npGone.assignedByName === null, JSON.stringify([npGone.assignedById, npGone.assignedByName]));
+
+// ---------- deleting archived items for good (owner only) ----------
+console.log("\n-- permanent delete of archived items --");
+{
+  const sp = (await call("POST", `/workspaces/${wid}/spaces`, owner, { name: `Purge space ${run}` })).data;
+  const la = (await call("POST", `/spaces/${sp.id}/lists`, owner, { name: "Purge A" })).data;
+  const lb = (await call("POST", `/spaces/${sp.id}/lists`, owner, { name: "Purge B" })).data;
+  const keep = (await call("POST", `/spaces/${general.id}/lists`, owner, { name: `Keep ${run}` })).data;
+  const ta = (await call("POST", `/lists/${la.id}/tasks`, owner, { title: "in A" })).data.task;
+  await call("POST", `/lists/${la.id}/tasks`, owner, { title: "sub of A", parentId: ta.id });
+  await call("POST", `/tasks/${ta.id}/comments`, owner, { body: "a comment" });
+  const tk = (await call("POST", `/lists/${keep.id}/tasks`, owner, { title: "kept" })).data.task;
+  await call("POST", `/tasks/${tk.id}/dependencies`, owner, { blockedById: ta.id });
+
+  check("a list that is not archived cannot be deleted (409)", (await call("DELETE", `/lists/${la.id}`, owner)).status === 409);
+  check("a space that is not archived cannot be deleted (409)", (await call("DELETE", `/spaces/${sp.id}`, owner)).status === 409);
+  await call("PATCH", `/lists/${la.id}`, owner, { archived: true });
+  let arch = (await call("GET", `/workspaces/${wid}/archived`, owner)).data;
+  check("the Archived page shows how many tasks each item holds", arch.lists.find((l) => l.id === la.id)?.taskCount === 2, JSON.stringify(arch.lists.find((l) => l.id === la.id)));
+  check("an admin cannot delete permanently (403)", (await call("DELETE", `/lists/${la.id}`, invAdmin.token)).status === 403);
+  check("a member cannot (403)", (await call("DELETE", `/lists/${la.id}`, m2)).status === 403);
+  check("an outsider gets a 404", (await call("DELETE", `/lists/${la.id}`, outsider)).status === 404);
+  check("an admin cannot empty the archive (403)", (await call("DELETE", `/workspaces/${wid}/archived`, invAdmin.token)).status === 403);
+  r = await call("DELETE", `/lists/${la.id}`, owner);
+  check("the owner deletes an archived list, and is told what went", r.status === 200 && r.data.lists === 1 && r.data.tasks === 2, JSON.stringify(r.data));
+  check("its tasks are gone", (await call("GET", `/tasks/${ta.id}`, owner)).status === 404);
+  check("the list is gone", (await call("GET", `/lists/${la.id}`, owner)).status === 404);
+  const kept = (await call("GET", `/tasks/${tk.id}`, owner)).data;
+  check("a task elsewhere that depended on it is kept, without the link", kept?.task?.id === tk.id && !(kept.blockedBy ?? []).length, JSON.stringify(kept?.blockedBy));
+  check("the other list in that space is untouched", (await call("GET", `/lists/${lb.id}`, owner)).status === 200);
+
+  await call("PATCH", `/spaces/${sp.id}`, owner, { archived: true });
+  await call("PATCH", `/lists/${keep.id}`, owner, { archived: true });
+  r = await call("DELETE", `/workspaces/${wid}/archived`, owner);
+  check("the owner can delete everything archived at once", r.status === 200 && r.data.spaces >= 1 && r.data.lists >= 2, JSON.stringify(r.data));
+  arch = (await call("GET", `/workspaces/${wid}/archived`, owner)).data;
+  check("the archive is then empty", arch.spaces.length === 0 && arch.lists.length === 0, JSON.stringify(arch).slice(0, 200));
+  check("the space and its lists are gone", (await call("GET", `/lists/${lb.id}`, owner)).status === 404 && (await call("GET", `/tasks/${tk.id}`, owner)).status === 404);
+  check("active spaces are untouched", (await call("GET", `/workspaces/${wid}/tree`, owner)).data.spaces.some((x) => x.id === general.id));
+  r = await call("DELETE", `/workspaces/${wid}/archived`, owner);
+  check("emptying an empty archive is harmless", r.status === 200 && r.data.lists === 0 && r.data.spaces === 0);
+}
 
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nAll checks passed");
 process.exit(failures ? 1 : 0);

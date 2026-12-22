@@ -48,7 +48,7 @@ export default function ListPage() {
   const [showTags, setShowTags] = useState(false);
   const [showImport, setShowImport] = useState(false);
   const [filter, setFilter] = useState<ViewConfig>(EMPTY_FILTER);
-  const { user } = useAuth();
+  const { user, workspaces } = useAuth();
   const [error, setError] = useState("");
   const addRef = useRef<HTMLInputElement>(null);
   const taskId = params.get("task");
@@ -177,9 +177,13 @@ export default function ListPage() {
               canEdit && { label: "Import CSV…", icon: <Icon name="upload" />, onClick: () => setShowImport(true) },
               role !== "guest" && { label: "Export CSV", icon: <Icon name="download" />, disabled: !filtered.length,
                 title: `Download the ${filtered.length} task${filtered.length === 1 ? "" : "s"} shown here as a CSV file`,
-                onClick: () => {
-                  downloadBlob(new Blob([listToCsv(d, filtered, memberName, new Map(tags.map((t) => [t.id, t.name])))], { type: "text/csv;charset=utf-8" }), listFileName(d.list.name));
-                  if (d.truncated) setError(`Only the first ${d.tasks.length} of ${d.total} tasks are in this list view, so the file has those.`);
+                onClick: async () => {
+                  // Subtasks are not loaded in the list view, so fetch them; each one follows its parent in the file.
+                  let subs;
+                  try { subs = await api.listSubtasks(d.list.id); } catch (e) { setError(`Export failed: ${(e as Error).message}`); return; }
+                  const tz = workspaces.find((w) => w.id === wid)?.timezone ?? "UTC";
+                  downloadBlob(new Blob([listToCsv(d, filtered, memberName, new Map(tags.map((t) => [t.id, t.name])), tz, subs)], { type: "text/csv;charset=utf-8" }), listFileName(d.list.name));
+                  if (d.truncated) setError(`Only the first ${d.tasks.length} of ${d.total} tasks are in this list view, so the file has those and their subtasks.`);
                 } },
               isAdmin && { label: "Statuses", icon: <Icon name="flag" />, onClick: () => setShowStatuses(true) },
               isAdmin && { label: "Custom fields", icon: <Icon name="tune" />, onClick: () => setShowFields(true) },
