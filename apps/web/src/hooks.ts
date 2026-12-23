@@ -20,9 +20,14 @@ export function useMediaQuery(query: string): boolean {
 /** Below Tailwind's "md" breakpoint: the layout where the sidebar becomes a slide-out menu. */
 export const useIsPhone = () => useMediaQuery("(max-width: 767px)");
 
-/** The workspace's tags, plus a lookup by id. */
-export function useTags(wid: string) {
-  const q = useQuery({ queryKey: ["tags", wid], queryFn: () => api.tags(wid), enabled: !!wid });
+/** The workspace's tags, plus a lookup by id. Counting the tasks under each tag is slow, so only ask for it where it is shown. */
+export function useTags(wid: string, withCounts = false) {
+  const q = useQuery({
+    queryKey: withCounts ? ["tags", wid, "counts"] : ["tags", wid],
+    queryFn: () => api.tags(wid, withCounts),
+    enabled: !!wid,
+    ...(withCounts ? { staleTime: 0 } : {}),
+  });
   const tags: Tag[] = q.data?.tags ?? [];
   const byId = useMemo(() => new Map(tags.map((t) => [t.id, t])), [q.data]); // eslint-disable-line react-hooks/exhaustive-deps
   return { tags, byId, loading: q.isLoading };

@@ -104,7 +104,7 @@ export function registerComments(app: App) {
        JOIN lists nl ON nl.id = t.list_id JOIN spaces nsp ON nsp.id = nl.space_id
        WHERE n.user_id = ? AND n.workspace_id = ?${nScope} ORDER BY n.created_at DESC, n.rowid DESC LIMIT 50`,
       ).bind(me, wid),
-      c.env.DB.prepare(`SELECT count(*) AS n FROM notifications n JOIN tasks t ON t.id = n.task_id WHERE n.user_id = ? AND n.workspace_id = ? AND n.read_at IS NULL${nScope}`).bind(me, wid),
+      c.env.DB.prepare(`SELECT count(*) AS n FROM notifications n${role === "guest" ? " JOIN tasks t ON t.id = n.task_id" : ""} WHERE n.user_id = ? AND n.workspace_id = ? AND n.read_at IS NULL${nScope}`).bind(me, wid),
     ]);
     return c.json({
       unread: (unread.results[0] as any).n as number,

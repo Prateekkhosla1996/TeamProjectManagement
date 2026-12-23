@@ -62,7 +62,7 @@ export function TagField({ wid, tagIds, canEdit, onSet, onManage }: { wid: strin
 
 /** Rename, recolour and (admins) delete the workspace's tags. */
 export function TagsManager({ wid, isAdmin, onClose, onChange }: { wid: string; isAdmin: boolean; onClose: () => void; onChange: () => void }) {
-  const { tags, loading } = useTags(wid);
+  const { tags, loading } = useTags(wid, true);
   const qc = useQueryClient();
   const [error, setError] = useState("");
   const [drafts, setDrafts] = useState<Record<string, string>>({});

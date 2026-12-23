@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { getToken } from "./api";
+import { createRefreshQueue } from "./refreshQueue";
 
 export type LiveStatus = "connecting" | "live" | "offline";
 type Group = "content" | "tree" | "members" | "docs" | "inbox" | "tags";
@@ -16,6 +17,11 @@ const QUERY_KEYS: Record<Group, string[]> = {
   docs: ["docs", "doc"],
 };
 const ALL: Group[] = ["content", "tree", "members", "docs", "inbox", "tags"];
+const LIVE_KEYS = new Set(Object.values(QUERY_KEYS).flat());
+/** Queries kept current by live updates, so they need no reload just because the tab was opened again. */
+export const isLiveQuery = (key: readonly unknown[]) => LIVE_KEYS.has(String(key[0]));
+/** Opening the tab again reloads everything at most this often, for the few changes no hint is sent for (such as reminders). */
+const FULL_REFRESH_MS = 5 * 60_000;
 const PING_EVERY_MS = 25_000;
 const PONG_WITHIN_MS = 10_000;
 const FALLBACK_POLL_MS = 30_000;
@@ -39,23 +45,26 @@ export function useLiveUpdates(workspaceId: string | undefined, enabled: boolean
     let ping: ReturnType<typeof setInterval> | undefined;
     let pong: ReturnType<typeof setTimeout> | undefined;
     let fallback: ReturnType<typeof setInterval> | undefined;
-    let flush: ReturnType<typeof setTimeout> | undefined;
-    const pending = new Set<Group>();
+    let lastFull = Date.now(); // the page has just loaded everything
 
-    // Several changes arrive in bursts; refresh once per burst.
-    const refresh = (groups: Group[]) => {
-      groups.forEach((g) => pending.add(g));
-      if (flush) return;
-      flush = setTimeout(() => {
-        flush = undefined;
-        const keys = new Set<string>();
-        pending.forEach((g) => QUERY_KEYS[g].forEach((k) => keys.add(k)));
-        pending.clear();
-        keys.forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
-      }, 300);
-    };
+    // Changes arrive in bursts: refresh once per burst, and not at all while nobody is looking at this tab.
+    const queue = createRefreshQueue<Group>({
+      isVisible: () => document.visibilityState === "visible",
+      run: (groups) => {
+        if (ALL.every((g) => groups.includes(g))) lastFull = Date.now();
+        new Set(groups.flatMap((g) => QUERY_KEYS[g])).forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
+      },
+    });
+    const refresh = queue.add;
     const clearBeat = () => { clearInterval(ping); clearTimeout(pong); ping = undefined; pong = undefined; };
     const stopFallback = () => { clearInterval(fallback); fallback = undefined; };
+
+    const beat = (socket: WebSocket) => {
+      if (socket.readyState !== WebSocket.OPEN) return;
+      socket.send("ping");
+      clearTimeout(pong);
+      pong = setTimeout(() => socket.close(), PONG_WITHIN_MS); // no answer: assume the connection is dead
+    };
 
     const connect = () => {
       const token = getToken();
@@ -71,12 +80,7 @@ export function useLiveUpdates(workspaceId: string | undefined, enabled: boolean
         if (everConnected) refresh(ALL); // catch up on anything missed while disconnected
         everConnected = true;
         clearBeat();
-        ping = setInterval(() => {
-          if (socket.readyState !== WebSocket.OPEN) return;
-          socket.send("ping");
-          clearTimeout(pong);
-          pong = setTimeout(() => socket.close(), PONG_WITHIN_MS); // no answer: assume the connection is dead
-        }, PING_EVERY_MS);
+        ping = setInterval(() => beat(socket), PING_EVERY_MS);
       };
       socket.onmessage = (e) => {
         if (e.data === "pong") { clearTimeout(pong); return; }
@@ -97,10 +101,14 @@ export function useLiveUpdates(workspaceId: string | undefined, enabled: boolean
       };
     };
 
-    // Background tabs are throttled, so catch up and reconnect as soon as the tab is visible again.
+    // The tab is visible again: load what changed meanwhile. Everything is reloaded only if hints may have been missed
+    // (not connected) or it has been a while. A connection that died unnoticed (sleep) fails the ping and catches up on reconnect.
     const onVisible = () => {
       if (document.visibilityState !== "visible" || stopped) return;
-      refresh(ALL);
+      const connected = ws?.readyState === WebSocket.OPEN;
+      if (!connected || Date.now() - lastFull > FULL_REFRESH_MS) refresh(ALL);
+      queue.flush();
+      if (connected) beat(ws!);
       if (!ws || ws.readyState === WebSocket.CLOSED) { clearTimeout(retry); attempt = 0; connect(); }
     };
     document.addEventListener("visibilitychange", onVisible);
@@ -111,9 +119,11 @@ export function useLiveUpdates(workspaceId: string | undefined, enabled: boolean
       stopped = true;
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("online", onVisible);
-      clearTimeout(retry); clearTimeout(flush); clearBeat(); stopFallback();
+      clearTimeout(retry); queue.stop(); clearBeat(); stopFallback();
       const s = ws; ws = null;
       if (s) { s.onclose = null; s.onerror = null; s.onmessage = null; try { s.close(); } catch { /* already closed */ } }
+      // Nothing keeps this workspace's data current from here on, so it must reload the next time it is shown.
+      LIVE_KEYS.forEach((k) => qc.invalidateQueries({ queryKey: [k], refetchType: "none" }));
     };
   }, [workspaceId, enabled, qc]);
 

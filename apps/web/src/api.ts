@@ -160,7 +160,7 @@ export const api = {
   createView: (listId: string, b: { name: string; config: ViewConfig; shared: boolean }) => req<{ id: string }>("POST", `/lists/${listId}/views`, b),
   deleteView: (id: string) => req("DELETE", `/views/${id}`),
   importTasks: (listId: string, rows: ImportRow[]) => req<ImportResult>("POST", `/lists/${listId}/import`, { rows }),
-  tags: (wid: string) => req<{ tags: Tag[] }>("GET", `/workspaces/${wid}/tags`),
+  tags: (wid: string, withCounts = false) => req<{ tags: Tag[] }>("GET", `/workspaces/${wid}/tags${withCounts ? "" : "?counts=0"}`),
   createTag: (wid: string, b: { name: string; color?: string }) => req<{ tag: Tag }>("POST", `/workspaces/${wid}/tags`, b),
   patchTag: (id: string, b: { name?: string; color?: string }) => req("PATCH", `/tags/${id}`, b),
   deleteTag: (id: string) => req("DELETE", `/tags/${id}`),

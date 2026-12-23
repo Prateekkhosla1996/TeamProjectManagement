@@ -46,8 +46,10 @@ export function registerTasks(app: App) {
     const scope = role === "guest"
       ? "AND EXISTS (SELECT 1 FROM task_tags tt JOIN tasks t ON t.id = tt.task_id JOIN lists l ON l.id = t.list_id JOIN guest_spaces gs ON gs.space_id = l.space_id AND gs.user_id = ?2 WHERE tt.tag_id = g.id)"
       : "";
+    // Counting reads every tagged task, so screens that only need names and colours ask for ?counts=0.
+    const counts = c.req.query("counts") === "0" ? "NULL" : "(SELECT count(*) FROM task_tags WHERE tag_id = g.id)";
     const { results } = await c.env.DB.prepare(
-      `SELECT g.id, g.name, g.color, (SELECT count(*) FROM task_tags WHERE tag_id = g.id) AS task_count FROM tags g WHERE g.workspace_id = ?1 ${scope} ORDER BY g.name`,
+      `SELECT g.id, g.name, g.color, ${counts} AS task_count FROM tags g WHERE g.workspace_id = ?1 ${scope} ORDER BY g.name`,
     ).bind(...(role === "guest" ? [wid, c.get("userId")] : [wid])).all();
     return c.json({ tags: results.map(tagOut) });
   });
@@ -433,7 +435,8 @@ export function registerTasks(app: App) {
     const sids = [...new Set([...tasks, ...completed].map((x) => x.statusId))];
     const statusNames: Record<string, string> = {};
     if (sids.length) {
-      const { results: ss } = await c.env.DB.prepare(`SELECT s.id, s.name FROM statuses s JOIN lists l ON l.id = s.list_id WHERE l.workspace_id = ? AND s.id IN (${sids.map(() => "?").join(",")})`).bind(wid, ...sids).all<{ id: string; name: string }>();
+      // CROSS JOIN fixes the order: look up these statuses by id, rather than reading every status in the workspace.
+      const { results: ss } = await c.env.DB.prepare(`SELECT s.id, s.name FROM statuses s CROSS JOIN lists l ON l.id = s.list_id WHERE l.workspace_id = ? AND s.id IN (${sids.map(() => "?").join(",")})`).bind(wid, ...sids).all<{ id: string; name: string }>();
       for (const x of ss) statusNames[x.id] = x.name;
     }
     return c.json({ tasks, completed, listNames, statusNames, truncated });
