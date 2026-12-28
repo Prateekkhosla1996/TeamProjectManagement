@@ -18,16 +18,9 @@ import { useAuth } from "../auth";
 import Board from "../components/Board";
 import { api } from "../api";
 import { AvatarStack, DueDate, EmptyState, Icon, LoadError, PriorityChip, SkeletonRows, SpaceTile, StatusBar, StatusChip, StatusSelect, TagChips, colorVar, dueLabel, isOverdue, spaceOfList, useRole } from "../components/shared";
-import type { IconName } from "../icons";
 import Menu from "../components/Menu";
+import ViewTabs, { VIEWS, type ViewName } from "../components/ViewTabs";
 
-const VIEWS: { id: "list" | "board" | "table" | "calendar" | "timeline"; label: string; icon: IconName }[] = [
-  { id: "list", label: "List", icon: "format_list_bulleted" },
-  { id: "board", label: "Board", icon: "view_kanban" },
-  { id: "table", label: "Table", icon: "table_chart" },
-  { id: "calendar", label: "Calendar", icon: "calendar_today" },
-  { id: "timeline", label: "Timeline", icon: "timeline" },
-];
 import TaskPanel from "../components/TaskPanel";
 import StatusEditor from "../components/StatusEditor";
 
@@ -53,7 +46,6 @@ export default function ListPage() {
   const addRef = useRef<HTMLInputElement>(null);
   const taskId = params.get("task");
   const viewParam = params.get("view");
-  type ViewName = "list" | "board" | "table" | "calendar" | "timeline";
   const view: ViewName = viewParam === "board" || viewParam === "table" || viewParam === "calendar" || viewParam === "timeline" ? viewParam : "list";
   const openTask = (id: string | null) =>
     setParams((p) => { const n = new URLSearchParams(p); if (id) n.set("task", id); else n.delete("task"); return n; });
@@ -223,16 +215,7 @@ export default function ListPage() {
           )}
         </header>
         <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1 sm:px-6">
-          <div className="-mx-1 max-w-full overflow-x-auto px-1">
-            <div className="inline-flex items-center gap-0.5 rounded-full bg-surface-container p-0.5" role="tablist" aria-label="View">
-              {VIEWS.map((v) => (
-                <button key={v.id} role="tab" aria-selected={view === v.id} onClick={() => setView(v.id)}
-                  className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium transition-colors duration-100 pointer-coarse:min-h-10 ${view === v.id ? "bg-surface-container-lowest font-semibold text-on-surface shadow-sm [&>svg]:text-primary" : "text-on-surface-variant hover:text-on-surface"}`}>
-                  <Icon name={v.icon} size={14} />{v.label}
-                </button>
-              ))}
-            </div>
-          </div>
+          <ViewTabs views={VIEWS} value={view} onChange={setView} />
           {view === "list" && (
             <label className="pill relative cursor-pointer">
               <Icon name="workspaces" size={14} />

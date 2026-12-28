@@ -127,6 +127,8 @@ check("my-tasks empty for owner", r.data.tasks.length === 0);
 check("my-tasks also returns recently completed tasks and list names", Array.isArray(r.data.completed) && typeof r.data.listNames === "object");
 r = await call("GET", `/workspaces/${wid}/my-tasks`, member);
 check("my-tasks names the list of each task", r.data.listNames[t1.listId] !== undefined, JSON.stringify(r.data.listNames));
+check("my-tasks returns every status of those lists, for the board", r.data.tasks.every((t) => r.data.statuses.some((x) => x.id === t.statusId && x.listId === t.listId)) && r.data.statuses.some((x) => x.listId === t1.listId && x.category === "done"));
+check("my-tasks only returns statuses of the lists it names", r.data.statuses.every((x) => r.data.listNames[x.listId] !== undefined));
 
 // move between lists
 r = await call("PATCH", `/tasks/${t1.id}`, member, { listId: list0.id });

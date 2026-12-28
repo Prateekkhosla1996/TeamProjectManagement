@@ -1,6 +1,6 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { PRIORITIES, type CustomField, type Priority, type Status, type Tag, type Task, formatDuration } from "@team-pm/shared";
-import { AvatarStack, DueDate, Icon, PriorityChip, StatusChip, StatusSelect, TagChips, formatDate } from "./shared";
+import { AvatarStack, DueDate, Icon, PriorityChip, StatusChip, StatusSelect, SpaceTile, TagChips, formatDate, type PlaceOf } from "./shared";
 
 interface Props {
   tasks: Task[];
@@ -11,22 +11,27 @@ interface Props {
   values: Record<string, Record<string, string>>;
   canEdit: boolean;
   activeId: string | null;
-  selected: Set<string>;
-  onToggle: (id: string) => void;
-  onToggleAll: (ids: string[], on: boolean) => void;
+  /** Tick boxes for changing several tasks at once; leave these out to have none. */
+  selected?: Set<string>;
+  onToggle?: (id: string) => void;
+  onToggleAll?: (ids: string[], on: boolean) => void;
   onOpen: (id: string) => void;
   onStatus: (taskId: string, statusId: string) => void;
   onPriority: (taskId: string, priority: Priority) => void;
-  onAdd: (title: string) => void;
+  onAdd?: (title: string) => void;
+  /** For tables that mix lists: adds Space and List columns, and limits each task to its own list's statuses. */
+  placeOf?: PlaceOf;
+  statusesFor?: (t: Task) => Status[];
   /** Identifies the list, so each list remembers its own column choice. */
   storageKey: string;
 }
 
-type SortKey = "title" | "status" | "priority" | "assignee" | "due" | "created" | "tracked" | `f:${string}`;
+type SortKey = "title" | "status" | "priority" | "assignee" | "due" | "created" | "tracked" | "space" | "list" | `f:${string}`;
 interface Sort { key: SortKey; dir: 1 | -1 }
 
 const cmp = (a: string | number, b: string | number) => (typeof a === "number" && typeof b === "number" ? a - b : String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: "base" }));
 
+const PLACE_COLUMNS = [{ id: "space", label: "Space" }, { id: "list", label: "List" }];
 /** Columns people can switch off. The task title is always shown. */
 const BUILT_IN_COLUMNS: { id: string; label: string }[] = [
   { id: "status", label: "Status" }, { id: "priority", label: "Priority" }, { id: "assignee", label: "Assignee" },
@@ -46,7 +51,8 @@ export default function TableView(p: Props) {
   // Which columns are hidden is remembered per list, on this device.
   const [hidden, setHidden] = useState<Set<string>>(() => loadHidden(p.storageKey));
   const show = (id: string) => !hidden.has(id);
-  const columns = useMemo(() => [...BUILT_IN_COLUMNS, ...p.fields.map((f) => ({ id: `f:${f.id}`, label: f.name }))], [p.fields]);
+  const columns = useMemo(() => [...BUILT_IN_COLUMNS.slice(0, 4), ...(p.placeOf ? PLACE_COLUMNS : []), ...BUILT_IN_COLUMNS.slice(4), ...p.fields.map((f) => ({ id: `f:${f.id}`, label: f.name }))], [p.fields, !!p.placeOf]); // eslint-disable-line react-hooks/exhaustive-deps
+  const ticks = p.canEdit && !!p.selected;
   const visibleCount = columns.filter((c) => !hidden.has(c.id)).length;
   const hiddenCount = columns.length - visibleCount;
   const setColumn = (id: string, on: boolean) => {
@@ -76,6 +82,8 @@ export default function TableView(p: Props) {
         case "due": return t.dueDate;
         case "created": return t.createdAt;
         case "tracked": return t.trackedSec || null;
+        case "space": return p.placeOf?.(t).space?.name ?? null;
+        case "list": return p.placeOf?.(t).list || null;
         default: {
           const f = p.fields.find((x) => `f:${x.id}` === sort.key);
           const v = p.values[t.id]?.[sort.key.slice(2)];
@@ -91,7 +99,7 @@ export default function TableView(p: Props) {
       if (kb === null) return -1;
       return cmp(ka, kb) * sort.dir || a.position - b.position;
     });
-  }, [p.tasks, p.values, p.fields, p.names, sort, statusIdx]);
+  }, [p.tasks, p.values, p.fields, p.names, p.placeOf, sort, statusIdx]);
 
   const toggleSort = (key: SortKey) =>
     setSort((s) => (s?.key !== key ? { key, dir: 1 } : s.dir === 1 ? { key, dir: -1 } : null)); // third click clears the sort
@@ -108,7 +116,7 @@ export default function TableView(p: Props) {
     </th>
   );
 
-  const allSelected = rows.length > 0 && rows.every((t) => p.selected.has(t.id));
+  const allSelected = rows.length > 0 && rows.every((t) => p.selected?.has(t.id));
   const fieldText = (f: CustomField, v: string | undefined) => {
     if (v === undefined || v === "") return "";
     if (f.type === "checkbox") return v === "true" ? "✓" : "";
@@ -139,12 +147,14 @@ export default function TableView(p: Props) {
         <table className="w-full border-collapse text-sm" style={{ minWidth: `${14 + visibleCount * 7}rem` }} aria-label="Tasks table">
           <thead>
             <tr>
-              {p.canEdit && <th scope="col" className="w-10 border-b border-slate-200 bg-slate-50 px-3 py-2"><input type="checkbox" aria-label="Select all tasks" checked={allSelected} onChange={(e) => p.onToggleAll(rows.map((t) => t.id), e.target.checked)} /></th>}
+              {ticks && <th scope="col" className="w-10 border-b border-slate-200 bg-slate-50 px-3 py-2"><input type="checkbox" aria-label="Select all tasks" checked={allSelected} onChange={(e) => p.onToggleAll?.(rows.map((t) => t.id), e.target.checked)} /></th>}
               {th("title", "Task", "title", "sticky left-0 z-[1] min-w-[14rem]")}
               {show("status") && th("status", "Status", "status")}
               {show("priority") && th("priority", "Priority", "priority")}
               {show("assignee") && th("assignee", "Assignee", "assignee")}
               {show("due") && th("due", "Due", "due")}
+              {p.placeOf && show("space") && th("space", "Space", "space")}
+              {p.placeOf && show("list") && th("list", "List", "list")}
               {show("tags") && th("tags", "Tags")}
               {p.fields.filter((f) => show("f:" + f.id)).map((f) => th(f.id, f.name, `f:${f.id}`))}
               {show("created") && th("created", "Created", "created")}
@@ -152,12 +162,13 @@ export default function TableView(p: Props) {
             </tr>
           </thead>
           <tbody>
-            {rows.length === 0 && <tr><td colSpan={visibleCount + 1 + (p.canEdit ? 1 : 0)} className="px-4 py-6 text-center text-slate-400">No tasks match.</td></tr>}
+            {rows.length === 0 && <tr><td colSpan={visibleCount + 1 + (ticks ? 1 : 0)} className="px-4 py-6 text-center text-slate-400">No tasks match.</td></tr>}
             {rows.map((t) => {
               const st = statusById.get(t.statusId);
+              const place = p.placeOf?.(t);
               return (
                 <tr key={t.id} className={`border-b border-outline-variant last:border-0 ${p.activeId === t.id ? "bg-secondary-container" : "hover:bg-surface-container-low"}`}>
-                  {p.canEdit && <td className="px-3"><input type="checkbox" checked={p.selected.has(t.id)} onChange={() => p.onToggle(t.id)} aria-label={`Select ${t.title}`} /></td>}
+                  {ticks && <td className="px-3"><input type="checkbox" checked={!!p.selected?.has(t.id)} onChange={() => p.onToggle?.(t.id)} aria-label={`Select ${t.title}`} /></td>}
                   <td className={`sticky left-0 z-[1] max-w-[22rem] px-3 py-1.5 ${p.activeId === t.id ? "bg-secondary-container" : "bg-surface-container-lowest"}`}>
                     <button className="block max-w-full truncate text-left hover:underline pointer-coarse:py-2" title={t.title} onClick={() => p.onOpen(t.id)}>
                       <span className={t.completedAt ? "text-slate-400 line-through" : ""}>{t.title}</span>
@@ -168,7 +179,7 @@ export default function TableView(p: Props) {
                   {show("status") && (
                   <td className="px-3 py-1.5">
                     {p.canEdit
-                      ? <StatusSelect statuses={p.statuses} value={t.statusId} onChange={(v) => p.onStatus(t.id, v)} label={`Status of ${t.title}`} />
+                      ? <StatusSelect statuses={p.statusesFor?.(t) ?? p.statuses} value={t.statusId} onChange={(v) => p.onStatus(t.id, v)} label={`Status of ${t.title}`} />
                       : <StatusChip status={st} />}
                   </td>)}
                   {show("priority") && (
@@ -185,6 +196,8 @@ export default function TableView(p: Props) {
                     </div>
                   </td>)}
                   {show("due") && <td className="whitespace-nowrap px-3 py-2"><DueDate task={t} /></td>}
+                  {place && show("space") && <td className="px-3 py-1.5"><span className="flex max-w-[11rem] items-center gap-1.5 text-xs text-on-surface-variant">{place.space && <SpaceTile space={place.space} />}<span className="truncate">{place.space?.name}</span></span></td>}
+                  {place && show("list") && <td className="max-w-[11rem] truncate px-3 py-1.5 text-xs text-on-surface-variant" title={place.list}>{place.list}</td>}
                   {show("tags") && <td className="px-3 py-1.5"><TagChips ids={t.tagIds} byId={p.tagsById} max={2} /></td>}
                   {p.fields.filter((f) => show("f:" + f.id)).map((f) => <td key={f.id} className="max-w-[12rem] truncate px-3 py-1.5 text-xs text-slate-600" title={fieldText(f, p.values[t.id]?.[f.id])}>{fieldText(f, p.values[t.id]?.[f.id])}</td>)}
                   {show("created") && <td className="whitespace-nowrap px-3 py-1.5 text-xs text-slate-500">{formatDate(t.createdAt.slice(0, 10))}</td>}
@@ -194,8 +207,8 @@ export default function TableView(p: Props) {
             })}
           </tbody>
         </table>
-        {p.canEdit && (
-          <form className="border-t border-outline-variant" onSubmit={(e) => { e.preventDefault(); if (draft.trim()) { p.onAdd(draft.trim()); setDraft(""); } }}>
+        {p.canEdit && p.onAdd && (
+          <form className="border-t border-outline-variant" onSubmit={(e) => { e.preventDefault(); if (draft.trim()) { p.onAdd?.(draft.trim()); setDraft(""); } }}>
             <input className="w-full bg-transparent px-4 py-2 text-sm outline-none placeholder:text-slate-400 focus:bg-slate-50 pointer-coarse:min-h-11 pointer-coarse:text-base" placeholder="+ Add task" aria-label="Add a task to the table" value={draft} onChange={(e) => setDraft(e.target.value)} />
           </form>
         )}

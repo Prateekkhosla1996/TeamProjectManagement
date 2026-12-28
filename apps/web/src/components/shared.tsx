@@ -3,6 +3,7 @@ import { useOutletContext } from "react-router-dom";
 import type { Priority, Role, SpaceNode, Status, Tag, Task } from "@team-pm/shared";
 import { ICONS, type IconName } from "../icons";
 import { setThemePref, useTheme } from "../theme";
+import { localDay } from "../myTasks";
 
 /** A Material Symbols Outlined icon, drawn inline (decorative unless a label is given). */
 export function Icon({ name, size = 16, className = "", label }: { name: IconName; size?: number; className?: string; label?: string }) {
@@ -35,6 +36,9 @@ export function spaceColor(s: Pick<SpaceNode, "id" | "color">) {
 export function SpaceTile({ space, className = "h-5 w-5 rounded-md text-[11px]" }: { space: Pick<SpaceNode, "id" | "color" | "name">; className?: string }) {
   return <span className={`fill grid shrink-0 place-items-center font-semibold text-white uppercase ${className}`} style={colorVar(spaceColor(space))} aria-hidden="true">{[...space.name.trim()][0] ?? "?"}</span>;
 }
+
+/** Where a task lives, for views that mix lists. */
+export type PlaceOf = (t: Task) => { space?: SpaceNode; list: string };
 
 /** Finds the space a list belongs to. */
 export const spaceOfList = (spaces: SpaceNode[] | undefined, listId: string) => spaces?.find((s) => s.lists.some((l) => l.id === listId));
@@ -118,7 +122,7 @@ export function TagChips({ ids, byId, max = 3 }: { ids: string[]; byId: Map<stri
 }
 
 export function isOverdue(t: Pick<Task, "dueDate" | "completedAt">) {
-  return !!t.dueDate && !t.completedAt && t.dueDate < new Date().toISOString().slice(0, 10);
+  return !!t.dueDate && !t.completedAt && t.dueDate < localDay();
 }
 
 export function formatDate(d: string | null) {
@@ -127,7 +131,7 @@ export function formatDate(d: string | null) {
 }
 
 /** "3 days late", "Today", "Tomorrow", then the date. */
-export function dueLabel(due: string, today = new Date().toISOString().slice(0, 10)) {
+export function dueLabel(due: string, today = localDay()) {
   const days = Math.round((Date.parse(due) - Date.parse(today)) / 864e5);
   if (days < 0) return `${-days} day${days === -1 ? "" : "s"} late`;
   return days === 0 ? "Today" : days === 1 ? "Tomorrow" : formatDate(due);

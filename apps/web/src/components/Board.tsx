@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { formatDuration, type Priority, type Status, type Tag, type Task, describeRepeat } from "@team-pm/shared";
-import { AvatarStack, DueDate, Icon, PriorityChip, TagChips, colorVar } from "./shared";
+import { AvatarStack, DueDate, Icon, PriorityChip, SpaceTile, TagChips, colorVar, type PlaceOf } from "./shared";
 
 interface Props {
   statuses: Status[];
@@ -10,8 +10,14 @@ interface Props {
   canEdit: boolean;
   activeId: string | null;
   onOpen: (id: string) => void;
-  onAdd: (statusId: string, title: string) => void;
+  /** Leave out where a new card would not know which list it belongs to. */
+  onAdd?: (statusId: string, title: string) => void;
   onMove: (taskId: string, statusId: string, position: number) => void;
+  /** For boards that mix lists: where each task lives, which columns it can go to, and a fixed card order. */
+  placeOf?: PlaceOf;
+  statusesFor?: (t: Task) => Status[];
+  sorted?: boolean;
+  note?: ReactNode;
 }
 
 /** Position for a card dropped before `beforeId` (or at the end) in a column; fractional so only one row changes. */
@@ -25,14 +31,19 @@ export function positionFor(column: Task[], beforeId: string | null, movingId: s
   return (items[idx - 1].position + items[idx].position) / 2;
 }
 
-export default function Board({ statuses, tasks, names, tagsById, canEdit, activeId, onOpen, onAdd, onMove }: Props) {
+export default function Board({ statuses, tasks, names, tagsById, canEdit, activeId, onOpen, onAdd, onMove, placeOf, statusesFor, sorted = false, note }: Props) {
   const [dragId, setDragId] = useState<string | null>(null);
   const [overCol, setOverCol] = useState<string | null>(null);
   const [overCard, setOverCard] = useState<string | null>(null);
 
+  const column = (statusId: string) => { const c = tasks.filter((t) => t.statusId === statusId); return sorted ? c : c.sort((a, b) => a.position - b.position); };
+  // While a card is dragged, columns its own list does not have are dimmed and do not accept it.
+  const dragged = dragId ? tasks.find((t) => t.id === dragId) : undefined;
+  const accepts = (statusId: string) => !dragged || !statusesFor || statusesFor(dragged).some((s) => s.id === statusId);
+
   const drop = (statusId: string, beforeId: string | null) => {
     if (!dragId) return;
-    const col = tasks.filter((t) => t.statusId === statusId).sort((a, b) => a.position - b.position);
+    const col = column(statusId);
     onMove(dragId, statusId, positionFor(col, beforeId, dragId));
     setDragId(null); setOverCol(null); setOverCard(null);
   };
@@ -41,11 +52,12 @@ export default function Board({ statuses, tasks, names, tagsById, canEdit, activ
     <div>
     <div className="flex min-h-[26rem] snap-x snap-mandatory items-start gap-3 overflow-x-auto p-3 sm:snap-none sm:p-5">
       {statuses.map((s) => {
-        const col = tasks.filter((t) => t.statusId === s.id).sort((a, b) => a.position - b.position);
+        const col = column(s.id);
+        const open = accepts(s.id);
         return (
           <div key={s.id} role="group" aria-label={`${s.name} column`}
-            className={`flex w-[82vw] max-w-xs shrink-0 snap-start flex-col gap-2 rounded-2xl tint-soft p-2 sm:w-72 sm:max-w-none ${overCol === s.id && dragId ? "ring-2 ring-secondary" : ""}`} style={colorVar(s.color)}
-            onDragOver={(e) => { if (dragId) { e.preventDefault(); setOverCol(s.id); } }}
+            className={`flex w-[82vw] max-w-xs shrink-0 snap-start flex-col gap-2 rounded-2xl tint-soft p-2 sm:w-72 sm:max-w-none ${open ? "" : "opacity-40"} ${overCol === s.id && dragId ? "ring-2 ring-secondary" : ""}`} style={colorVar(s.color)}
+            onDragOver={(e) => { if (dragId && open) { e.preventDefault(); setOverCol(s.id); } }}
             onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) { setOverCol(null); setOverCard(null); } }}
             onDrop={(e) => { e.preventDefault(); drop(s.id, overCard); }}>
             <div className="flex items-center gap-2 px-1.5 py-1">
@@ -60,10 +72,11 @@ export default function Board({ statuses, tasks, names, tagsById, canEdit, activ
                   <div draggable={canEdit} tabIndex={0} role="button" aria-label={`Open ${t.title}`}
                     onDragStart={(e) => { setDragId(t.id); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", t.id); }}
                     onDragEnd={() => { setDragId(null); setOverCol(null); setOverCard(null); }}
-                    onDragOver={(e) => { if (dragId) { e.preventDefault(); e.stopPropagation(); setOverCol(s.id); setOverCard(t.id); } }}
+                    onDragOver={(e) => { if (dragId && open && !sorted) { e.preventDefault(); e.stopPropagation(); setOverCol(s.id); setOverCard(t.id); } }}
                     onClick={() => onOpen(t.id)} onKeyDown={(e) => e.key === "Enter" && onOpen(t.id)}
                     className={`flex cursor-pointer flex-col gap-2 rounded-panel border bg-surface-container-lowest p-3 text-sm shadow-sm transition-[border-color,box-shadow,transform] duration-150 motion-safe:hover:-translate-y-px hover:shadow-lift ${canEdit ? "active:cursor-grabbing" : ""} ${dragId === t.id ? "opacity-40" : ""} ${activeId === t.id ? "border-secondary ring-1 ring-secondary" : "border-outline-variant/60 hover:border-outline"}`}>
                     <div className={`font-medium text-pretty ${t.completedAt ? "text-on-surface-variant line-through" : "text-on-surface"}`}>{t.title}</div>
+                    {placeOf && <Place place={placeOf(t)} />}
                     {t.tagIds.length > 0 && <TagChips ids={t.tagIds} byId={tagsById} max={3} />}
                     <div className="flex flex-wrap items-center gap-2 text-xs">
                       <PriorityChip priority={t.priority as Priority} />
@@ -81,14 +94,14 @@ export default function Board({ statuses, tasks, names, tagsById, canEdit, activ
                         className="hidden w-full rounded-md border border-outline-variant bg-surface-container-lowest px-2 py-2 text-base pointer-coarse:block"
                         onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}
                         onChange={(e) => { const to = e.target.value; if (to !== t.statusId) onMove(t.id, to, positionFor(tasks.filter((x) => x.statusId === to), null, t.id)); }}>
-                        {statuses.map((st) => <option key={st.id} value={st.id}>{st.name}</option>)}
+                        {(statusesFor?.(t) ?? statuses).map((st) => <option key={st.id} value={st.id}>{st.name}</option>)}
                       </select>
                     )}
                   </div>
                 </div>
               ))}
               {dragId && overCol === s.id && !overCard && <div className="h-1 rounded bg-secondary" />}
-              {canEdit && <AddCard onAdd={(title) => onAdd(s.id, title)} />}
+              {canEdit && onAdd && <AddCard onAdd={(title) => onAdd(s.id, title)} />}
             </div>
           </div>
         );
@@ -96,10 +109,19 @@ export default function Board({ statuses, tasks, names, tagsById, canEdit, activ
     </div>
     <p className="px-3 pb-4 text-xs text-on-surface-variant sm:px-5">
       {canEdit
-        ? <><span className="pointer-coarse:hidden">Drag a card between columns to change its status.</span><span className="hidden pointer-coarse:inline">Use "move to" on a card to change its status.</span> Columns are the list's statuses{" "}(admins can edit them under the "..." menu).</>
-        : "Columns are the list's statuses."}
+        ? <><span className="pointer-coarse:hidden">Drag a card between columns to change its status.</span><span className="hidden pointer-coarse:inline">Use "move to" on a card to change its status.</span> {note ?? <>Columns are the list's statuses{" "}(admins can edit them under the "..." menu).</>}</>
+        : note ?? "Columns are the list's statuses."}
     </p>
     </div>
+  );
+}
+
+function Place({ place }: { place: ReturnType<PlaceOf> }) {
+  return (
+    <span className="flex min-w-0 items-center gap-1.5 text-xs text-on-surface-variant">
+      {place.space && <SpaceTile space={place.space} className="h-4 w-4 rounded text-[9px]" />}
+      <span className="truncate">{place.space ? `${place.space.name} / ` : ""}{place.list}</span>
+    </span>
   );
 }
 

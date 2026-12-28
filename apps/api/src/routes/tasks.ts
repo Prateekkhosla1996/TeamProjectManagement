@@ -1,6 +1,6 @@
 // Tasks: tags, CSV / ClickUp import, reading, editing and deleting tasks.
 // Split out of index.ts; see index.ts for the order the parts are registered in.
-import { one, TASK_SELECT, param, need, parse, uid, watchStmts, notifyStmts, logActivity, automationStmts, mapTask, rateLimit, now, ATTACHMENT_SELECT, mapAttachment, shiftDate, daysBetween, RANK } from "../core";
+import { one, TASK_SELECT, param, need, parse, uid, watchStmts, notifyStmts, logActivity, automationStmts, mapTask, mapStatus, rateLimit, now, ATTACHMENT_SELECT, mapAttachment, shiftDate, daysBetween, RANK } from "../core";
 import type { AppCtx, TaskRow, App } from "../core";
 import { HTTPException } from "hono/http-exception";
 import { createTagSchema, TAG_COLORS, patchTagSchema, createTaskSchema, importSchema, mapStatus as matchImportStatus, mapPriority, patchTaskSchema, nextOccurrence } from "@team-pm/shared";
@@ -428,17 +428,16 @@ export function registerTasks(app: App) {
     const ids = [...new Set([...tasks, ...completed].map((x) => x.listId))];
     const listNames: Record<string, string> = {};
     if (ids.length) {
-      const { results: ls } = await c.env.DB.prepare(`SELECT id, name FROM lists WHERE workspace_id = ? AND id IN (${ids.map(() => "?").join(",")})`).bind(wid, ...ids).all<{ id: string; name: string }>();
+      const { results: ls } = await c.env.DB.prepare("SELECT l.id, l.name FROM json_each(?2) j CROSS JOIN lists l ON l.id = j.value WHERE l.workspace_id = ?1").bind(wid, JSON.stringify(ids)).all<{ id: string; name: string }>();
       for (const l of ls) listNames[l.id] = l.name;
     }
-    // Status names too, so callers without the lists loaded (the Claude connector) can show them.
-    const sids = [...new Set([...tasks, ...completed].map((x) => x.statusId))];
-    const statusNames: Record<string, string> = {};
-    if (sids.length) {
-      // CROSS JOIN fixes the order: look up these statuses by id, rather than reading every status in the workspace.
-      const { results: ss } = await c.env.DB.prepare(`SELECT s.id, s.name FROM statuses s CROSS JOIN lists l ON l.id = s.list_id WHERE l.workspace_id = ? AND s.id IN (${sids.map(() => "?").join(",")})`).bind(wid, ...sids).all<{ id: string; name: string }>();
-      for (const x of ss) statusNames[x.id] = x.name;
-    }
-    return c.json({ tasks, completed, listNames, statusNames, truncated });
+    // Every status of those lists, so a board can show the columns and a task can be moved to any status its list has.
+    // The ids go in as one JSON value: a query takes at most 100 separate ones, and "everyone" covers more than that.
+    const statuses = ids.length
+      ? (await c.env.DB.prepare("SELECT s.* FROM json_each(?1) j CROSS JOIN statuses s ON s.list_id = j.value ORDER BY s.position").bind(JSON.stringify(ids)).all()).results.map(mapStatus)
+      : [];
+    // Status names too, for the Claude connector.
+    const statusNames = Object.fromEntries(statuses.map((x) => [x.id, x.name]));
+    return c.json({ tasks, completed, listNames, statusNames, statuses, truncated });
   });
 }

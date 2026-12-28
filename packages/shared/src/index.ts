@@ -469,6 +469,8 @@ export interface MyTasksResponse {
   listNames: Record<string, string>;
   /** Names of the statuses the tasks above have. */
   statusNames?: Record<string, string>;
+  /** Every status of the lists the tasks above belong to. */
+  statuses?: Status[];
   /** True when there were more open tasks than could be returned (only likely for "everyone"). */
   truncated?: boolean;
 }

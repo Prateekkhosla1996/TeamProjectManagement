@@ -7,15 +7,19 @@ interface Props {
   filter: ViewConfig;
   onChange: (f: ViewConfig) => void;
   statuses: Status[];
-  members: Member[];
+  /** Leave out to have no Assignee filter. */
+  members?: Member[];
+  /** Adds a Space filter, for pages that mix lists. */
+  spaces?: { items: { id: string; name: string }[]; selected: string[]; onChange: (ids: string[]) => void };
   tags: Tag[];
   onManageTags?: () => void;
-  views: SavedView[];
+  /** Saved views belong to a list; leave these out elsewhere. */
+  views?: SavedView[];
   currentUserId?: string;
-  isAdmin: boolean;
-  canSave: boolean;
-  onSave: (name: string, shared: boolean) => void;
-  onDeleteView: (id: string) => void;
+  isAdmin?: boolean;
+  canSave?: boolean;
+  onSave?: (name: string, shared: boolean) => void;
+  onDeleteView?: (id: string) => void;
 }
 
 function toggle<T>(list: T[], v: T): T[] { return list.includes(v) ? list.filter((x) => x !== v) : [...list, v]; }
@@ -35,10 +39,10 @@ const Check = ({ checked, onChange, children }: { checked: boolean; onChange: ()
   <label className="flex cursor-pointer items-center gap-2 rounded px-1 py-0.5 hover:bg-surface-container-low pointer-coarse:py-2"><input type="checkbox" className="accent-primary" checked={checked} onChange={onChange} />{children}</label>
 );
 
-export default function FilterBar({ filter, onChange, statuses, members, tags, onManageTags, views, currentUserId, isAdmin, canSave, onSave, onDeleteView }: Props) {
+export default function FilterBar({ filter, onChange, statuses, members, spaces, tags, onManageTags, views, currentUserId, isAdmin, canSave, onSave, onDeleteView }: Props) {
   const [activeView, setActiveView] = useState("");
   const set = (patch: Partial<ViewConfig>) => { setActiveView(""); onChange({ ...filter, ...patch }); };
-  const selected = views.find((v) => v.id === activeView);
+  const selected = views?.find((v) => v.id === activeView);
 
   return (
     <div className="relative flex flex-wrap items-center gap-1.5 px-3 pt-1 pb-2.5 sm:static sm:px-6" role="search" aria-label="Filter tasks">
@@ -47,10 +51,13 @@ export default function FilterBar({ filter, onChange, statuses, members, tags, o
       <Menu label="Status" count={filter.statusIds.length}>
         {statuses.map((s) => <Check key={s.id} checked={filter.statusIds.includes(s.id)} onChange={() => set({ statusIds: toggle(filter.statusIds, s.id) })}>{s.name}</Check>)}
       </Menu>
-      <Menu label="Assignee" count={filter.assigneeIds.length}>
+      {spaces && <Menu label="Space" count={spaces.selected.length}>
+        {spaces.items.map((s) => <Check key={s.id} checked={spaces.selected.includes(s.id)} onChange={() => spaces.onChange(toggle(spaces.selected, s.id))}>{s.name}</Check>)}
+      </Menu>}
+      {members && <Menu label="Assignee" count={filter.assigneeIds.length}>
         <Check checked={filter.assigneeIds.includes("none")} onChange={() => set({ assigneeIds: toggle(filter.assigneeIds, "none") })}>Unassigned</Check>
         {members.map((m) => <Check key={m.userId} checked={filter.assigneeIds.includes(m.userId)} onChange={() => set({ assigneeIds: toggle(filter.assigneeIds, m.userId) })}>{m.name}</Check>)}
-      </Menu>
+      </Menu>}
       <Menu label="Priority" count={filter.priorities.length}>
         {PRIORITIES.map((p) => <Check key={p} checked={filter.priorities.includes(p)} onChange={() => set({ priorities: toggle(filter.priorities, p) })}><span className="capitalize">{p}</span></Check>)}
       </Menu>
@@ -67,25 +74,25 @@ export default function FilterBar({ filter, onChange, statuses, members, tags, o
       <select className={`pill cursor-pointer outline-none ${filter.due ? "!border-secondary-container !bg-secondary-container !text-on-secondary-container" : ""}`} aria-label="Due date filter" value={filter.due} onChange={(e) => set({ due: e.target.value as ViewConfig["due"] })}>
         <option value="">Due date</option><option value="overdue">Overdue</option><option value="week">Next 7 days</option><option value="none">No due date</option>
       </select>
-      {isFiltering(filter) && <button className="pill !border-transparent !bg-transparent" onClick={() => { setActiveView(""); onChange(EMPTY_FILTER); }}><Icon name="close" size={14} />Clear</button>}
+      {(isFiltering(filter) || !!spaces?.selected.length) && <button className="pill !border-transparent !bg-transparent" onClick={() => { setActiveView(""); spaces?.onChange([]); onChange(EMPTY_FILTER); }}><Icon name="close" size={14} />Clear</button>}
 
-      <div className="ml-auto flex items-center gap-2">
+      {views && <div className="ml-auto flex items-center gap-2">
         <select className={`pill max-w-48 cursor-pointer outline-none ${activeView ? "!border-secondary-container !bg-secondary-container !text-on-secondary-container" : "!text-on-surface"}`} aria-label="Saved views" value={activeView}
           onChange={(e) => { const v = views.find((x) => x.id === e.target.value); setActiveView(e.target.value); onChange(v ? { ...EMPTY_FILTER, ...v.config } : EMPTY_FILTER); }}>
           <option value="">Saved views</option>
           {views.map((v) => <option key={v.id} value={v.id}>{v.name}{v.shared ? " (shared)" : ""}</option>)}
         </select>
         {selected && (selected.ownerId === currentUserId || isAdmin) && (
-          <button className="pill !text-error" onClick={() => confirm(`Delete view "${selected.name}"?`) && (onDeleteView(selected.id), setActiveView(""))}>Delete view</button>
+          <button className="pill !text-error" onClick={() => confirm(`Delete view "${selected.name}"?`) && (onDeleteView?.(selected.id), setActiveView(""))}>Delete view</button>
         )}
         {canSave && isFiltering(filter) && !selected && (
           <button className="pill" onClick={() => {
             const name = window.prompt("Name this view")?.trim();
             if (!name) return;
-            onSave(name, window.confirm("Share this view with the whole team?\n\nOK = shared, Cancel = only me"));
+            onSave?.(name, window.confirm("Share this view with the whole team?\n\nOK = shared, Cancel = only me"));
           }}><Icon name="bookmark" size={14} />Save view</button>
         )}
-      </div>
+      </div>}
     </div>
   );
 }
