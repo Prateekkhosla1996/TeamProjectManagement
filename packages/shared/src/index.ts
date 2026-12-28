@@ -264,7 +264,7 @@ export const viewConfigSchema = z.object({
   assigneeIds: z.array(z.string()).max(50).default([]), // "none" means unassigned
   priorities: z.array(z.enum(PRIORITIES)).max(5).default([]),
   tagIds: z.array(z.string()).max(50).default([]), // "none" means no tags
-  due: z.enum(["", "overdue", "week", "none"]).default(""),
+  due: z.enum(["", "overdue", "week", "next_week", "late_start", "none"]).default(""),
   text: z.string().max(100).default(""),
 });
 export type ViewConfig = z.infer<typeof viewConfigSchema>;
@@ -446,10 +446,32 @@ export interface Automation {
 export interface DocSummary { id: string; spaceId: string; title: string; updatedAt: string; updatedByName: string }
 export interface DocFull extends DocSummary { body: string; createdByName: string }
 export interface TemplateInfo { id: string; name: string; taskCount: number; statusCount: number; fieldCount: number; createdAt: string }
+/** Why a task needs someone's attention. */
+export type DecisionReason = "overdue" | "unassigned" | "blocked" | "late_start" | "quiet";
+export interface DecisionItem {
+  id: string; title: string; listId: string; listName: string; spaceName: string; priority: Priority;
+  startDate: string | null; dueDate: string | null; assigneeIds: string[];
+  /** Every reason that applies. */
+  reasons: DecisionReason[];
+  /** Days since the last change or comment. */
+  quietDays: number;
+}
+export interface ProjectHealth { id: string; name: string; state: "on_track" | "at_risk" | "off_track"; open: number; done: number; overdue: number; lateStart: number }
+/** All counts include subtasks and leave out archived spaces and lists, like My Tasks. */
 export interface DashboardData {
+  /** Today in the workspace's time zone. */
+  today: string;
+  /** Open tasks whose start date has passed but are still in a "to do" status. */
+  lateStart: number;
+  /** How many tasks each reason applies to, and the most pressing ones (at least 8 per reason, when there are that many). */
+  decisions: { counts: Record<DecisionReason, number>; items: DecisionItem[] };
+  /** Spaces with open tasks (or the lists of the space being looked at), worst first. */
+  health: ProjectHealth[];
+  /** Open tasks per person: overdue, due in the next 7 days, and due in the 7 days after that. */
+  load: { userId: string; name: string; open: number; overdue: number; week: number; nextWeek: number }[];
   openTasks: number; overdue: number; dueThisWeek: number; unassigned: number; completedLast7: number;
   byStatus: { name: string; category: StatusCategory; color: string; count: number }[];
-  byAssignee: { userId: string | null; name: string; open: number; done: number }[];
+  byAssignee: { userId: string; name: string; open: number }[];
   completedByWeek: { weekStart: string; count: number }[];
   timeByUser: { userId: string; name: string; seconds: number }[];
   timeLast30Sec: number;
@@ -458,7 +480,7 @@ export interface DashboardData {
   /** Time logged since Monday (UTC), in total and per person. */
   timeThisWeekSec: number;
   timeThisWeekByUser: { userId: string; seconds: number }[];
-  /** Open top-level tasks that are overdue or due in the next 2 days, soonest first (at most 8). */
+  /** Open tasks that are overdue or due in the next 2 days, soonest first (at most 8). */
   dueSoon: { id: string; title: string; listId: string; listName: string; spaceName: string; dueDate: string }[];
 }
 export interface MyTasksResponse {

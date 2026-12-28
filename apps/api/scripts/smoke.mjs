@@ -477,6 +477,16 @@ check("dashboard has last week's completions, this week's hours and a due-soon l
   JSON.stringify({ p: r.data.completedPrev7, h: r.data.timeThisWeekSec, s: r.data.dueSoon?.length }));
 check("due-soon tasks carry their list and space and are sorted by due date",
   r.data.dueSoon.every((t, i, a) => t.listName && t.spaceName && t.dueDate && (i === 0 || a[i - 1].dueDate <= t.dueDate)));
+const everyone = (await call("GET", `/workspaces/${wid}/my-tasks?who=all`, owner)).data;
+check("dashboard counts match the tasks My Tasks shows for everyone", r.data.openTasks === everyone.tasks.length && r.data.unassigned === everyone.tasks.filter((t) => !t.assigneeIds.length).length && r.data.overdue === everyone.tasks.filter((t) => t.dueDate && t.dueDate < r.data.today).length, JSON.stringify({ d: r.data.openTasks, m: everyone.tasks.length }));
+check("dashboard lists tasks that need a decision, with reasons", r.data.decisions.counts.overdue === r.data.overdue && r.data.decisions.items.length >= 1 && r.data.decisions.items.every((t) => t.reasons.length && t.listName && t.spaceName));
+check("project health adds up to the open tasks", r.data.health.reduce((n, p) => n + p.open, 0) === r.data.openTasks && r.data.health.every((p) => ["on_track", "at_risk", "off_track"].includes(p.state)));
+check("team load matches the workload per person", r.data.load.every((p) => r.data.byAssignee.find((a) => a.userId === p.userId)?.open === p.open));
+const late = (await call("POST", `/lists/${auto}/tasks`, owner, { title: "Should have begun", startDate: addDays(-5), dueDate: addDays(20) })).data.task;
+await call("PATCH", `/tasks/${late.id}`, owner, { startDate: addDays(-5), dueDate: addDays(20) });
+const lateNow = (await call("GET", `/workspaces/${wid}/dashboard?spaceId=${general.id}`, m2)).data;
+check("a task past its start date is late to start, and a space shows the health of its lists", lateNow.decisions.items.some((t) => t.id === late.id && t.reasons.includes("late_start")) && lateNow.health.some((p) => p.id === auto && p.lateStart === 1), JSON.stringify(lateNow.health));
+await call("DELETE", `/tasks/${late.id}`, owner);
 const scoped = (await call("GET", `/workspaces/${wid}/dashboard?listId=${auto}`, owner)).data;
 check("dashboard can be scoped to one list", scoped.openTasks === 1 && scoped.completedLast7 === 1, JSON.stringify(scoped));
 r = await call("GET", `/workspaces/${wid}/dashboard`, outsider);

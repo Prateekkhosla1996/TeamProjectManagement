@@ -169,7 +169,7 @@ export const TOOLS: Tool[] = [
   },
   {
     name: "dashboard", title: "Workspace dashboard", write: false,
-    description: "Workspace totals: open, overdue and unassigned tasks, tasks by status, workload per person, and what is overdue or due soon.",
+    description: "Workspace totals: open, overdue and unassigned tasks, tasks by status, workload per person, what needs a decision (late, unassigned, blocked, late to start, quiet), the health of each project, and what is due soon.",
     inputSchema: obj({ workspaceId: id("workspace") }, ["workspaceId"]),
     run: async (a, api) => api("GET", `/workspaces/${seg(a.workspaceId, "workspace")}/dashboard`),
   },

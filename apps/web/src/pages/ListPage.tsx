@@ -112,7 +112,7 @@ export default function ListPage() {
     return () => window.removeEventListener("keydown", h);
   }, [canEdit, taskId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const filtered = useMemo(() => applyFilters(list.data?.tasks ?? [], filter), [list.data, filter]);
+  const filtered = useMemo(() => applyFilters(list.data?.tasks ?? [], filter, list.data?.statuses ?? []), [list.data, filter]);
   const groups = useMemo(() => {
     const d = list.data;
     if (!d) return [];

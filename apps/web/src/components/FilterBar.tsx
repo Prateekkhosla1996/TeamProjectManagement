@@ -72,7 +72,7 @@ export default function FilterBar({ filter, onChange, statuses, members, spaces,
         {onManageTags && <button type="button" className="mt-1 w-full rounded px-1 py-1 text-left text-xs text-secondary hover:bg-surface-container-low" onClick={onManageTags}>Manage tags…</button>}
       </Menu>
       <select className={`pill cursor-pointer outline-none ${filter.due ? "!border-secondary-container !bg-secondary-container !text-on-secondary-container" : ""}`} aria-label="Due date filter" value={filter.due} onChange={(e) => set({ due: e.target.value as ViewConfig["due"] })}>
-        <option value="">Due date</option><option value="overdue">Overdue</option><option value="week">Next 7 days</option><option value="none">No due date</option>
+        <option value="">Due date</option><option value="overdue">Overdue</option><option value="week">Next 7 days</option><option value="next_week">In 8 to 14 days</option><option value="late_start">Late to start</option><option value="none">No due date</option>
       </select>
       {(isFiltering(filter) || !!spaces?.selected.length) && <button className="pill !border-transparent !bg-transparent" onClick={() => { setActiveView(""); spaces?.onChange([]); onChange(EMPTY_FILTER); }}><Icon name="close" size={14} />Clear</button>}
 

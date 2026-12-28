@@ -2,7 +2,10 @@
 // Split out of index.ts; see index.ts for the order the parts are registered in.
 import { param, need, wsTimezone } from "../core";
 import type { AppCtx, App } from "../core";
+import { decisions, projectHealth, teamLoad } from "../dashboardRules";
+import type { OpenTask } from "../dashboardRules";
 import { localDate, localDayStartUtc, localWeekStart, utcOffsetMinutes } from "@team-pm/shared";
+import type { DashboardData, StatusCategory } from "@team-pm/shared";
 
 export function registerDashboard(app: App) {
 
@@ -14,63 +17,75 @@ export function registerDashboard(app: App) {
     let scope = "";
     const args: unknown[] = [wid];
     if (listId) { scope = " AND l.id = ?"; args.push(listId); } else if (spaceId) { scope = " AND l.space_id = ?"; args.push(spaceId); }
-    const from = `FROM tasks t JOIN statuses s ON s.id = t.status_id JOIN lists l ON l.id = t.list_id
-                WHERE t.workspace_id = ? AND t.parent_id IS NULL AND l.archived_at IS NULL${scope}`;
+    const from = `FROM tasks t JOIN statuses s ON s.id = t.status_id JOIN lists l ON l.id = t.list_id JOIN spaces sp ON sp.id = l.space_id
+                WHERE t.workspace_id = ? AND l.archived_at IS NULL AND sp.archived_at IS NULL${scope}`;
     // "Today" and "this week" follow the workspace's time zone, not UTC.
     const tz = await wsTimezone(c.env, wid);
     const nowAt = new Date();
-    const today = localDate(tz, nowAt), weekOut = localDate(tz, nowAt, 7), soonTo = localDate(tz, nowAt, 2);
+    const today = localDate(tz, nowAt), weekOut = localDate(tz, nowAt, 7), twoWeeksOut = localDate(tz, nowAt, 14), soonTo = localDate(tz, nowAt, 2);
     const db = c.env.DB;
     const mondayUtc = localDayStartUtc(tz, localWeekStart(tz, nowAt)).toISOString();
     const offset = `${utcOffsetMinutes(tz, nowAt) >= 0 ? "+" : ""}${utcOffsetMinutes(tz, nowAt)} minutes`;
-    const [counts, byStatus, byAssignee, weeks, time, weekTime, soon] = await db.batch([
+    // The open tasks are read once, lightly; what is late, stuck or too much is worked out from them (dashboardRules.ts).
+    const [openRows, byList, memberRows, weeks, time] = await db.batch([
       db.prepare(
-        `SELECT
-         SUM(CASE WHEN s.category != 'done' THEN 1 ELSE 0 END) AS open,
-         SUM(CASE WHEN s.category != 'done' AND t.due_date < ? THEN 1 ELSE 0 END) AS overdue,
-         SUM(CASE WHEN s.category != 'done' AND t.due_date >= ? AND t.due_date <= ? THEN 1 ELSE 0 END) AS week,
-         SUM(CASE WHEN s.category != 'done' AND NOT EXISTS (SELECT 1 FROM task_assignees a WHERE a.task_id = t.id) THEN 1 ELSE 0 END) AS unassigned,
-         SUM(CASE WHEN t.completed_at >= datetime('now', '-7 days') THEN 1 ELSE 0 END) AS done7,
-         SUM(CASE WHEN t.completed_at >= datetime('now', '-14 days') AND t.completed_at < datetime('now', '-7 days') THEN 1 ELSE 0 END) AS donePrev7
-       ${from}`,
-      ).bind(today, today, weekOut, ...args),
-      db.prepare(`SELECT s.name, s.category, MIN(s.color) AS color, count(*) AS n ${from} GROUP BY s.name, s.category ORDER BY MIN(s.position)`).bind(...args),
-      db.prepare(
-        `SELECT a.user_id, u.name, SUM(CASE WHEN s.category != 'done' THEN 1 ELSE 0 END) AS open, SUM(CASE WHEN s.category = 'done' THEN 1 ELSE 0 END) AS done
-       ${from.replace("WHERE", "JOIN task_assignees a ON a.task_id = t.id JOIN users u ON u.id = a.user_id WHERE")} GROUP BY a.user_id, u.name ORDER BY open DESC, u.name`,
+        `SELECT t.id, t.title, t.list_id, l.name AS list_name, l.space_id, sp.name AS space_name, s.category, t.priority, t.start_date, t.due_date, t.updated_at,
+         (SELECT group_concat(user_id) FROM task_assignees WHERE task_id = t.id) AS assignees,
+         (SELECT count(*) FROM task_dependencies d JOIN tasks bt ON bt.id = d.blocked_by_id JOIN statuses bs ON bs.id = bt.status_id WHERE d.task_id = t.id AND bs.category != 'done') AS blocked,
+         CASE WHEN t.updated_at < datetime('now', '-13 days') THEN (SELECT MAX(created_at) FROM activity_events e WHERE e.entity_type = 'task' AND e.entity_id = t.id) END AS last_event
+       ${from} AND s.category != 'done' ORDER BY (t.due_date IS NULL), t.due_date, t.position`,
       ).bind(...args),
+      db.prepare(`SELECT t.list_id, l.space_id, s.name, s.category, s.color, s.position, count(*) AS n ${from} GROUP BY s.id`).bind(...args),
+      db.prepare("SELECT u.id, u.name FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = ?").bind(wid),
       db.prepare(
-        `SELECT date(t.completed_at, ?, 'weekday 0', '-6 days') AS week_start, count(*) AS n ${from} AND t.completed_at >= date('now', '-63 days') GROUP BY week_start`,
+        `SELECT date(t.completed_at, ?, 'weekday 0', '-6 days') AS week_start, count(*) AS n,
+         SUM(t.completed_at >= datetime('now', '-7 days')) AS done7,
+         SUM(t.completed_at >= datetime('now', '-14 days') AND t.completed_at < datetime('now', '-7 days')) AS done_prev7 ${from} AND t.completed_at >= date('now', '-63 days') GROUP BY week_start`,
       ).bind(offset, ...args),
+      // Starts from the time entries (CROSS JOIN keeps that order): there are far fewer of them than tasks.
       db.prepare(
-        `SELECT te.user_id, u.name, SUM(te.duration_sec) AS sec FROM time_entries te JOIN tasks t ON t.id = te.task_id JOIN lists l ON l.id = t.list_id JOIN users u ON u.id = te.user_id
+        `SELECT te.user_id, u.name, SUM(te.duration_sec) AS sec, SUM(CASE WHEN datetime(te.started_at) >= datetime(?) THEN te.duration_sec ELSE 0 END) AS week_sec
+       FROM time_entries te CROSS JOIN tasks t ON t.id = te.task_id JOIN lists l ON l.id = t.list_id JOIN users u ON u.id = te.user_id
        WHERE t.workspace_id = ? AND te.duration_sec IS NOT NULL AND te.started_at >= datetime('now', '-30 days')${scope} GROUP BY te.user_id, u.name ORDER BY sec DESC`,
-      ).bind(...args),
-      db.prepare(
-        `SELECT te.user_id, SUM(te.duration_sec) AS sec FROM time_entries te JOIN tasks t ON t.id = te.task_id JOIN lists l ON l.id = t.list_id
-       WHERE t.workspace_id = ? AND te.duration_sec IS NOT NULL AND datetime(te.started_at) >= datetime(?)${scope} GROUP BY te.user_id`,
-      ).bind(wid, mondayUtc, ...args.slice(1)),
-      db.prepare(
-        `SELECT t.id, t.title, t.list_id, t.due_date, l.name AS list_name, sp.name AS space_name
-       ${from.replace("WHERE", "JOIN spaces sp ON sp.id = l.space_id WHERE")} AND s.category != 'done' AND t.due_date IS NOT NULL AND t.due_date <= ? ORDER BY t.due_date, t.position LIMIT 8`,
-      ).bind(...args, soonTo),
+      ).bind(mondayUtc, ...args),
     ]);
-    const k = (counts.results[0] ?? {}) as any;
-    const unassignedOpen = k.unassigned ?? 0;
+    const open: OpenTask[] = (openRows.results as any[]).map((r) => ({
+      id: r.id, title: r.title, listId: r.list_id, listName: r.list_name, spaceId: r.space_id, spaceName: r.space_name, category: r.category, priority: r.priority,
+      startDate: r.start_date, dueDate: r.due_date, assigneeIds: r.assignees ? r.assignees.split(",") : [], blocked: r.blocked,
+      lastActivity: r.last_event && r.last_event > r.updated_at ? r.last_event : r.updated_at,
+    }));
+    const statusMap = new Map<string, { name: string; category: StatusCategory; color: string; count: number; position: number }>();
+    const doneBy = new Map<string, number>();
+    for (const r of byList.results as any[]) {
+      const key = `${r.category}:${r.name}`, seen = statusMap.get(key);
+      if (!seen) statusMap.set(key, { name: r.name, category: r.category, color: r.color, count: r.n, position: r.position });
+      else { seen.count += r.n; seen.position = Math.min(seen.position, r.position); if (r.color < seen.color) seen.color = r.color; }
+      const group = spaceId ? r.list_id : r.space_id;
+      if (r.category === "done") doneBy.set(group, (doneBy.get(group) ?? 0) + r.n);
+    }
+    const todo = decisions(open, today, weekOut, nowAt);
+    const names = new Map((memberRows.results as any[]).map((r) => [r.id as string, r.name as string]));
+    const sum = (key: string) => (weeks.results as any[]).reduce((n, w) => n + (w[key] ?? 0), 0);
     const weekMap = new Map((weeks.results as any[]).map((w) => [w.week_start as string, w.n as number]));
     const completedByWeek = Array.from({ length: 8 }, (_, i) => { const ws = localWeekStart(tz, new Date(nowAt.getTime() - (7 - i) * 7 * 864e5)); return { weekStart: ws, count: weekMap.get(ws) ?? 0 }; });
     const timeByUser = (time.results as any[]).map((r) => ({ userId: r.user_id, name: r.name, seconds: r.sec }));
+    const load = teamLoad(open, names, today, weekOut, twoWeeksOut);
     return c.json({
-      openTasks: k.open ?? 0, overdue: k.overdue ?? 0, dueThisWeek: k.week ?? 0, unassigned: unassignedOpen, completedLast7: k.done7 ?? 0,
-      byStatus: (byStatus.results as any[]).map((r) => ({ name: r.name, category: r.category, color: r.color, count: r.n })),
-      byAssignee: (byAssignee.results as any[]).map((r) => ({ userId: r.user_id, name: r.name, open: r.open, done: r.done })),
+      today,
+      openTasks: open.length, overdue: todo.counts.overdue, dueThisWeek: open.filter((t) => t.dueDate && t.dueDate >= today && t.dueDate <= weekOut).length,
+      unassigned: todo.counts.unassigned, lateStart: todo.counts.late_start, completedLast7: sum("done7"),
+      decisions: todo,
+      health: projectHealth(open, doneBy, spaceId ? "list" : "space", today),
+      load,
+      byStatus: [...statusMap.values()].sort((a, b) => a.position - b.position).map(({ position: _p, ...x }) => x),
+      byAssignee: load.map((r) => ({ userId: r.userId, name: r.name, open: r.open })).sort((a, b) => b.open - a.open || a.name.localeCompare(b.name)),
       completedByWeek,
       timeByUser,
       timeLast30Sec: timeByUser.reduce((n, r) => n + r.seconds, 0),
-      completedPrev7: k.donePrev7 ?? 0,
-      timeThisWeekSec: (weekTime.results as any[]).reduce((n, r) => n + (r.sec ?? 0), 0),
-      timeThisWeekByUser: (weekTime.results as any[]).map((r) => ({ userId: r.user_id, seconds: r.sec ?? 0 })),
-      dueSoon: (soon.results as any[]).map((r) => ({ id: r.id, title: r.title, listId: r.list_id, listName: r.list_name, spaceName: r.space_name, dueDate: r.due_date })),
-    });
+      completedPrev7: sum("done_prev7"),
+      timeThisWeekSec: (time.results as any[]).reduce((n, r) => n + r.week_sec, 0),
+      timeThisWeekByUser: (time.results as any[]).filter((r) => r.week_sec > 0).map((r) => ({ userId: r.user_id, seconds: r.week_sec })),
+      dueSoon: open.filter((t) => t.dueDate && t.dueDate <= soonTo).slice(0, 8).map((t) => ({ id: t.id, title: t.title, listId: t.listId, listName: t.listName, spaceName: t.spaceName, dueDate: t.dueDate! })),
+    } satisfies DashboardData);
   });
 }

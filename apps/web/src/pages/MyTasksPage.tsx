@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from "react";
-import { useParams, useSearchParams } from "react-router-dom";
+import { useLocation, useParams, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../auth";
 import type { MyTasksResponse, Task, ViewConfig } from "@team-pm/shared";
@@ -34,6 +34,12 @@ function bucket(t: Task): string {
 }
 const ORDER = ["Overdue", "Today", "Next 7 days", "Later", "No due date"];
 const UNASSIGNED = "Unassigned";
+/** What the dashboard hands over, so that a number there opens exactly the tasks behind it. */
+export interface MyTasksLink {
+  due?: ViewConfig["due"]; spaceId?: string; listId?: string;
+  /** The day the dashboard counted from (the workspace's), which can differ from this device's. */
+  today?: string;
+}
 
 export default function MyTasksPage() {
   const { wid = "" } = useParams();
@@ -69,17 +75,21 @@ export default function MyTasksPage() {
   const merged = useMemo(() => mergeStatuses(q.data?.statuses ?? []), [q.data?.statuses]);
   const tree = useQuery({ queryKey: ["tree", wid], queryFn: () => api.tree(wid) });
   const { tags, byId: tagsById } = useTags(wid);
-  const [filter, setFilter] = useState<ViewConfig>(EMPTY_FILTER);
-  const [spaceIds, setSpaceIds] = useState<string[]>([]);
+  const [from] = useState(useLocation().state as MyTasksLink | null);
+  const [filter, setFilter] = useState<ViewConfig>({ ...EMPTY_FILTER, due: from?.due ?? "" });
+  const [spaceIds, setSpaceIds] = useState<string[]>(from?.spaceId ? [from.spaceId] : []);
+  const [onlyList, setOnlyList] = useState(from?.listId ?? "");
   const spaceByList = useMemo(() => new Map((tree.data?.spaces ?? []).flatMap((s) => s.lists.map((l) => [l.id, s] as const))), [tree.data]);
   const placeOf = useCallback((t: Task) => ({ space: spaceByList.get(t.listId), list: q.data?.listNames[t.listId] ?? "" }), [spaceByList, q.data?.listNames]);
+  const countFrom = from?.today && filter.due === from.due ? from.today : undefined;
   const shown = useMemo(() => {
-    const pick = (list: Task[]) => applyFilters(list.map((t) => ({ ...t, statusId: merged.sharedId(t.statusId) })), filter)
+    const pick = (list: Task[]) => applyFilters(list.map((t) => ({ ...t, statusId: merged.sharedId(t.statusId) })), filter, merged.statuses, countFrom)
+      .filter((t) => !onlyList || t.listId === onlyList)
       .filter((t) => !spaceIds.length || spaceIds.includes(spaceByList.get(t.listId)?.id ?? ""));
     const open = pick(q.data?.tasks ?? []), completed = pick(q.data?.completed ?? []);
     return { open, completed, all: [...open, ...completed] };
-  }, [q.data, merged, filter, spaceIds, spaceByList]);
-  const filtering = isFiltering(filter) || spaceIds.length > 0;
+  }, [q.data, merged, filter, countFrom, spaceIds, onlyList, spaceByList]);
+  const filtering = isFiltering(filter) || spaceIds.length > 0 || !!onlyList;
   const spacesHere = useMemo(() => {
     const ids = new Set([...(q.data?.tasks ?? []), ...(q.data?.completed ?? [])].map((t) => spaceByList.get(t.listId)?.id));
     return (tree.data?.spaces ?? []).filter((s) => ids.has(s.id) || spaceIds.includes(s.id));
@@ -196,6 +206,7 @@ export default function MyTasksPage() {
           <div className="-mx-3 sm:-mx-6">
             <FilterBar filter={filter} onChange={setFilter} statuses={merged.statuses} tags={tags}
               spaces={{ items: spacesHere, selected: spaceIds, onChange: setSpaceIds }} />
+            {onlyList && <p className="px-3 pb-2 sm:px-6"><button type="button" className="pill cursor-pointer !border-secondary-container !bg-secondary-container !text-on-secondary-container" onClick={() => setOnlyList("")}>Only the list "{lists.find((l) => l.id === onlyList)?.name ?? "chosen"}"<Icon name="close" size={13} label="Show every list" /></button></p>}
           </div>
         </div>
         <div className="flex flex-col gap-5 p-3 empty:hidden sm:p-6">
@@ -216,7 +227,7 @@ export default function MyTasksPage() {
         {q.isError && !q.data && <LoadError error={q.error} onRetry={() => q.refetch()} />}
         {q.data?.truncated && <p className="rounded-md bg-surface-container px-3 py-2 text-sm text-on-surface-variant">Showing the first {q.data.tasks.length} open tasks, soonest due first. Pick a person to see all of theirs.</p>}
         {q.data && !shown.all.length && view !== "team" && (filtering
-          ? <EmptyState icon="search" title="No tasks match these filters" hint="Try fewer filters, or clear them to see everything."><button className="btn-secondary mt-2" onClick={() => { setFilter(EMPTY_FILTER); setSpaceIds([]); }}>Clear filters</button></EmptyState>
+          ? <EmptyState icon="search" title="No tasks match these filters" hint="Try fewer filters, or clear them to see everything."><button className="btn-secondary mt-2" onClick={() => { setFilter(EMPTY_FILTER); setSpaceIds([]); setOnlyList(""); }}>Clear filters</button></EmptyState>
           : <EmptyState icon={forMe ? "done_all" : "check_circle"} title={empty} />)}
         {view === "list" && grouped.map(([label, tasks]) => (
           <section key={label} aria-label={label} className="flex flex-col gap-1">
