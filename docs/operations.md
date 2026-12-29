@@ -285,7 +285,7 @@ A few sentences at the top of the dashboard: what changed, what is at risk and w
 npx.cmd wrangler secret put GROQ_API_KEY
 ```
 
-The first brief appears within about 10 minutes on a weekday after 9:00 (workspace time; `DIGEST_LOCAL`). To switch it off: `npx.cmd wrangler secret delete GROQ_API_KEY`.
+The first brief appears within about 10 minutes on a weekday after 9:10 (workspace time; 10 minutes after `DIGEST_LOCAL`, so it never shares a run with the digests). To switch it off: `npx.cmd wrangler secret delete GROQ_API_KEY`.
 
 **What is sent to Groq (US servers).** Totals, project names, people's names with their late and upcoming counts, and up to about 30 task titles with their project, owners and how late they are. Never descriptions, comments, files or email addresses. Titles are sent as people typed them.
 

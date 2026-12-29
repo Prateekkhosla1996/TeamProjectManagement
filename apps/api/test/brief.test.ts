@@ -65,13 +65,12 @@ describe("writing the brief", () => {
     const prompt = sent[0].messages[0].content;
     expect(prompt).toContain('"daysLate":9');
     expect(prompt).toContain("Asha");
-    expect(prompt).toContain("dates changed 2 times");
     expect(JSON.stringify(sent[0])).not.toMatch(/SECRET|asha\.private|test-key/);
   });
-  it("does nothing without a key, before 9:00, at weekends or with no open tasks", async () => {
+  it("does nothing without a key, before 9:10, at weekends or with no open tasks", async () => {
     expect(await runBriefs({ ...env, GROQ_API_KEY: undefined }, TUE, reply(good))).toBe(null);
     expect(await latestBrief({ ...env, GROQ_API_KEY: undefined }, "w1", "2026-12-29")).toEqual({ state: "off" });
-    expect(await runBriefs(env, new Date("2026-12-29T03:00:00Z"), reply(good))).toBe(null); // 8:30
+    expect(await runBriefs(env, new Date("2026-12-29T03:35:00Z"), reply(good))).toBe(null); // 9:05
     expect(await runBriefs(env, new Date("2026-12-27T05:00:00Z"), reply(good))).toBe(null); // Sunday
     db.prepare("DELETE FROM tasks").run();
     expect(await runBriefs(env, TUE, reply(good))).toBe(null);
@@ -80,6 +79,15 @@ describe("writing the brief", () => {
   it("covers the week on Mondays", async () => {
     await runBriefs(env, new Date("2026-12-28T05:00:00Z"), reply({ ...good, points: [{ kind: "risk", text: "This is 8 days late.", refs: ["T1"] }] }));
     expect(sent[0].messages[0].content).toContain("the last 7 days");
+  });
+  it("gives the dashboard's own number of finished tasks on Mondays", async () => {
+    const at = new Date("2026-12-28T05:00:00Z"), d = { ...(await loadDashboard(env, "w1", {}, at)), completedLast7: 7 };
+    expect(buildFacts(d, { finished: [], finishedCount: 5, created: 0 }, true).facts.totals.finishedInPeriod).toBe(7);
+    expect(buildFacts(d, { finished: [], finishedCount: 5, created: 0 }, false).facts.totals.finishedInPeriod).toBe(5);
+  });
+  it("logs Groq's error code but not its message", async () => {
+    const no = (async () => Response.json({ error: { code: "model_not_found", message: "SECRET" } }, { status: 404 })) as unknown as typeof fetch;
+    await expect(runBriefs(env, TUE, no)).rejects.toThrow(/^Groq answered 404 model_not_found$/);
   });
   it("never writes the same brief twice when two runs overlap", async () => {
     await Promise.all([runBriefs(env, TUE, reply(good)), runBriefs(env, TUE, reply(good))]);
@@ -104,7 +112,7 @@ describe("writing the brief", () => {
 });
 
 describe("trusting nothing in the answer", () => {
-  const facts = async () => buildFacts(await loadDashboard(env, "w1", {}, TUE), { finished: [], finishedCount: 0, created: 0, dateChanges: [] }, false);
+  const facts = async () => buildFacts(await loadDashboard(env, "w1", {}, TUE), { finished: [], finishedCount: 0, created: 0 }, false);
   const read = async (points: any[], summary = "ok") => { const f = await facts(); return readAnswer(JSON.stringify({ summary, points }), f.facts, f.ids); };
   const p = (text: string, refs: string[] = []) => ({ kind: "risk", text, refs });
   it("drops points with numbers that are not in the facts, or belong to a task it does not name", async () => {
@@ -114,13 +122,16 @@ describe("trusting nothing in the answer", () => {
     const r = await read([p("Late work (T1, T2).", ["T1", "T9", "T1"])], "83 are late");
     expect(r).toEqual({ summary: "", points: [{ kind: "risk", text: "Late work.", taskIds: ["a"] }] });
   });
+  it("drops a sentence that uses a label as a name", async () => {
+    expect(await read([p("T1 is late.", ["T1"]), p("Late.")], "T1 is late")).toEqual({ summary: "", points: [{ kind: "risk", text: "Late.", taskIds: [] }] });
+  });
   it("counts an answer with nothing usable as failed", async () => { await expect(read([p("99 problems")])).rejects.toThrow("no usable points"); });
 });
 
 it("keeps the question small for a busy workspace with long titles", async () => {
   for (let i = 0; i < 300; i++) add(`x${i}`, { title: `${i} ${"very long title ".repeat(20)}`, due: i % 2 ? "2026-12-01" : undefined });
-  const many = Array.from({ length: 8 }, (_, i) => ({ id: `f${i}`, title: "t".repeat(400), space: "s".repeat(200), times: 3 }));
-  const changes: Changes = { finished: many, finishedCount: 900, created: 900, dateChanges: many.map((m) => ({ ...m, id: `m${m.id}` })) };
+  const many = Array.from({ length: 8 }, (_, i) => ({ id: `f${i}`, title: "t".repeat(400), space: "s".repeat(200) }));
+  const changes: Changes = { finished: many, finishedCount: 900, created: 900 };
   const { facts, ids } = buildFacts(await loadDashboard(env, "w1", {}, TUE), changes, true);
   expect(buildPrompt(facts, true).length).toBeLessThanOrEqual(MAX_PROMPT_CHARS);
   expect(facts.tasks.length).toBeGreaterThan(5);
