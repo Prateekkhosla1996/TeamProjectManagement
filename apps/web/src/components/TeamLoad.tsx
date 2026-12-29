@@ -51,7 +51,7 @@ export default function TeamLoad({ rows: all, free: allFree, departments, depart
         <tbody>
           {rows.map((r) => (
             <tr key={r.userId}>
-              <th scope="row" className="py-0.5 pr-2 text-left font-medium text-on-surface"><span className="flex min-w-0 items-center gap-2"><Avatar name={r.name} /><span className="min-w-0"><span className="block truncate">{r.name}</span>{!only && of(r.userId) && <span className="flex *:min-w-0"><TagChip tag={of(r.userId)!} /></span>}</span></span></th>
+              <th scope="row" className="py-0.5 pr-2 text-left font-medium text-on-surface"><span className="flex min-w-0 items-center gap-2"><Avatar name={r.name} /><span className="min-w-0"><span className="block truncate">{r.name}</span>{!only && of(r.userId) && <><span className="hidden *:min-w-0 sm:flex"><TagChip tag={of(r.userId)!} /></span><span className="block truncate text-xs font-normal text-on-surface-variant sm:hidden">{of(r.userId)!.name}</span></>}</span></span></th>
               {cell(r, r.overdue, "overdue", "overdue")}
               {cell(r, r.week, "due in the next 7 days", "week")}
               {cell(r, r.nextWeek, "due in 8 to 14 days", "next_week")}
