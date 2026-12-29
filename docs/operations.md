@@ -91,6 +91,7 @@ It is **on whenever email is set up** (`EMAIL_FROM`, `SMTP_USER`, `SMTP_PASS`). 
 | Access control | Every route checks workspace membership and role on the server; non-members get 404 |
 | Requests | Bodies over 100 KB rejected; inputs validated with zod |
 | Responses | `Cache-Control: no-store`, `nosniff`, `X-Frame-Options: DENY` on the API; CSP and friends on the web app (`apps/web/public/_headers`) |
+| App files after a deploy | A file under `/assets/` that a server does not have yet is answered with 404 and `no-store`, so no browser keeps a wrong copy; refreshing the page is enough (`apps/api/src/appFiles.ts`) |
 | Large lists | A list view loads at most 2,000 top-level tasks (open work first) and tells the user when it is truncated |
 | Crashes | A UI error boundary shows a reload prompt instead of a blank page |
 | Dependencies | `npm audit --omit=dev` reports 0 known vulnerabilities |

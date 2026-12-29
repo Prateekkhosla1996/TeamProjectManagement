@@ -14,6 +14,8 @@ import { groupsFor } from "./live";
 import type { LiveEvent } from "./live";
 
 export interface Env {
+  /** The built web app. Optional so tests can run without it. */
+  ASSETS?: Fetcher;
   DB: D1Database;
   JWT_SECRET: string;
   /** Push notifications: the VAPID key pair as a JSON Web Key (secret). Without it, push is switched off. */

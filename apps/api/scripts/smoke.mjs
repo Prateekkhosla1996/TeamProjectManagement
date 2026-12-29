@@ -1507,5 +1507,17 @@ console.log("\n-- permanent delete of archived items --");
   check("emptying an empty archive is harmless", r.status === 200 && r.data.lists === 0 && r.data.spaces === 0);
 }
 
+// The web app's files: a real one may be kept for a year, a missing one must be "not found" and never kept.
+{
+  const site = BASE.replace(/\/api$/, "");
+  const page = await fetch(`${site}/w/anything/dashboard`), html = await page.text();
+  const script = html.match(/\/assets\/index-[^"]+\.js/)?.[0];
+  check("a page address opens the app", page.status === 200 && !!script);
+  const file = await fetch(site + script);
+  check("the app's script is served and may be kept", file.status === 200 && /javascript/.test(file.headers.get("content-type")) && /immutable/.test(file.headers.get("cache-control")) && file.headers.get("x-content-type-options") === "nosniff", file.headers.get("cache-control"));
+  const gone = await fetch(`${site}/assets/index-missing.js`);
+  check("a missing app file is not found and not kept", gone.status === 404 && gone.headers.get("cache-control") === "no-store", `${gone.status} ${gone.headers.get("cache-control")}`);
+}
+
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nAll checks passed");
 process.exit(failures ? 1 : 0);

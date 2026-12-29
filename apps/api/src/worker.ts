@@ -4,6 +4,7 @@
 // (discovery, client registration, token, revocation), lets only requests with a valid access token through to /mcp,
 // and hands everything else, including the /authorize page, to the normal app unchanged.
 import { OAuthProvider } from "@cloudflare/workers-oauth-provider";
+import { appFile } from "./appFiles";
 import app, { type Env } from "./index";
 import { mcpHandler, SCOPE_READ, SCOPE_WRITE } from "./mcp";
 
@@ -30,7 +31,8 @@ const providerFor = (request: Request) => (provider ??= new OAuthProvider<Env>({
 }));
 
 export default {
-  fetch: (request: Request, env: Env, ctx: ExecutionContext) => providerFor(request).fetch(request, env, ctx),
+  fetch: (request: Request, env: Env, ctx: ExecutionContext) =>
+    env.ASSETS && new URL(request.url).pathname.startsWith("/assets/") ? appFile(request, env.ASSETS) : providerFor(request).fetch(request, env, ctx),
   scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext) {
     app.scheduled(event, env, ctx);
     // Tidy expired connector tokens and grants out of KV (it only removes what has already expired).
