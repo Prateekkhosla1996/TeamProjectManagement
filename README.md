@@ -104,7 +104,8 @@ npm test                          # unit tests (crypto)
 node apps/api/scripts/smoke.mjs   # 472 API checks; needs `npm run dev:api` running
 node apps/api/scripts/connector.mjs   # 67 checks of the Claude connector, playing Claude; needs `npm run dev:api` running
 node apps/api/scripts/add-member.mjs  # 53 checks of adding people by email and the workspace name and time zone: roles, the invite email, address-bound invites; needs `npm run dev:api` running
-node apps/api/scripts/repeat.mjs      # 27 checks of weekly/monthly repeats on chosen days; needs `npm run dev:api` running
+node apps/api/scripts/states.mjs      # 60 checks of Delayed, On hold and Closed (reasons, counts, reminders, whole projects); same requirements
+node apps/api/scripts/repeat.mjs      # 35 checks of weekly/monthly repeats on chosen days; needs `npm run dev:api` running
 node apps/api/scripts/team-tasks.mjs  # 29 checks of the My Tasks person filter and who may use it; needs `npm run dev:api` running
 node apps/api/scripts/move.mjs        # 45 checks of moving tasks between lists and spaces and lists between spaces; needs `npm run dev:api` running
 node apps/api/scripts/push.mjs        # 52 checks of push notifications and deadline reminders, playing the browser; needs `npm run dev:api` running

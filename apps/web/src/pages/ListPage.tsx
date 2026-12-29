@@ -157,7 +157,6 @@ export default function ListPage() {
     const b = statusId === t.statusId ? {} : await statusChange(statusId, [t]);
     if (!b) return;
     if (position === undefined) patch.mutate({ id, b });
-    else if (statusId === t.statusId) patch.mutate({ id, b: { position } });
     else move.mutate({ id, statusId, position, ...b });
   };
   const toggle = (id: string) => setSelected((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });

@@ -54,7 +54,9 @@ export function ReasonHost() {
 
 function ReasonDialog({ q, onDone }: { q: Question; onDone: (a: Answer | null) => void }) {
   const [reason, setReason] = useState(q.current?.reason ?? "");
-  const [date, setDate] = useState(q.current?.checkOn ?? "");
+  // A day to check again that has already passed is not offered again; saving without a new one leaves it as it was.
+  const saved = q.current?.checkOn && q.current.checkOn >= localDay() ? q.current.checkOn : "";
+  const [date, setDate] = useState(saved);
   const [onClose, setOnClose] = useState<"next" | "stop">("next");
   const back = useRef(document.activeElement as HTMLElement | null);
   const box = useRef<HTMLFormElement>(null);
@@ -79,7 +81,7 @@ function ReasonDialog({ q, onDone }: { q: Question; onDone: (a: Answer | null) =
     if (!said) return;
     onDone({
       reason: said,
-      ...(!q.project && q.state === "on_hold" && (date || q.current) && { checkOn: date || null }),
+      ...(!q.project && q.state === "on_hold" && date !== saved && { checkOn: date || null }),
       ...(dated && q.state === "delayed" && date && { dueDate: date }),
       ...(q.state === "closed" && q.repeats && { onClose }),
     });

@@ -90,7 +90,7 @@ export async function loadDashboard(env: Env, wid: string, { listId, spaceId }: 
   return {
     today,
     openTasks: open.length, overdue: todo.counts.overdue, dueThisWeek: open.filter((t) => !t.held && t.dueDate && t.dueDate >= today && t.dueDate <= weekOut).length,
-    unassigned: todo.counts.unassigned, lateStart: todo.counts.late_start, completedLast7: sum("done7"),
+    unassigned: open.filter((t) => !t.assigneeIds.length).length, lateStart: todo.counts.late_start, completedLast7: sum("done7"),
     decisions: todo,
     health: projectHealth(open, doneBy, spaceId ? "list" : "space", today, said),
     stopped: {
