@@ -426,6 +426,7 @@ r = await call("GET", `/workspaces/${wid}/guest-access`, owner);
 check("admin can list guest access", (r.data.access[guestId] ?? []).includes(engineering.id));
 r = await call("GET", `/workspaces/${wid}/dashboard`, guest);
 check("guest cannot view the dashboard (403)", r.status === 403);
+check("guest cannot read the AI brief (403)", (await call("GET", `/workspaces/${wid}/brief`, guest)).status === 403);
 
 // automations
 const auto = (await call("POST", `/spaces/${general.id}/lists`, owner, { name: "Automated" })).data.id;
@@ -491,6 +492,9 @@ const scoped = (await call("GET", `/workspaces/${wid}/dashboard?listId=${auto}`,
 check("dashboard can be scoped to one list", scoped.openTasks === 1 && scoped.completedLast7 === 1, JSON.stringify(scoped));
 r = await call("GET", `/workspaces/${wid}/dashboard`, outsider);
 check("dashboard denied to outsiders (404)", r.status === 404);
+check("AI brief denied to outsiders (404)", (await call("GET", `/workspaces/${wid}/brief`, outsider)).status === 404);
+r = await call("GET", `/workspaces/${wid}/brief`, m2);
+check("a member can ask for the AI brief", r.status === 200 && ["off", "none", "ready"].includes(r.data.state), JSON.stringify(r.data));
 
 // docs
 r = await call("POST", `/spaces/${engineering.id}/docs`, m2, { title: "Runbook", body: "# Runbook\n\nSteps here." });

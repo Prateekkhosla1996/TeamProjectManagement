@@ -5,6 +5,7 @@ import { app, registerHardening } from "./core";
 import type { Env } from "./core";
 import { sendPendingPushes, runPushReminders } from "./pushJobs";
 import { DAILY_CRON, runLocalDaily } from "./jobs";
+import { runBriefs } from "./brief";
 import { registerAuth } from "./routes/auth";
 import { registerConnector } from "./routes/connector";
 import { registerPush } from "./routes/push";
@@ -43,6 +44,8 @@ export default {
     ctx.waitUntil((async () => { await sendPendingPushes(env); await runPushReminders(env); })().catch((e) => console.error("push job failed:", (e as Error).message)));
     // Every 10 minutes too: Inbox reminders and the daily digest, once it is 9:00 in each workspace's time zone.
     ctx.waitUntil(runLocalDaily(env).catch((e) => console.error("daily job failed:", (e as Error).message)));
+    // And the day's AI brief, on its own so that trouble at the AI provider never touches reminders or digests.
+    if (event.cron !== DAILY_CRON) ctx.waitUntil(runBriefs(env).then(() => undefined, (e) => console.error("brief job failed:", (e as Error).message)));
     if (event.cron !== DAILY_CRON) return;
     ctx.waitUntil(
       (async () => {

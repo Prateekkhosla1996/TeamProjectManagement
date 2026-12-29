@@ -7,7 +7,7 @@ import { emailConfigured, buildEmail, sendEmail } from "./email";
 import type { EmailItem } from "./email";
 
 /** "09:00" → minutes after local midnight: when each time zone's digest and Inbox reminders go out. */
-const dailyMinute = (env: Env) => {
+export const dailyMinute = (env: Env) => {
   const m = /^(\d{1,2}):(\d{2})$/.exec(env.DIGEST_LOCAL ?? "09:00");
   return m ? Math.min(23, +m[1]) * 60 + Math.min(59, +m[2]) : 540;
 };

@@ -1,0 +1,128 @@
+import { readFileSync, readdirSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { DatabaseSync } from "node:sqlite";
+import { beforeEach, describe, expect, it } from "vitest";
+import { MAX_PROMPT_CHARS, buildFacts, buildPrompt, latestBrief, readAnswer, runBriefs, type Changes } from "../src/brief";
+import { loadDashboard } from "../src/routes/dashboard";
+import type { Env } from "../src/core";
+
+// The real job on an in-memory database with every migration applied; only Groq is replaced.
+const dir = fileURLToPath(new URL("../migrations/", import.meta.url).href);
+function d1(db: DatabaseSync) {
+  const stmt = (sql: string, args: any[] = []): any => {
+    const all = () => ({ results: db.prepare(sql).all(...args) as any[] });
+    return { bind: (...a: any[]) => stmt(sql, a), all: async () => all(), first: async () => all().results[0] ?? null, run: async () => all(), all_: all };
+  };
+  return { prepare: (sql: string) => stmt(sql), batch: async (s: any[]) => s.map((x) => x.all_()) };
+}
+const TUE = new Date("2026-12-29T05:00:00Z"); // 10:30 in India
+let db: DatabaseSync, env: Env, sent: any[];
+const add = (id: string, o: { title?: string; due?: string; status?: string; done?: string; ws?: string } = {}) =>
+  db.prepare("INSERT INTO tasks (id, workspace_id, list_id, title, description, status_id, priority, due_date, position, created_by, completed_at, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)")
+    .run(id, o.ws ?? "w1", `${o.ws ?? "w1"}-l`, o.title ?? `Task ${id}`, "SECRET description", `${o.ws ?? "w1"}-${o.status ?? "todo"}`, "none", o.due ?? null, 1, "u1", o.done ?? null, "2026-12-01 00:00:00", "2026-12-28T00:00:00.000Z");
+function workspace(w: string) {
+  db.prepare("INSERT INTO workspaces (id, name) VALUES (?,?)").run(w, w);
+  db.prepare("INSERT INTO memberships (workspace_id, user_id, role) VALUES (?,?,?)").run(w, "u1", "owner");
+  db.prepare("INSERT INTO spaces (id, workspace_id, name, position) VALUES (?,?,?,1)").run(`${w}-s`, w, "Launch");
+  db.prepare("INSERT INTO lists (id, workspace_id, space_id, name, position) VALUES (?,?,?,?,1)").run(`${w}-l`, w, `${w}-s`, "Plan");
+  for (const c of ["todo", "done"]) db.prepare("INSERT INTO statuses (id, list_id, name, color, category, position) VALUES (?,?,?,?,?,1)").run(`${w}-${c}`, `${w}-l`, c, "#888888", c);
+}
+const reply = (body: unknown, finish = "stop", status = 200) => (async (_u: any, init: any) => {
+  sent.push(JSON.parse(init.body));
+  return new Response(JSON.stringify({ choices: [{ finish_reason: finish, message: { content: typeof body === "string" ? body : JSON.stringify(body) } }] }), { status });
+}) as unknown as typeof fetch;
+const good = { summary: "1 task is overdue.", points: [{ kind: "risk", text: "This is 9 days late.", refs: ["T1"] }] };
+const later = (min: number) => new Date(TUE.getTime() + min * 60_000);
+
+beforeEach(() => {
+  db = new DatabaseSync(":memory:");
+  for (const f of readdirSync(dir).sort()) db.exec(readFileSync(dir + f, "utf8"));
+  db.prepare("INSERT INTO users (id, email, name, password_hash) VALUES (?,?,?,?)").run("u1", "asha.private@example.com", "Asha", "x");
+  workspace("w1");
+  sent = [];
+  env = { DB: d1(db) as any, JWT_SECRET: "x", GROQ_API_KEY: "test-key" };
+  add("a", { due: "2026-12-20" });
+  db.prepare("INSERT INTO task_assignees (task_id, user_id) VALUES ('a','u1')").run();
+});
+
+describe("writing the brief", () => {
+  it("writes once a day and shows it, with tasks as they are now", async () => {
+    expect(await latestBrief(env, "w1", "2026-12-29")).toEqual({ state: "none" });
+    expect(await runBriefs(env, TUE, reply(good))).toBe("w1");
+    expect(await runBriefs(env, later(20), reply(good))).toBe(null);
+    expect(sent).toHaveLength(1);
+    db.prepare("UPDATE tasks SET title = 'New name'").run();
+    const r = await latestBrief(env, "w1", "2026-12-29");
+    expect(r).toMatchObject({ state: "ready", brief: { day: "2026-12-29", summary: good.summary, points: [{ kind: "risk", tasks: [{ id: "a", title: "New name", listId: "w1-l" }] }] } });
+    db.prepare("DELETE FROM tasks").run();
+    expect((await latestBrief(env, "w1", "2026-12-29") as any).brief.points[0].tasks).toEqual([]);
+    expect(await latestBrief(env, "w1", "2027-01-05")).toEqual({ state: "none" });
+  });
+  it("sends what Groq needs, and no descriptions, email addresses or event details", async () => {
+    for (let i = 0; i < 2; i++) db.prepare("INSERT INTO activity_events (id, workspace_id, actor_id, entity_type, entity_id, action, detail, created_at) VALUES (?,?,?,?,?,?,?,?)").run(`e${i}`, "w1", "u1", "task", "a", "updated", '{"dueDate":"2026-12-20","description":"SECRET"}', "2026-12-29 01:00:00");
+    await runBriefs(env, TUE, reply(good));
+    expect(sent[0]).toMatchObject({ model: "openai/gpt-oss-120b", response_format: { json_schema: { strict: true } } });
+    const prompt = sent[0].messages[0].content;
+    expect(prompt).toContain('"daysLate":9');
+    expect(prompt).toContain("Asha");
+    expect(prompt).toContain("dates changed 2 times");
+    expect(JSON.stringify(sent[0])).not.toMatch(/SECRET|asha\.private|test-key/);
+  });
+  it("does nothing without a key, before 9:00, at weekends or with no open tasks", async () => {
+    expect(await runBriefs({ ...env, GROQ_API_KEY: undefined }, TUE, reply(good))).toBe(null);
+    expect(await latestBrief({ ...env, GROQ_API_KEY: undefined }, "w1", "2026-12-29")).toEqual({ state: "off" });
+    expect(await runBriefs(env, new Date("2026-12-29T03:00:00Z"), reply(good))).toBe(null); // 8:30
+    expect(await runBriefs(env, new Date("2026-12-27T05:00:00Z"), reply(good))).toBe(null); // Sunday
+    db.prepare("DELETE FROM tasks").run();
+    expect(await runBriefs(env, TUE, reply(good))).toBe(null);
+    expect(sent).toHaveLength(0);
+  });
+  it("covers the week on Mondays", async () => {
+    await runBriefs(env, new Date("2026-12-28T05:00:00Z"), reply({ ...good, points: [{ kind: "risk", text: "This is 8 days late.", refs: ["T1"] }] }));
+    expect(sent[0].messages[0].content).toContain("the last 7 days");
+  });
+  it("never writes the same brief twice when two runs overlap", async () => {
+    await Promise.all([runBriefs(env, TUE, reply(good)), runBriefs(env, TUE, reply(good))]);
+    expect(sent).toHaveLength(1);
+  });
+  it.each([["busy", reply("", "stop", 429)], ["too big", reply("", "stop", 413)], ["cut short", reply('{"summary":"', "length")], ["not JSON", reply("Sorry")], ["wrong shape", reply({ summary: 1 })]])(
+    "tries again later, three times at most, when the answer is %s", async (_name, bad) => {
+      await expect(runBriefs(env, TUE, bad)).rejects.toThrow();
+      expect(await latestBrief(env, "w1", "2026-12-29")).toEqual({ state: "none" });
+      expect(await runBriefs(env, later(10), bad)).toBe(null);
+      await expect(runBriefs(env, later(20), bad)).rejects.toThrow();
+      await expect(runBriefs(env, later(40), bad)).rejects.toThrow();
+      expect(await runBriefs(env, later(60), bad)).toBe(null);
+      expect(sent).toHaveLength(3);
+    });
+  it("lets other workspaces go first when one fails", async () => {
+    workspace("w2"); add("b", { ws: "w2", due: "2026-12-20" });
+    await expect(runBriefs(env, TUE, reply("Sorry"))).rejects.toThrow();
+    expect(await runBriefs(env, later(20), reply(good))).toBe("w2");
+    expect(await runBriefs(env, later(30), reply(good))).toBe("w1");
+  });
+});
+
+describe("trusting nothing in the answer", () => {
+  const facts = async () => buildFacts(await loadDashboard(env, "w1", {}, TUE), { finished: [], finishedCount: 0, created: 0, dateChanges: [] }, false);
+  const read = async (points: any[], summary = "ok") => { const f = await facts(); return readAnswer(JSON.stringify({ summary, points }), f.facts, f.ids); };
+  const p = (text: string, refs: string[] = []) => ({ kind: "risk", text, refs });
+  it("drops points with numbers that are not in the facts, or belong to a task it does not name", async () => {
+    expect((await read([p("There are 47 late."), p("It is 9 days late."), p("It is 9 days late.", ["T1"])])).points).toEqual([{ kind: "risk", text: "It is 9 days late.", taskIds: ["a"] }]);
+  });
+  it("drops unknown tasks and labels in the text, and a summary with a made-up number", async () => {
+    const r = await read([p("Late work (T1, T2).", ["T1", "T9", "T1"])], "83 are late");
+    expect(r).toEqual({ summary: "", points: [{ kind: "risk", text: "Late work.", taskIds: ["a"] }] });
+  });
+  it("counts an answer with nothing usable as failed", async () => { await expect(read([p("99 problems")])).rejects.toThrow("no usable points"); });
+});
+
+it("keeps the question small for a busy workspace with long titles", async () => {
+  for (let i = 0; i < 300; i++) add(`x${i}`, { title: `${i} ${"very long title ".repeat(20)}`, due: i % 2 ? "2026-12-01" : undefined });
+  const many = Array.from({ length: 8 }, (_, i) => ({ id: `f${i}`, title: "t".repeat(400), space: "s".repeat(200), times: 3 }));
+  const changes: Changes = { finished: many, finishedCount: 900, created: 900, dateChanges: many.map((m) => ({ ...m, id: `m${m.id}` })) };
+  const { facts, ids } = buildFacts(await loadDashboard(env, "w1", {}, TUE), changes, true);
+  expect(buildPrompt(facts, true).length).toBeLessThanOrEqual(MAX_PROMPT_CHARS);
+  expect(facts.tasks.length).toBeGreaterThan(5);
+  expect(ids.size).toBe(facts.tasks.length);
+});

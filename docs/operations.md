@@ -275,6 +275,26 @@ Pushes are sent right after the change; a job every 10 minutes (second entry und
 
 **Testing.** Locally, `PUSH_PROVIDER=log` in `.dev.vars` encrypts each push for real and records it instead of sending it; `node apps/api/scripts/push.mjs` runs 49 checks. `apps/api/test/push.test.ts` decrypts our pushes with a separate implementation and verifies the signature.
 
+## 3g. AI brief (Groq)
+
+A few sentences at the top of the dashboard: what changed, what is at risk and what needs a decision. It is off until a Groq key exists.
+
+**Switch it on.** Get approval to share the data below, create a key at https://console.groq.com/keys, turn on Zero Data Retention at https://console.groq.com/settings/data-controls, then from `apps/api` run the command and paste the key when asked:
+
+```powershell
+npx.cmd wrangler secret put GROQ_API_KEY
+```
+
+The first brief appears within about 10 minutes on a weekday after 9:00 (workspace time; `DIGEST_LOCAL`). To switch it off: `npx.cmd wrangler secret delete GROQ_API_KEY`.
+
+**What is sent to Groq (US servers).** Totals, project names, people's names with their late and upcoming counts, and up to about 30 task titles with their project, owners and how late they are. Never descriptions, comments, files or email addresses. Titles are sent as people typed them.
+
+**How it works.** The 10-minute job writes one brief per workspace on weekdays and stores it in `ai_briefs` (kept 60 days); Monday's covers the past week. Opening the dashboard only reads the stored one. The numbers are the dashboard's own; a sentence with a number that is not in them, or a task that does not exist, is left out. That catches invented numbers, not every wrong sentence, so the card says to check before acting. A failed try is repeated up to 3 times a day, at least 15 minutes apart; without a brief the dashboard looks as it did before. Guests cannot see it.
+
+**Limits.** One request a day per workspace, at most one per run, kept small enough for a limit of 8,000 tokens a minute. Check your own limits at https://console.groq.com/settings/limits. The model is `openai/gpt-oss-120b`; if Groq retires it, set `AI_MODEL` under `vars` in `wrangler.jsonc`. Failures are in the Worker's logs as "brief job failed".
+
+**Testing.** Locally, `AI_PROVIDER=sample` in `.dev.vars` writes a made-up brief without calling Groq. `apps/api/test/brief.test.ts` runs the real job with stand-in replies.
+
 ## 4. Backups and recovery
 
 - **Export (do this weekly during beta):**

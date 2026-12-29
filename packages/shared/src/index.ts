@@ -446,6 +446,16 @@ export interface Automation {
 export interface DocSummary { id: string; spaceId: string; title: string; updatedAt: string; updatedByName: string }
 export interface DocFull extends DocSummary { body: string; createdByName: string }
 export interface TemplateInfo { id: string; name: string; taskCount: number; statusCount: number; fieldCount: number; createdAt: string }
+/** The AI-written brief on the dashboard. "off": not set up. "none": nothing written yet. */
+export interface Brief {
+  /** The workspace's local day it was written for, YYYY-MM-DD. */
+  day: string;
+  writtenAt: string;
+  /** Can be empty, when the AI's summary did not match the numbers. */
+  summary: string;
+  points: { kind: "changed" | "risk" | "decision"; text: string; tasks: { id: string; title: string; listId: string }[] }[];
+}
+export type BriefState = { state: "off" | "none" } | { state: "ready"; brief: Brief };
 /** Why a task needs someone's attention. */
 export type DecisionReason = "overdue" | "unassigned" | "blocked" | "late_start" | "quiet";
 export interface DecisionItem {

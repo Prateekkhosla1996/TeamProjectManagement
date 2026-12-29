@@ -5,6 +5,7 @@ import { formatDuration, type ViewConfig } from "@team-pm/shared";
 import { api } from "../api";
 import { useAuth } from "../auth";
 import { headline } from "../dashboard";
+import BriefPoints from "../components/BriefPoints";
 import DecisionList from "../components/DecisionList";
 import ProjectHealthList from "../components/ProjectHealthList";
 import TeamLoad from "../components/TeamLoad";
@@ -69,6 +70,8 @@ export default function DashboardPage() {
     queryFn: () => api.dashboard(wid, kind === "list" ? { listId: id } : kind === "space" ? { spaceId: id } : undefined),
   });
   const d = q.data;
+  // Written once a day for the whole workspace. If it is off, missing or fails to load, the page simply goes without it.
+  const brief = useQuery({ queryKey: ["brief", wid], queryFn: () => api.brief(wid), enabled: !scope, staleTime: 10 * 60_000, retry: false });
   const delta = d ? d.completedLast7 - d.completedPrev7 : 0;
   const weekHours = (sec: number) => `${Math.round(sec / 360) / 10}h`;
   const scopeName = kind === "space" ? tree.data?.spaces.find((x) => x.id === id)?.name ?? "this space" : kind === "list" ? tree.data?.spaces.flatMap((x) => x.lists).find((l) => l.id === id)?.name ?? "this list" : "the whole workspace";
@@ -107,6 +110,7 @@ export default function DashboardPage() {
           <section aria-label="Summary" className="card wash p-5 sm:p-6">
             <h2 className="max-w-3xl text-[22px] leading-8 font-semibold tracking-tight text-balance text-on-surface">{headline(d)}</h2>
             <p className="mt-1 text-sm text-on-surface-variant">{d.openTasks} open task{d.openTasks === 1 ? "" : "s"} in {scopeName}, counting subtasks. {d.dueThisWeek} due in the next 7 days.</p>
+            {!scope && brief.data?.state === "ready" && <BriefPoints brief={brief.data.brief} today={d.today} onOpen={(t) => nav(`/w/${wid}/l/${t.listId}?task=${t.id}`)} />}
           </section>
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-5 max-lg:[&>:last-child]:col-span-2">
             <Stat icon="warning" label="Overdue" value={d.overdue} tone={d.overdue ? "bg-error-container text-on-error-container" : "bg-surface-container text-on-surface-variant"} note={d.overdue ? "Past their due date" : "Nothing is late"} onClick={openAll(d.overdue, "overdue")} />

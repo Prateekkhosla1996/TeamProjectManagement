@@ -25,6 +25,12 @@ export interface Env {
   PUSH_REMINDER_LOCAL?: string;
   /** Local time ("HH:MM", in each person's workspace time zone) from which the daily digest and Inbox reminders go out. Default 09:00. */
   DIGEST_LOCAL?: string;
+  /** The AI brief on the dashboard: Groq's API key (secret). Without it the brief is switched off and nothing is sent. */
+  GROQ_API_KEY?: string;
+  /** Groq model id, when it should differ from the default in brief.ts (models get retired). */
+  AI_MODEL?: string;
+  /** "sample" (local development only): write made-up briefs without calling Groq. */
+  AI_PROVIDER?: string;
   /** Claude connector: storage for OAuth clients, grants and tokens (hashed). Without it, connecting is switched off. */
   OAUTH_KV?: KVNamespace;
   /** Claude connector: the OAuth helpers, put here by the provider in worker.ts for every request it passes to the app. */
