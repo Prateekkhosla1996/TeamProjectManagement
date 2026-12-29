@@ -135,7 +135,8 @@ export const MAX_EXPORT_ROWS = 50_000;
 // logged. One batch of read-only queries, each scoped to this workspace. Secrets, personal inboxes, other people's private
 // saved views and attachment file bytes are left out (attachments are listed by name, size and type).
 export const BACKUP_SQL: Record<BackupSection, string> = {
-  members: "SELECT u.id, u.name, u.email, m.role, u.created_at FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = ?1 ORDER BY u.name",
+  departments: "SELECT * FROM departments WHERE workspace_id = ?1 ORDER BY name",
+  members: "SELECT u.id, u.name, u.email, m.role, m.department_id, u.created_at FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = ?1 ORDER BY u.name",
   guestSpaces: "SELECT user_id, space_id FROM guest_spaces WHERE workspace_id = ?1",
   spaces: "SELECT * FROM spaces WHERE workspace_id = ?1 ORDER BY position",
   lists: "SELECT * FROM lists WHERE workspace_id = ?1 ORDER BY space_id, position",

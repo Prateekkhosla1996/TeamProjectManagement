@@ -26,7 +26,7 @@ export function groupsFor(method: string, path: string): LiveGroup[] {
   if (/\/live$/.test(p)) return [];
   // Asking for a summary changes nothing anyone else is looking at.
   if (/\/summary$/.test(p)) return [];
-  if (/\/(members|invites|guest-access)(\/|$)/.test(p) || /^\/invites\//.test(p)) return ["members"];
+  if (/\/(members|invites|guest-access|departments)(\/|$)/.test(p) || /^\/invites\//.test(p)) return ["members"];
   if (/^\/docs(\/|$)/.test(p) || /^\/spaces\/[^/]+\/docs$/.test(p)) return ["docs"];
   if (/^\/tasks\/[^/]+\/docs(\/|$)/.test(p)) return ["content", "docs"];
   // Creating, renaming or deleting a tag changes the tag list and the chips on tasks.

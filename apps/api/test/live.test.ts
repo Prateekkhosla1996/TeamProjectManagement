@@ -32,6 +32,7 @@ describe("groupsFor", () => {
     expect(groupsFor("PATCH", "/api/workspaces/w/members/u")).toEqual(["members"]);
     expect(groupsFor("PUT", "/api/workspaces/w/members/u/spaces")).toEqual(["members"]);
     expect(groupsFor("POST", "/api/workspaces/w/invites")).toEqual(["members"]);
+    expect(groupsFor("POST", "/api/workspaces/w/departments/move")).toEqual(["members"]);
   });
   it("docs are their own group; task links touch both", () => {
     expect(groupsFor("PATCH", "/api/docs/1")).toEqual(["docs"]);

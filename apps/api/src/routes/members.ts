@@ -67,15 +67,17 @@ export function registerMembers(app: App) {
   app.get("/api/workspaces/:wid/members", async (c: AppCtx) => {
     const wid = param(c, "wid");
     const role = await need(c, wid);
-    const { results } = await c.env.DB.prepare(
-      "SELECT u.id AS userId, u.name, u.email, m.role, u.placeholder FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = ? ORDER BY u.name",
-    ).bind(wid).all<any>();
-    // Guests can see names (to read assignees) but not other people's email addresses.
-    const members: Member[] = results.map((m) => ({
+    const [people, departments] = await c.env.DB.batch<any>([
+      c.env.DB.prepare("SELECT u.id AS userId, u.name, u.email, m.role, u.placeholder, m.department_id FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = ? ORDER BY u.name").bind(wid),
+      c.env.DB.prepare("SELECT id, name, color FROM departments WHERE workspace_id = ? ORDER BY lower(name)").bind(wid),
+    ]);
+    // Guests can see names (to read assignees) but not other people's email addresses, nor how the team is organised.
+    const members: Member[] = people.results.map((m: any) => ({
       userId: m.userId, name: m.name, role: m.role, placeholder: !!m.placeholder,
       email: m.placeholder || (role === "guest" && m.userId !== c.get("userId")) ? "" : m.email,
+      departmentId: role === "guest" ? null : m.department_id,
     }));
-    return c.json({ members });
+    return c.json({ members, departments: role === "guest" ? [] : departments.results });
   });
 
   // Any member can add a name so work can be assigned to someone who has no account yet.
@@ -129,6 +131,8 @@ export function registerMembers(app: App) {
       c.env.DB.prepare(`INSERT OR IGNORE INTO task_watchers (task_id, user_id) SELECT task_id, ?2 FROM task_watchers WHERE user_id = ?1 AND task_id IN (${mine})`).bind(target, intoUserId, wid),
       c.env.DB.prepare("UPDATE automations SET action_value = ?2 WHERE action_type = 'assign_user' AND action_value = ?1 AND workspace_id = ?3").bind(target, intoUserId, wid),
       c.env.DB.prepare("UPDATE tasks SET assigned_by = ?2 WHERE assigned_by = ?1 AND workspace_id = ?3").bind(target, intoUserId, wid),
+      // The account keeps its own department; if it has none, it takes over the name's.
+      c.env.DB.prepare("UPDATE memberships SET department_id = (SELECT department_id FROM memberships WHERE workspace_id = ?1 AND user_id = ?2) WHERE workspace_id = ?1 AND user_id = ?3 AND department_id IS NULL").bind(wid, target, intoUserId),
       c.env.DB.prepare("DELETE FROM users WHERE id = ? AND placeholder = 1").bind(target),
       logActivity(c, wid, "member", target, "placeholder_merged", { name: p.name, into: intoUserId }),
     ]);

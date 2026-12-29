@@ -5,7 +5,7 @@ import { api } from "../api";
 import { useTags } from "../hooks";
 import { TagChip } from "./shared";
 
-const COLOR_NAMES = ["Indigo", "Sky blue", "Green", "Amber", "Red", "Pink", "Purple", "Grey"]; // same order as TAG_COLORS
+export const COLOR_NAMES = ["Indigo", "Sky blue", "Green", "Amber", "Red", "Pink", "Purple", "Grey"]; // same order as TAG_COLORS
 
 /** Tags on one task: shows them, lets people add an existing tag (tap) or type a new one. */
 export function TagField({ wid, tagIds, canEdit, onSet, onManage }: { wid: string; tagIds: string[]; canEdit: boolean; onSet: (ids: string[]) => void; onManage?: () => void }) {

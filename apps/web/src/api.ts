@@ -1,4 +1,4 @@
-import type { OtpChallenge, InviteInfo, ImportResult, ImportRow, ArchivedData, PurgeResult, Attachment, EmailMode, MeResponse, MyTasksResponse, OnboardingProgress, OnboardingState, ActivityItem, BriefState, PeriodSummary, DashboardData, DocFull, DocSummary, TemplateInfo, TimeEntry, ViewConfig, Comment, ListDetail, Member, NotificationItem, SearchResult, SpaceNode, Tag, Task, TaskDetail, User, Workspace, AddMemberResult, InvitePreview } from "@team-pm/shared";
+import type { OtpChallenge, InviteInfo, ImportResult, ImportRow, ArchivedData, PurgeResult, Attachment, EmailMode, MeResponse, MyTasksResponse, OnboardingProgress, OnboardingState, ActivityItem, BriefState, Department, PeriodSummary, DashboardData, DocFull, DocSummary, TemplateInfo, TimeEntry, ViewConfig, Comment, ListDetail, Member, NotificationItem, SearchResult, SpaceNode, Tag, Task, TaskDetail, User, Workspace, AddMemberResult, InvitePreview } from "@team-pm/shared";
 
 const TOKEN_KEY = "teampm.token";
 export const getToken = () => localStorage.getItem(TOKEN_KEY);
@@ -103,7 +103,11 @@ export const api = {
   deleteArchived: (wid: string) => req<PurgeResult>("DELETE", `/workspaces/${wid}/archived`),
   deleteSpace: (id: string) => req<PurgeResult>("DELETE", `/spaces/${id}`),
   deleteList: (id: string) => req<PurgeResult>("DELETE", `/lists/${id}`),
-  members: (wid: string) => req<{ members: Member[] }>("GET", `/workspaces/${wid}/members`),
+  members: (wid: string) => req<{ members: Member[]; departments: Department[] }>("GET", `/workspaces/${wid}/members`),
+  createDepartment: (wid: string, name: string) => req<Department>("POST", `/workspaces/${wid}/departments`, { name }),
+  patchDepartment: (wid: string, id: string, b: { name?: string; color?: string }) => req<Department>("PATCH", `/workspaces/${wid}/departments/${id}`, b),
+  deleteDepartment: (wid: string, id: string) => req("DELETE", `/workspaces/${wid}/departments/${id}`),
+  moveToDepartment: (wid: string, departmentId: string | null, userIds: string[]) => req("POST", `/workspaces/${wid}/departments/move`, { departmentId, userIds }),
   setMemberRole: (wid: string, uid: string, role: string) => req("PATCH", `/workspaces/${wid}/members/${uid}`, { role }),
   removeMember: (wid: string, uid: string) => req("DELETE", `/workspaces/${wid}/members/${uid}`),
   connectDetails: (handle: string) => req<{ clientName: string; clientDomain: string | null; redirectHost: string; loopback: boolean; scope: string[] }>("GET", `/oauth/consent/${encodeURIComponent(handle)}`),

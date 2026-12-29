@@ -87,8 +87,9 @@ export default function DashboardPage() {
   const members = useQuery({ queryKey: ["members", wid], queryFn: () => api.members(wid) });
   const people = members.data?.members ?? [];
   const names = useMemo(() => new Map((members.data?.members ?? []).map((m) => [m.userId, m.name])), [members.data]);
+  const departmentOf = new Map(people.map((m) => [m.userId, m.departmentId]));
   const busy = new Set(d?.load.map((r) => r.userId));
-  const free = people.filter((m) => m.role !== "guest" && !busy.has(m.userId)).map((m) => m.name).sort((a, b) => a.localeCompare(b));
+  const free = people.filter((m) => m.role !== "guest" && !busy.has(m.userId)).sort((a, b) => a.name.localeCompare(b.name));
   const maxWeek = Math.max(1, ...(d?.completedByWeek.map((w) => w.count) ?? [1]));
 
   return (
@@ -129,7 +130,7 @@ export default function DashboardPage() {
             <DecisionList key={scope} data={d.decisions} today={d.today} members={people} names={names} onOpen={(t) => nav(`/w/${wid}/l/${t.listId}?task=${t.id}`)} />
           </Card>
           <Card icon="group" title="Team load" note={`Tasks by when they are due. A task shared by several people counts for each of them.${isAdmin ? " Click a number to see the tasks." : ""}`}>
-            <TeamLoad rows={d.load} free={free} canOpen={(userId) => isAdmin || userId === user?.id} onOpen={open} />
+            <TeamLoad rows={d.load} free={free} departments={members.data?.departments ?? []} departmentOf={departmentOf} canOpen={(userId) => isAdmin || userId === user?.id} onOpen={open} />
           </Card>
           </div>
           <div className="grid grid-cols-1 gap-4">

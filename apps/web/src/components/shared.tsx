@@ -75,7 +75,7 @@ export function StatusChip({ status }: { status?: Status }) {
 }
 
 /** The same status pill as a control: the browser's own menu, so it works with a keyboard, on phones and inside clipped cards. */
-export function StatusSelect({ statuses, value, onChange, label }: { statuses: Status[]; value: string; onChange: (id: string) => void; label: string }) {
+export function StatusSelect({ statuses, value, onChange, label }: { statuses: Pick<Status, "id" | "name" | "color">[]; value: string; onChange: (id: string) => void; label: string }) {
   const s = statuses.find((x) => x.id === value);
   return (
     <span className="relative inline-flex max-w-full items-center" style={colorVar(s?.color ?? "#94a3b8")}>
@@ -100,7 +100,7 @@ export function StatusBar({ parts, className = "h-2" }: { parts: { name: string;
 }
 
 /** A tag shown as a small label. The colour is a dot, so the text always keeps good contrast. */
-export function TagChip({ tag, onRemove }: { tag: Tag; onRemove?: () => void }) {
+export function TagChip({ tag, onRemove }: { tag: Pick<Tag, "name" | "color">; onRemove?: () => void }) {
   return (
     <span className={`chip tint tint-ink max-w-[10rem] gap-1.5 ${onRemove ? "pointer-coarse:py-0" : ""}`} style={colorVar(tag.color)}>
       <span className="fill h-1.5 w-1.5 shrink-0 rounded-full" aria-hidden="true" />

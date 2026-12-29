@@ -30,7 +30,7 @@ export function exportFileName(label: string, date = new Date(), ext: "csv" | "j
 /** What a full workspace backup holds, in file order. Secrets (passwords, invite links, reset tokens, codes), personal
  *  inboxes (notifications), other people's private saved views and the bytes of attached files are never included. */
 export const BACKUP_SECTIONS = [
-  "members", "guestSpaces", "spaces", "lists", "statuses", "customFields", "tags", "tasks", "taskAssignees", "taskTags",
+  "departments", "members", "guestSpaces", "spaces", "lists", "statuses", "customFields", "tags", "tasks", "taskAssignees", "taskTags",
   "taskWatchers", "taskDependencies", "checklistItems", "customFieldValues", "comments", "commentMentions", "timeEntries",
   "docs", "taskDocs", "savedViews", "automations", "templates", "attachments", "activity",
 ] as const;

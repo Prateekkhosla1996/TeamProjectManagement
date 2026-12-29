@@ -1396,7 +1396,7 @@ check("(setup) a member saves a private view", privView.status === 201 || privVi
 const b1 = await bk(owner);
 check("the owner can download a full backup", b1.status === 200 && b1.data?.format === "team-pm-backup" && b1.data.version === 1 && b1.data.complete === true, `${b1.status} ${b1.text.slice(0, 160)}`);
 check("it is a download, never rendered", /^attachment; filename="team-pm-.*-backup-\d{4}-\d{2}-\d{2}\.json"/.test(b1.headers.get("content-disposition") ?? "") && /sandbox/.test(b1.headers.get("content-security-policy") ?? ""));
-const want = ["members", "spaces", "lists", "statuses", "tasks", "comments", "checklistItems", "timeEntries", "docs", "tags", "taskTags", "customFields", "customFieldValues", "automations", "templates", "attachments", "activity"];
+const want = ["departments", "members", "spaces", "lists", "statuses", "tasks", "comments", "checklistItems", "timeEntries", "docs", "tags", "taskTags", "customFields", "customFieldValues", "automations", "templates", "attachments", "activity"];
 check("it holds every section", want.every((k) => Array.isArray(b1.data?.[k])), want.filter((k) => !Array.isArray(b1.data?.[k])).join(","));
 check("counts match the sections", Object.entries(b1.data?.counts ?? {}).every(([k, n]) => b1.data[k].length === n));
 check("it holds real content: tasks, comments, docs, members", b1.data?.tasks.length > 5 && b1.data.comments.length > 0 && b1.data.docs.length > 0 && b1.data.members.some((m) => m.role === "owner"));
@@ -1505,6 +1505,43 @@ console.log("\n-- permanent delete of archived items --");
   check("active spaces are untouched", (await call("GET", `/workspaces/${wid}/tree`, owner)).data.spaces.some((x) => x.id === general.id));
   r = await call("DELETE", `/workspaces/${wid}/archived`, owner);
   check("emptying an empty archive is harmless", r.status === 200 && r.data.lists === 0 && r.data.spaces === 0);
+}
+
+// Departments: labels for people, managed by admins and owners.
+console.log("\n-- departments --");
+{
+  const at = `/workspaces/${wid}/departments`, people = async (who) => (await call("GET", `/workspaces/${wid}/members`, who)).data;
+  const freshId = (await call("GET", "/me", freshMember)).data.user.id;
+  check("a member cannot create a department (403)", (await call("POST", at, freshMember, { name: "Nope" })).status === 403);
+  check("a guest cannot (403), an outsider gets a 404", (await call("POST", at, guest, { name: "Nope" })).status === 403 && (await call("POST", at, outsider, { name: "Nope" })).status === 404);
+  const mk1 = await call("POST", at, owner, { name: "  Marketing " });
+  check("the owner can create one", mk1.status === 201 && mk1.data.name === "Marketing" && /^#/.test(mk1.data.color), JSON.stringify(mk1.data));
+  check("the same name twice is refused (409, any case)", (await call("POST", at, owner, { name: "MARKETING" })).status === 409);
+  check("a blank name is refused (400)", (await call("POST", at, owner, { name: "  " })).status === 400);
+  await call("PATCH", `/workspaces/${wid}/members/${freshId}`, owner, { role: "admin" });
+  const mk2 = await call("POST", at, freshMember, { name: "Sales" });
+  check("an admin can create one", mk2.status === 201);
+  const m = mk1.data.id, s = mk2.data.id;
+  check("an admin can move people in, the owner included", (await call("POST", `${at}/move`, freshMember, { departmentId: m, userIds: [ownerId, freshId] })).status === 200);
+  let seen = await people(owner);
+  check("they are then in it", seen.members.filter((x) => x.departmentId === m).length === 2 && seen.departments.length === 2);
+  await call("POST", `${at}/move`, owner, { departmentId: s, userIds: [freshId] });
+  seen = await people(owner);
+  check("moving someone takes them out of the old one", seen.members.find((x) => x.userId === freshId).departmentId === s && seen.members.filter((x) => x.departmentId === m).length === 1);
+  check("guests do not see departments", await people(guest).then((g) => g.departments.length === 0 && g.members.every((x) => x.departmentId === null)));
+  const outMe = (await call("GET", "/me", outsider)).data, theirs = (await call("POST", `/workspaces/${outMe.workspaces[0].id}/departments`, outsider, { name: "Theirs" })).data;
+  check("another workspace's department cannot be used (404)", (await call("POST", `${at}/move`, owner, { departmentId: theirs.id, userIds: [freshId] })).status === 404);
+  check("nor changed or deleted from here (404)", (await call("PATCH", `${at}/${theirs.id}`, owner, { name: "Mine" })).status === 404 && (await call("DELETE", `${at}/${theirs.id}`, owner)).status === 404);
+  check("someone outside the workspace cannot be moved (400)", (await call("POST", `${at}/move`, owner, { departmentId: m, userIds: [ownerId, outMe.user.id] })).status === 400);
+  check("renaming works, but not to a taken name", (await call("PATCH", `${at}/${m}`, owner, { name: "Brand", color: "#0ea5e9" })).data.name === "Brand" && (await call("PATCH", `${at}/${m}`, owner, { name: "sales" })).status === 409);
+  const np = (await call("POST", `/workspaces/${wid}/people`, owner, { name: `Dept ${run}` })).data;
+  await call("POST", `${at}/move`, owner, { departmentId: null, userIds: [ownerId] });
+  await call("POST", `${at}/move`, owner, { departmentId: m, userIds: [np.userId] });
+  await call("POST", `/workspaces/${wid}/people/${np.userId}/merge`, owner, { intoUserId: ownerId });
+  check("merging a name hands over its department", (await people(owner)).members.find((x) => x.userId === ownerId).departmentId === m);
+  await call("PATCH", `/workspaces/${wid}/members/${freshId}`, owner, { role: "member" });
+  check("a member sees departments but cannot move or delete (403)", (await people(freshMember)).departments.length === 2 && (await call("POST", `${at}/move`, freshMember, { departmentId: null, userIds: [freshId] })).status === 403 && (await call("DELETE", `${at}/${m}`, freshMember)).status === 403);
+  check("deleting one keeps its people", (await call("DELETE", `${at}/${m}`, owner)).status === 200 && (await people(owner)).members.some((x) => x.userId === ownerId && x.departmentId === null));
 }
 
 // The web app's files: a real one may be kept for a year, a missing one must be "not found" and never kept.

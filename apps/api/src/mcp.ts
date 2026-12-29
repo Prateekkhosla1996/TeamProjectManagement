@@ -104,11 +104,12 @@ export const TOOLS: Tool[] = [
   },
   {
     name: "list_members", title: "List members", write: false,
-    description: "People in a workspace and their user ids, for assigning tasks. nameOnly people have no account.",
+    description: "People in a workspace and their user ids, for assigning tasks, with their department if they have one. nameOnly people have no account.",
     inputSchema: obj({ workspaceId: id("workspace") }, ["workspaceId"]),
     run: async (a, api) => {
       const r = await api("GET", `/workspaces/${seg(a.workspaceId, "workspace")}/members`);
-      return { members: r.members.map((m: any) => ({ userId: m.userId, name: m.name, role: m.role, ...(m.placeholder ? { nameOnly: true } : {}) })) };
+      const departments = new Map<string, string>((r.departments ?? []).map((d: any) => [d.id, d.name]));
+      return { members: r.members.map((m: any) => ({ userId: m.userId, name: m.name, role: m.role, ...(m.departmentId && { department: departments.get(m.departmentId) }), ...(m.placeholder ? { nameOnly: true } : {}) })) };
     },
   },
   {

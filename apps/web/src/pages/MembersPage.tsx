@@ -1,9 +1,10 @@
 import { Fragment, useMemo, useState } from "react";
 import { useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { AddMemberResult } from "@team-pm/shared";
+import type { AddMemberResult, Member } from "@team-pm/shared";
 import { api } from "../api";
-import { Avatar, Icon, PageHeader, SectionTitle } from "../components/shared";
+import Departments from "../components/Departments";
+import { Avatar, Icon, PageHeader, SectionTitle, StatusSelect, TagChip } from "../components/shared";
 import { useAuth } from "../auth";
 import { downloadBlob } from "../exportCsv";
 
@@ -103,6 +104,14 @@ export default function MembersPage() {
   const remove = useMutation({ mutationFn: (id: string) => api.removeMember(wid, id), onSuccess: reload, onError: (e: Error) => setError(e.message) });
   const accounts = members.data?.members.filter((m) => !m.placeholder) ?? [];
   const names = members.data?.members.filter((m) => m.placeholder) ?? [];
+  const departments = members.data?.departments ?? [];
+  const move = useMutation({ mutationFn: (v: { id: string; to: string }) => api.moveToDepartment(wid, v.to || null, [v.id]), onSuccess: () => ok(), onError: (e: Error) => setError(e.message) });
+  /** Someone's department: admins can change it right there, everyone else sees it as a tag. */
+  const department = (m: Member) => {
+    const d = departments.find((x) => x.id === m.departmentId);
+    if (isAdmin && departments.length) return <StatusSelect label={`Department of ${m.name}`} value={d?.id ?? ""} onChange={(to) => move.mutate({ id: m.userId, to })} statuses={[{ id: "", name: "No department", color: "#94a3b8" }, ...departments]} />;
+    return d ? <TagChip tag={d} /> : null;
+  };
   const canAddNames = myRole !== undefined && myRole !== "guest";
   const [newName, setNewName] = useState("");
   const ok = () => { setError(""); reload(); };
@@ -176,12 +185,13 @@ export default function MembersPage() {
           )}
         </section>
       )}
+      {isAdmin && members.data && <Departments wid={wid} departments={departments} people={members.data.members} />}
       <section aria-label="Workspace members" className="overflow-hidden card">
         {accounts.map((m) => (
           <Fragment key={m.userId}>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-outline-variant px-3 py-3 last:border-0 sm:px-4">
             <Avatar name={m.name} size="md" />
-            <div className="min-w-0 flex-1"><div className="truncate text-sm font-medium text-on-surface">{m.name}{m.userId === user?.id && " (you)"}</div><div className="truncate text-xs text-on-surface-variant">{m.email}</div></div>
+            <div className="min-w-32 flex-1"><div className="flex flex-wrap items-center gap-x-2 gap-y-1"><span className="truncate text-sm font-medium text-on-surface">{m.name}{m.userId === user?.id && " (you)"}</span>{department(m)}</div><div className="truncate text-xs text-on-surface-variant">{m.email}</div></div>
             {isAdmin && m.role !== "owner" ? (
               <>
                 <select className="input !w-auto" value={m.role} onChange={(e) => setRole.mutate({ id: m.userId, role: e.target.value })} aria-label={`Role for ${m.name}`}>
@@ -235,7 +245,7 @@ export default function MembersPage() {
           {names.map((m) => (
             <div key={m.userId} className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-outline-variant px-3 py-3 last:border-0 sm:px-4">
               <Avatar name={m.name} size="md" />
-              <div className="min-w-0 flex-1"><div className="truncate text-sm font-medium text-on-surface">{m.name}</div><div className="text-xs text-on-surface-variant">Name only</div></div>
+              <div className="min-w-32 flex-1"><div className="flex flex-wrap items-center gap-x-2 gap-y-1"><span className="truncate text-sm font-medium text-on-surface">{m.name}</span>{department(m)}</div><div className="text-xs text-on-surface-variant">Name only</div></div>
               {canAddNames && <button className="btn-ghost" aria-label={`Rename ${m.name}`} onClick={() => { const n = prompt(`Rename ${m.name} to:`, m.name)?.trim(); if (n && n !== m.name) rename.mutate({ id: m.userId, name: n }); }}>Rename</button>}
               {isAdmin && (
                 <select className="input !w-auto" value="" aria-label={`Merge ${m.name} into a member`} onChange={(e) => {

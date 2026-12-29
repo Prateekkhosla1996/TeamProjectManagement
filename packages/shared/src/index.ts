@@ -213,6 +213,10 @@ export const TAG_COLORS = ["#6366f1", "#0ea5e9", "#10b981", "#f59e0b", "#ef4444"
 const tagColor = z.string().regex(/^#[0-9a-fA-F]{6}$/);
 export const createTagSchema = z.object({ name: z.string().trim().min(1).max(30), color: tagColor.optional() });
 export const patchTagSchema = z.object({ name: z.string().trim().min(1).max(30).optional(), color: tagColor.optional() });
+const departmentName = z.string().trim().min(1).max(40);
+export const createDepartmentSchema = z.object({ name: departmentName, color: tagColor.optional() });
+export const patchDepartmentSchema = z.object({ name: departmentName.optional(), color: tagColor.optional() });
+export const moveToDepartmentSchema = z.object({ departmentId: z.string().max(64).nullable(), userIds: z.array(z.string().max(64)).min(1).max(500) });
 export interface Tag { id: string; name: string; color: string; taskCount: number }
 export const patchTaskSchema = z.object({
   title: z.string().trim().min(1).max(300).optional(),
@@ -391,7 +395,9 @@ export interface MeResponse {
 }
 export interface Workspace { id: string; name: string; role: Role; timezone: string }
 /** placeholder: a name-only person (no account, cannot sign in, gets no notifications); email is then "". */
-export interface Member { userId: string; name: string; email: string; role: Role; placeholder?: boolean }
+export interface Member { userId: string; name: string; email: string; role: Role; placeholder?: boolean; departmentId?: string | null }
+/** A label for people; each person has one at most. It never changes what they can see or do. */
+export interface Department { id: string; name: string; color: string }
 export interface Status { id: string; listId: string; name: string; category: StatusCategory; color: string; position: number }
 export interface ListInfo { id: string; spaceId: string; name: string; position: number; archived?: boolean }
 export interface ArchivedData {
