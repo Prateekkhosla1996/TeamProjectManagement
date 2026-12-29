@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import SearchModal from "../components/SearchModal";
 import { ChecklistDialog, useChecklist, WelcomeTour } from "../components/Onboarding";
 import TemplatePicker from "../components/TemplatePicker";
@@ -271,7 +271,7 @@ export default function Layout() {
           </div>
         </div>
       </aside>
-      <main className="min-h-0 min-w-0 flex-1 overflow-hidden"><Outlet context={{ role: ws.role }} /></main>
+      <main className="min-h-0 min-w-0 flex-1 overflow-hidden"><Suspense fallback={<Splash />}><Outlet context={{ role: ws.role }} /></Suspense></main>
       {templateFor && <TemplatePicker wid={wid} spaceId={templateFor.id} spaceName={templateFor.name} isAdmin={ws.role === "owner" || ws.role === "admin"}
         onClose={() => setTemplateFor(null)} onCreated={(id) => { setTemplateFor(null); nav(`/w/${wid}/l/${id}`); }} />}
       {tour && ws && (

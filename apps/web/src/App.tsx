@@ -1,22 +1,34 @@
+import { Suspense, useEffect } from "react";
 import { Navigate, Route, Routes, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api } from "./api";
+import { api, getToken } from "./api";
 import { useAuth } from "./auth";
 import { LoadError } from "./components/shared";
-import AccountPage from "./pages/AccountPage";
-import ConnectPage, { PENDING_CONNECT } from "./pages/ConnectPage";
-import ArchivedPage from "./pages/ArchivedPage";
-import DashboardPage from "./pages/DashboardPage";
-import DocsPage from "./pages/DocsPage";
-import AuthPage from "./pages/AuthPage";
-import ForgotPasswordPage from "./pages/ForgotPasswordPage";
-import ResetPasswordPage from "./pages/ResetPasswordPage";
-import InboxPage from "./pages/InboxPage";
-import InvitePage from "./pages/InvitePage";
-import Layout from "./pages/Layout";
-import ListPage from "./pages/ListPage";
-import MembersPage from "./pages/MembersPage";
-import MyTasksPage from "./pages/MyTasksPage";
+import { lazyPage, preload } from "./lazyPage";
+import { PENDING_CONNECT } from "./pendingConnect";
+
+// Each page's code is its own file, so a first visit downloads only what it shows.
+const Layout = lazyPage(() => import("./pages/Layout"));
+const ListPage = lazyPage(() => import("./pages/ListPage"));
+const MyTasksPage = lazyPage(() => import("./pages/MyTasksPage"));
+const DashboardPage = lazyPage(() => import("./pages/DashboardPage"));
+const InboxPage = lazyPage(() => import("./pages/InboxPage"));
+const DocsPage = lazyPage(() => import("./pages/DocsPage"));
+const MembersPage = lazyPage(() => import("./pages/MembersPage"));
+const AccountPage = lazyPage(() => import("./pages/AccountPage"));
+const ArchivedPage = lazyPage(() => import("./pages/ArchivedPage"));
+const AuthPage = lazyPage(() => import("./pages/AuthPage"));
+const ForgotPasswordPage = lazyPage(() => import("./pages/ForgotPasswordPage"));
+const ResetPasswordPage = lazyPage(() => import("./pages/ResetPasswordPage"));
+const InvitePage = lazyPage(() => import("./pages/InvitePage"));
+const ConnectPage = lazyPage(() => import("./pages/ConnectPage"));
+
+const WORKSPACE_PAGES = { l: ListPage, my: MyTasksPage, dashboard: DashboardPage, inbox: InboxPage, docs: DocsPage, members: MembersPage, account: AccountPage, archived: ArchivedPage };
+// The page in the address bar starts downloading at once, while the account is still being loaded.
+if (getToken()) {
+  const page = /^\/w\/[^/]+\/([a-z]+)/.exec(location.pathname)?.[1] ?? (location.pathname === "/" ? "l" : "my");
+  if (/^\/(w\/.*)?$/.test(location.pathname)) { preload(Layout); if (page in WORKSPACE_PAGES) preload(WORKSPACE_PAGES[page as keyof typeof WORKSPACE_PAGES]); }
+} else preload(AuthPage);
 
 function Home() {
   const { workspaces } = useAuth();
@@ -38,7 +50,15 @@ export const Splash = () => <div className="grid h-screen place-items-center tex
 
 export default function App() {
   const { signedIn, loading, loadError, reload } = useAuth();
+  // Once the first screen is up, fetch the other pages quietly, so moving between them stays instant.
+  const ready = signedIn && !loading;
+  useEffect(() => {
+    if (!ready) return;
+    const t = setTimeout(() => Object.values(WORKSPACE_PAGES).forEach(preload), 3000);
+    return () => clearTimeout(t);
+  }, [ready]);
   return (
+    <Suspense fallback={<Splash />}>
     <Routes>
       <Route path="/login" element={<AuthPage mode="login" />} />
       <Route path="/register" element={<AuthPage mode="register" />} />
@@ -71,5 +91,6 @@ export default function App() {
         </>
       )}
     </Routes>
+    </Suspense>
   );
 }

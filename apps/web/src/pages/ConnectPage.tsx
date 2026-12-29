@@ -1,12 +1,10 @@
+import { PENDING_CONNECT } from "../pendingConnect";
 import { useEffect, useState } from "react";
 import { Navigate } from "react-router-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { api } from "../api";
 import { useAuth } from "../auth";
 import { Brand, Icon } from "../components/shared";
-
-/** Where a half-finished connection waits while the person signs in. Session storage: this tab only. */
-export const PENDING_CONNECT = "teampm.connect";
 
 /**
  * "Allow Claude to use Team PM?" — the approval step of the Claude connector (OAuth).

@@ -5,6 +5,9 @@
   // Live updates: one small Durable Object per workspace holds the open WebSockets (SQLite-backed, as the free plan requires).
   "durable_objects": { "bindings": [{ "name": "HUB", "class_name": "WorkspaceHub" }] },
   "migrations": [{ "tag": "v1-live-updates", "new_sqlite_classes": ["WorkspaceHub"] }],
+  // Runs the API next to the database, which is in Singapore. Every page makes several database trips, one after another,
+  // so the distance between the two counts most. Check where it ran with the cf-placement response header.
+  "placement": { "region": "aws:ap-southeast-1" },
   "compatibility_date": "2025-09-01",
   // Lets the Claude connector fetch client metadata documents, and keeps every outgoing fetch on the public internet.
   "compatibility_flags": ["global_fetch_strictly_public"],
