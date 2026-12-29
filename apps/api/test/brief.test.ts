@@ -2,7 +2,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import { beforeEach, describe, expect, it } from "vitest";
-import { MAX_PROMPT_CHARS, buildFacts, buildPrompt, latestBrief, readAnswer, runBriefs, type Changes } from "../src/brief";
+import { MAX_PROMPT_CHARS, buildFacts, buildPrompt, latestBrief, readAnswer, runBriefs, withCodes, type Changes } from "../src/brief";
 import { loadDashboard } from "../src/routes/dashboard";
 import type { Env } from "../src/core";
 
@@ -31,7 +31,7 @@ const reply = (body: unknown, finish = "stop", status = 200) => (async (_u: any,
   sent.push(JSON.parse(init.body));
   return new Response(JSON.stringify({ choices: [{ finish_reason: finish, message: { content: typeof body === "string" ? body : JSON.stringify(body) } }] }), { status });
 }) as unknown as typeof fetch;
-const good = { summary: "1 task is overdue.", points: [{ kind: "risk", text: "This is 9 days late.", refs: ["T1"] }] };
+const good = { summary: "[N2] task is overdue.", points: [{ kind: "risk", text: "This is late.", refs: ["T1"] }] };
 const later = (min: number) => new Date(TUE.getTime() + min * 60_000);
 
 beforeEach(() => {
@@ -53,7 +53,7 @@ describe("writing the brief", () => {
     expect(sent).toHaveLength(1);
     db.prepare("UPDATE tasks SET title = 'New name'").run();
     const r = await latestBrief(env, "w1", "2026-12-29");
-    expect(r).toMatchObject({ state: "ready", brief: { day: "2026-12-29", summary: good.summary, points: [{ kind: "risk", tasks: [{ id: "a", title: "New name", listId: "w1-l" }] }] } });
+    expect(r).toMatchObject({ state: "ready", brief: { day: "2026-12-29", summary: "1 task is overdue.", points: [{ kind: "risk", tasks: [{ id: "a", title: "New name", listId: "w1-l" }] }] } });
     db.prepare("DELETE FROM tasks").run();
     expect((await latestBrief(env, "w1", "2026-12-29") as any).brief.points[0].tasks).toEqual([]);
     expect(await latestBrief(env, "w1", "2027-01-05")).toEqual({ state: "none" });
@@ -63,7 +63,7 @@ describe("writing the brief", () => {
     await runBriefs(env, TUE, reply(good));
     expect(sent[0]).toMatchObject({ model: "openai/gpt-oss-120b", response_format: { json_schema: { strict: true } } });
     const prompt = sent[0].messages[0].content;
-    expect(prompt).toContain('"daysLate":9');
+    expect(prompt).toContain('=9","owners"');
     expect(prompt).toContain("Asha");
     expect(JSON.stringify(sent[0])).not.toMatch(/SECRET|asha\.private|test-key/);
   });
@@ -77,13 +77,13 @@ describe("writing the brief", () => {
     expect(sent).toHaveLength(0);
   });
   it("covers the week on Mondays", async () => {
-    await runBriefs(env, new Date("2026-12-28T05:00:00Z"), reply({ ...good, points: [{ kind: "risk", text: "This is 8 days late.", refs: ["T1"] }] }));
-    expect(sent[0].messages[0].content).toContain("the last 7 days");
+    await runBriefs(env, new Date("2026-12-28T05:00:00Z"), reply(good));
+    expect(sent[0].messages[0].content).toContain('"period":"in the last 7 days"');
   });
   it("gives the dashboard's own number of finished tasks on Mondays", async () => {
     const at = new Date("2026-12-28T05:00:00Z"), d = { ...(await loadDashboard(env, "w1", {}, at)), completedLast7: 7 };
-    expect(buildFacts(d, { finished: [], finishedCount: 5, created: 0 }, true).facts.totals.finishedInPeriod).toBe(7);
-    expect(buildFacts(d, { finished: [], finishedCount: 5, created: 0 }, false).facts.totals.finishedInPeriod).toBe(5);
+    expect(buildFacts(d, { finished: [], finishedCount: 5, created: 0 }, true).facts.inPeriod.finished).toBe(7);
+    expect(buildFacts(d, { finished: [], finishedCount: 5, created: 0 }, false).facts.inPeriod.finished).toBe(5);
   });
   it("logs Groq's error code but not its message", async () => {
     const no = (async () => Response.json({ error: { code: "model_not_found", message: "SECRET" } }, { status: 404 })) as unknown as typeof fetch;
@@ -115,15 +115,26 @@ describe("trusting nothing in the answer", () => {
   const facts = async () => buildFacts(await loadDashboard(env, "w1", {}, TUE), { finished: [], finishedCount: 0, created: 0 }, false);
   const read = async (points: any[], summary = "ok") => { const f = await facts(); return readAnswer(JSON.stringify({ summary, points }), f.facts, f.ids); };
   const p = (text: string, refs: string[] = []) => ({ kind: "risk", text, refs });
-  it("drops points with numbers that are not in the facts, or belong to a task it does not name", async () => {
-    expect((await read([p("There are 47 late."), p("It is 9 days late."), p("It is 9 days late.", ["T1"])])).points).toEqual([{ kind: "risk", text: "It is 9 days late.", taskIds: ["a"] }]);
+  it("fills in the numbers itself, and drops any the AI wrote", async () => {
+    const f = await facts(), { values } = withCodes(f.facts);
+    const late = [...values].find(([, v]) => v === 9)![0];
+    expect((await read([p(`It is [${late}] days late.`, ["T1"]), p("It is 9 days late.", ["T1"]), p("Over ten are late."), p("[N999] are late.")])).points.map((x) => x.text)).toEqual(["It is 9 days late."]);
   });
+  it("allows numbers that belong to a name or to the period", async () => {
+    db.prepare("UPDATE tasks SET title = 'Azure 900 exam'").run();
+    expect((await read([p("Azure 900 exam is late."), p("Nothing moved in the last 7 days.")])).points).toHaveLength(2);
+  });
+  it("never sends a zero", async () => expect(withCodes((await facts()).facts).json).not.toMatch(/=0"|"created"/));
   it("drops unknown tasks and labels in the text, and a summary with a made-up number", async () => {
     const r = await read([p("Late work (T1, T2).", ["T1", "T9", "T1"])], "83 are late");
     expect(r).toEqual({ summary: "", points: [{ kind: "risk", text: "Late work.", taskIds: ["a"] }] });
   });
-  it("drops a sentence that uses a label as a name", async () => {
-    expect(await read([p("T1 is late.", ["T1"]), p("Late.")], "T1 is late")).toEqual({ summary: "", points: [{ kind: "risk", text: "Late.", taskIds: [] }] });
+  it("shows the task's title where the AI wrote its label, and links it", async () => {
+    expect(await read([p("Decide on T1.")], "T1 is late")).toEqual({ summary: "“Task a” is late", points: [{ kind: "risk", text: "Decide on “Task a”.", taskIds: ["a"] }] });
+  });
+  it("drops a repeated kind and puts decisions first", async () => {
+    const r = await read([p("Risk: this is late.", ["T1"]), { kind: "decision", text: "Decide on a new date.", refs: [] }]);
+    expect(r.points.map((x) => x.text)).toEqual(["Decide on a new date.", "this is late."]);
   });
   it("counts an answer with nothing usable as failed", async () => { await expect(read([p("99 problems")])).rejects.toThrow("no usable points"); });
 });
@@ -134,6 +145,6 @@ it("keeps the question small for a busy workspace with long titles", async () =>
   const changes: Changes = { finished: many, finishedCount: 900, created: 900 };
   const { facts, ids } = buildFacts(await loadDashboard(env, "w1", {}, TUE), changes, true);
   expect(buildPrompt(facts, true).length).toBeLessThanOrEqual(MAX_PROMPT_CHARS);
-  expect(facts.tasks.length).toBeGreaterThan(5);
-  expect(ids.size).toBe(facts.tasks.length);
+  expect(facts.exampleTasks.length).toBeGreaterThan(5);
+  expect(ids.size).toBe(facts.exampleTasks.length);
 });
