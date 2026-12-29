@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
-import { upcomingRepeats, type Task } from "@team-pm/shared";
+import { STATE_LABEL, upcomingRepeats, type Task } from "@team-pm/shared";
+import { STATE_ICON } from "./ReasonDialog";
 import { Icon } from "./shared";
 import { toIsoDate } from "./filters";
 
@@ -42,16 +43,16 @@ export default function CalendarView({ tasks, canEdit, activeId, onOpen, onResch
       <Icon name="repeat" size={12} className="shrink-0" /><span className="truncate">{t.title}</span>
     </button>
   );
-  const unscheduled = tasks.filter((t) => !t.dueDate && !t.completedAt);
+  const unscheduled = tasks.filter((t) => !t.dueDate && !t.completedAt && t.standing !== "closed");
 
   const drop = (date: string | null) => { if (dragId) onReschedule(dragId, date); setDragId(null); setOverDay(null); };
   const shift = (n: number) => setCursor(new Date(cursor.getFullYear(), cursor.getMonth() + n, 1));
   const chip = (t: Task) => (
     <button key={t.id} draggable={canEdit} onDragStart={(e) => { setDragId(t.id); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", t.id); }}
-      onDragEnd={() => { setDragId(null); setOverDay(null); }} onClick={() => onOpen(t.id)} title={t.title}
-      className={`block w-full truncate rounded px-1.5 py-0.5 text-left text-xs pointer-coarse:py-2 ${t.completedAt ? "bg-slate-100 text-slate-400 line-through" : "bg-indigo-50 text-indigo-900 hover:bg-indigo-100"} ${activeId === t.id ? "ring-2 ring-indigo-500" : ""} ${dragId === t.id ? "opacity-40" : ""}`}>
+      onDragEnd={() => { setDragId(null); setOverDay(null); }} onClick={() => onOpen(t.id)} title={t.state ? `${t.title} (${STATE_LABEL[t.state.state]}: ${t.state.reason})` : t.title}
+      className={`block w-full truncate rounded px-1.5 py-0.5 text-left text-xs pointer-coarse:py-2 ${t.completedAt || t.standing === "closed" ? "bg-slate-100 text-slate-400 line-through" : "bg-indigo-50 text-indigo-900 hover:bg-indigo-100"} ${activeId === t.id ? "ring-2 ring-indigo-500" : ""} ${dragId === t.id ? "opacity-40" : ""}`}>
       {t.priority === "urgent" || t.priority === "high" ? <span className={`mr-1 inline-block h-1.5 w-1.5 rounded-full ${t.priority === "urgent" ? "bg-red-500" : "bg-warning"}`} /> : null}
-      {t.title}
+      {t.state && <Icon name={STATE_ICON[t.state.state]} size={11} className="mr-1 inline" label={STATE_LABEL[t.state.state]} />}{t.title}
     </button>
   );
 

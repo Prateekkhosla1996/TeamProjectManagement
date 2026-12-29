@@ -2,7 +2,7 @@
 // job here, once its day has passed.
 import { localDate, nextRepeat } from "@team-pm/shared";
 import type { Env, TaskRow } from "./core";
-import { daysBetween, shiftDate, uid } from "./core";
+import { daysBetween, shiftDate, standingSql, uid } from "./core";
 import { workspaceTimezones } from "./pushJobs";
 
 export interface NextTask { from: string; id: string; due: string; start: string | null }
@@ -68,6 +68,7 @@ export async function runRepeats(env: Env, now: Date = new Date()): Promise<numb
       `SELECT t.id, t.due_date, t.start_date, t.recurrence, t.repeat_weekdays, t.repeat_monthday, t.repeat_until
        FROM tasks t JOIN workspaces w ON w.id = t.workspace_id AND w.timezone = ?2
        JOIN lists l ON l.id = t.list_id AND l.archived_at IS NULL
+       JOIN spaces sp ON sp.id = l.space_id AND ${standingSql()} IS NULL
        JOIN statuses s ON s.id = t.status_id AND s.category != 'done'
        WHERE t.recurrence IS NOT NULL AND t.repeat_next_id IS NULL AND t.completed_at IS NULL AND t.parent_id IS NULL
          AND t.due_date < ?1 AND (t.repeat_until IS NULL OR t.repeat_until >= ?1)

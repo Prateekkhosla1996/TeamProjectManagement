@@ -7,6 +7,7 @@ const STATE: Record<ProjectHealth["state"], { label: string; icon: IconName; ton
   off_track: { label: "Off track", icon: "warning", tone: "bg-error-container text-on-error-container" },
   at_risk: { label: "At risk", icon: "flag", tone: "bg-warning-container text-on-warning-container" },
   on_track: { label: "On track", icon: "check", tone: "bg-success-container text-on-success-container" },
+  on_hold: { label: "On hold", icon: "pause_circle", tone: "bg-secondary-container text-on-secondary-container" },
 };
 
 /** One row per project: how far along it is, whether it is in trouble, and why. */
@@ -21,7 +22,7 @@ export default function ProjectHealthList({ rows, onOpen }: { rows: ProjectHealt
             <button type="button" onClick={() => onOpen(p)} className="flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left transition-colors duration-100 hover:bg-surface-container-low pointer-coarse:min-h-11">
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-sm font-medium text-on-surface">{p.name}</span>
-                <span className="block truncate text-xs text-on-surface-variant">{healthReason(p)}</span>
+                <span className="block truncate text-xs text-on-surface-variant" title={p.reason}>{healthReason(p)}</span>
               </span>
               <span className="hidden w-24 shrink-0 sm:block" title={`${p.done} of ${p.done + p.open} tasks done`}>
                 <span className="block h-1.5 overflow-hidden rounded-full bg-surface-container-high" aria-hidden="true"><span className="block h-full rounded-full bg-secondary" style={{ width: `${pct}%` }} /></span>

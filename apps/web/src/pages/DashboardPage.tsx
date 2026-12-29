@@ -9,6 +9,7 @@ import BriefPoints from "../components/BriefPoints";
 import SummaryDialog from "../components/SummaryDialog";
 import DecisionList from "../components/DecisionList";
 import ProjectHealthList from "../components/ProjectHealthList";
+import StoppedList from "../components/StoppedList";
 import TeamLoad from "../components/TeamLoad";
 import { Avatar, Icon, LoadError, PageHeader, SkeletonRows, StatusBar, colorVar, formatDate, useRole } from "../components/shared";
 import type { MyTasksLink } from "./MyTasksPage";
@@ -114,7 +115,7 @@ export default function DashboardPage() {
         <div className="space-y-4">
           <section aria-label="Summary" className="card wash p-5 sm:p-6">
             <h2 className="max-w-3xl text-[22px] leading-8 font-semibold tracking-tight text-balance text-on-surface">{headline(d)}</h2>
-            <p className="mt-1 text-sm text-on-surface-variant">{d.openTasks} open task{d.openTasks === 1 ? "" : "s"} in {scopeName}, counting subtasks. {d.dueThisWeek} due in the next 7 days.</p>
+            <p className="mt-1 text-sm text-on-surface-variant">{d.openTasks} open task{d.openTasks === 1 ? "" : "s"} in {scopeName}, counting subtasks. {d.dueThisWeek} due in the next 7 days.{d.stopped.delayed > 0 && ` ${d.stopped.delayed} delayed.`}{d.stopped.onHold > 0 && ` ${d.stopped.onHold} on hold.`}</p>
             {!scope && brief.data?.state === "ready" && <BriefPoints brief={brief.data.brief} today={d.today} onOpen={(t) => nav(`/w/${wid}/l/${t.listId}?task=${t.id}`)} />}
           </section>
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-5 max-lg:[&>:last-child]:col-span-2">
@@ -129,6 +130,11 @@ export default function DashboardPage() {
           <Card icon="flag" title="Needs a decision">
             <DecisionList key={scope} data={d.decisions} today={d.today} members={people} names={names} onOpen={(t) => nav(`/w/${wid}/l/${t.listId}?task=${t.id}`)} />
           </Card>
+          {d.stopped.projects.length + d.stopped.tasks.length > 0 && (
+            <Card icon="pause_circle" title="Delayed, on hold and closed" note="Work on hold is not counted as late. Closed work is shown for 30 days and never counts as completed.">
+              <StoppedList key={scope} data={d.stopped} onProject={(p) => (p.kind === "space" ? setScope(`space:${p.id}`) : nav(`/w/${wid}/l/${p.id}`))} onTask={(t) => nav(`/w/${wid}/l/${t.listId}?task=${t.id}`)} />
+            </Card>
+          )}
           <Card icon="group" title="Team load" note={`Tasks by when they are due. A task shared by several people counts for each of them.${isAdmin ? " Click a number to see the tasks." : ""}`}>
             <TeamLoad rows={d.load} free={free} departments={members.data?.departments ?? []} departmentOf={departmentOf} canOpen={(userId) => isAdmin || userId === user?.id} onOpen={open} />
           </Card>

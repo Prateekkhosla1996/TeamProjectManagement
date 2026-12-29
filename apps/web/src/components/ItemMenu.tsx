@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Icon } from "./shared";
 
 /** A small "..." menu for a sidebar item. Closes on Escape, on an outside click, and after choosing something. */
-export default function ItemMenu({ label, onRename, onMove, onArchive }: { label: string; onRename?: () => void; onMove?: () => void; onArchive?: () => void }) {
+export default function ItemMenu({ label, onRename, onMove, more = [], onArchive }: { label: string; onRename?: () => void; onMove?: () => void; more?: { label: string; onClick: () => void }[]; onArchive?: () => void }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
 
@@ -26,6 +26,7 @@ export default function ItemMenu({ label, onRename, onMove, onArchive }: { label
         <div role="menu" aria-label={`Options for ${label}`} className="absolute right-0 z-40 mt-1 w-40 overflow-hidden card py-1 text-sm shadow-lg">
           {onRename && <button role="menuitem" className="block w-full px-3 py-1.5 text-left hover:bg-surface-container pointer-coarse:py-3" onClick={pick(onRename)}>Rename</button>}
           {onMove && <button role="menuitem" className="block w-full px-3 py-1.5 text-left hover:bg-surface-container pointer-coarse:py-3" onClick={pick(onMove)}>Move to space…</button>}
+          {more.map((m) => <button key={m.label} role="menuitem" className="block w-full px-3 py-1.5 text-left hover:bg-surface-container pointer-coarse:py-3" onClick={pick(m.onClick)}>{m.label}</button>)}
           {onArchive && <button role="menuitem" className="block w-full px-3 py-1.5 text-left text-error hover:bg-error-container pointer-coarse:py-3" onClick={pick(onArchive)}>Archive</button>}
         </div>
       )}

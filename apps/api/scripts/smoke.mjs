@@ -53,7 +53,7 @@ const listId = r.data.id;
 
 r = await call("GET", `/lists/${listId}`, owner);
 const statuses = r.data.statuses;
-check("list seeded with 4 statuses", statuses.length === 4);
+check("list seeded with 4 statuses, plus the built-in Delayed, On hold and Closed", statuses.length === 7 && statuses.slice(4).map((s) => s.id).join() === "delayed,on_hold,closed");
 const [todo, inprog, , done] = statuses;
 
 // invites + roles
@@ -550,7 +550,7 @@ check("members can list templates", r.data.templates.some((t) => t.id === tplId 
 r = await call("POST", `/spaces/${general.id}/lists-from-template`, m2, { templateId: tplId, name: "From template" });
 check("member creates a list from a template", r.status === 201);
 const fromTpl = (await call("GET", `/lists/${r.data.id}`, m2)).data;
-check("template recreates statuses, fields and tasks", fromTpl.statuses.length === 4 && fromTpl.fields.length === 1 && fromTpl.tasks.some((t) => t.title === "Kickoff" && t.subtaskCount === 1));
+check("template recreates statuses, fields and tasks", fromTpl.statuses.length === 7 && fromTpl.fields.length === 1 && fromTpl.tasks.some((t) => t.title === "Kickoff" && t.subtaskCount === 1));
 check("template tasks saved as Done are created finished, the others are not", fromTpl.tasks.find((t) => t.title === "Wrap-up")?.completedAt && !fromTpl.tasks.find((t) => t.title === "Kickoff")?.completedAt, JSON.stringify(fromTpl.tasks.map((t) => [t.title, t.completedAt])));
 check("template tasks carry no dates or assignees", fromTpl.tasks.every((t) => !t.dueDate && t.assigneeIds.length === 0));
 const kick2 = fromTpl.tasks.find((t) => t.title === "Kickoff");
@@ -1351,7 +1351,7 @@ check("commas, quotes and line breaks survive", ex.text.includes(`"Comma, ""quot
   ex = await csvRes(owner);
   const head = ex.text.slice(1).split("\r\n")[0].split(",");
   const line = ex.text.split("\r\n").find((l) => l.includes(`asked-export ${run}`)) ?? "";
-  check("the Assigned by column is filled in", head.at(-1) === "Assigned by" && line.endsWith(`,${me.name}`), `${head.at(-1)} | ${line.slice(-60)}`); }
+  check("the Assigned by column is filled in", head.at(-2) === "Assigned by" && head.at(-1) === "Reason" && line.endsWith(`,${me.name},`), `${head.at(-1)} | ${line.slice(-60)}`); }
 { // Created and Completed: one format, in the workspace time zone
   ex = await csvRes(owner);
   const lines = ex.text.slice(1).split("\r\n").filter(Boolean);

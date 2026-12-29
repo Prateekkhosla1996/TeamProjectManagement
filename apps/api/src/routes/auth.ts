@@ -401,7 +401,7 @@ export function registerAuth(app: App) {
     await rateLimit(c, `export:${c.get("userId")}`, 10, 3600);
     const { results } = await c.env.DB.prepare(
       `SELECT t.id, t.title, t.description, t.priority, t.start_date, t.due_date, t.parent_id, t.estimate_min, t.created_at, t.completed_at,
-       sp.name AS space_name, l.name AS list_name, st.name AS status_name,
+       sp.name AS space_name, l.name AS list_name, CASE t.state WHEN 'delayed' THEN 'Delayed' WHEN 'on_hold' THEN 'On hold' WHEN 'closed' THEN 'Closed' ELSE st.name END AS status_name, t.state_reason,
        (SELECT group_concat(u.name, '; ') FROM task_assignees ta JOIN users u ON u.id = ta.user_id WHERE ta.task_id = t.id) AS assignees,
        (SELECT group_concat(tg.name, '; ') FROM task_tags tt JOIN tags tg ON tg.id = tt.tag_id WHERE tt.task_id = t.id) AS tag_names,
        (SELECT COALESCE(SUM(duration_sec), 0) FROM time_entries WHERE task_id = t.id) AS tracked_sec,
@@ -418,7 +418,7 @@ export function registerAuth(app: App) {
     for (const r of results) {
       rows.push([
         r.space_name, r.list_name, r.id, r.title, r.description, r.status_name, r.priority, r.assignees, r.tag_names,
-        r.start_date, r.due_date, r.parent_id, r.estimate_min, Math.round(r.tracked_sec / 60), exportTime(r.created_at, tz), exportTime(r.completed_at, tz), r.assigned_by_name ?? "",
+        r.start_date, r.due_date, r.parent_id, r.estimate_min, Math.round(r.tracked_sec / 60), exportTime(r.created_at, tz), exportTime(r.completed_at, tz), r.assigned_by_name ?? "", r.state_reason ?? "",
       ]);
     }
     await logActivity(c, wid, "workspace", wid, "exported", { tasks: results.length }).run();

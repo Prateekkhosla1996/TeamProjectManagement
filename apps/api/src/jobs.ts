@@ -1,8 +1,9 @@
 // Scheduled work: reminders into the Inbox, emailing notifications, and the once-a-day job's schedule.
 // Split out of index.ts; see index.ts for the order the parts are registered in.
+import { standingSql } from "./core";
 import type { Env } from "./core";
 import { workspaceTimezones } from "./pushJobs";
-import { localDate, localMinuteOfDay, MAX_INSTANT_EMAILS_PER_DAY } from "@team-pm/shared";
+import { CHECK_AGAIN_PREFIX, localDate, localMinuteOfDay, MAX_INSTANT_EMAILS_PER_DAY } from "@team-pm/shared";
 import { emailConfigured, buildEmail, sendEmail } from "./email";
 import type { EmailItem } from "./email";
 
@@ -54,11 +55,20 @@ export async function runRemindersFor(env: Env, tz: string, at: Date) {
   const base = `INSERT OR IGNORE INTO notifications (id, user_id, workspace_id, type, task_id, actor_id, dedupe_key)
     SELECT lower(hex(randomblob(16))), ta.user_id, t.workspace_id, ?, t.id, NULL, ? || ':' || t.id || ':' || ta.user_id
     FROM tasks t JOIN task_assignees ta ON ta.task_id = t.id JOIN statuses s ON s.id = t.status_id AND s.category != 'done'
-    JOIN lists rl ON rl.id = t.list_id AND rl.archived_at IS NULL
-    JOIN users ru ON ru.id = ta.user_id AND ru.placeholder = 0`; // archived work and name-only people get no reminders
+    JOIN lists rl ON rl.id = t.list_id AND rl.archived_at IS NULL JOIN spaces rs ON rs.id = rl.space_id AND ${standingSql("rl", "rs")} IS NULL
+    JOIN users ru ON ru.id = ta.user_id AND ru.placeholder = 0`; // work that is archived, on hold or closed, and name-only people, get no reminders
   await env.DB.batch([
     env.DB.prepare(`${base} WHERE t.due_date >= ? AND t.due_date <= ?${inZone}`).bind("due_soon", "due_soon", today, tomorrow, tz),
     env.DB.prepare(`${base} WHERE t.due_date < ?${inZone}`).bind("overdue", "overdue", today, tz),
+    // "Check again on": for the people on a task that is on hold and whoever put it on hold, once per chosen day.
+    env.DB.prepare(
+      `INSERT OR IGNORE INTO notifications (id, user_id, workspace_id, type, task_id, actor_id, dedupe_key)
+       SELECT lower(hex(randomblob(16))), u.id, t.workspace_id, 'due_soon', t.id, NULL, '${CHECK_AGAIN_PREFIX}' || t.id || ':' || t.check_on || ':' || u.id
+       FROM tasks t JOIN lists l ON l.id = t.list_id AND l.archived_at IS NULL JOIN spaces sp ON sp.id = l.space_id AND sp.archived_at IS NULL
+       JOIN memberships m ON m.workspace_id = t.workspace_id AND (m.user_id = t.state_by OR m.user_id IN (SELECT user_id FROM task_assignees WHERE task_id = t.id))
+       JOIN users u ON u.id = m.user_id AND u.placeholder = 0
+       WHERE t.state = 'on_hold' AND t.check_on <= ? AND ${standingSql()} IS NOT 'closed'${inZone}`,
+    ).bind(today, tz),
   ]);
 }
 
@@ -91,7 +101,7 @@ export async function sendPendingEmails(env: Env, scope: "instant" | "digest", o
   for (let i = 0; i < ids.length; i += 90) {
     const part = ids.slice(i, i + 90);
     const { results } = await env.DB.prepare(
-      `SELECT n.id, n.user_id, n.type, n.task_id, n.workspace_id, t.title, t.list_id, a.name AS actor_name, u.email, u.name AS user_name
+      `SELECT n.id, n.user_id, CASE WHEN n.dedupe_key LIKE '${CHECK_AGAIN_PREFIX}%' THEN 'check_again' ELSE n.type END AS type, n.task_id, n.workspace_id, t.title, t.list_id, a.name AS actor_name, u.email, u.name AS user_name
        FROM notifications n JOIN tasks t ON t.id = n.task_id JOIN users u ON u.id = n.user_id LEFT JOIN users a ON a.id = n.actor_id
        WHERE n.id IN (${part.map(() => "?").join(",")}) ORDER BY n.created_at, n.rowid`,
     ).bind(...part).all<any>();

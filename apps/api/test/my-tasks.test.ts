@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { MyTasksResponse, Status, Task } from "@team-pm/shared";
+import { stateStatuses, type MyTasksResponse, type Status, type Task } from "@team-pm/shared";
 import { localDay, mergeStatuses, teamRows, withChange } from "../../web/src/myTasks";
 
 const st = (id: string, listId: string, name: string, category: Status["category"], position: number): Status => ({ id, listId, name, category, color: "#123456", position });
@@ -50,4 +50,22 @@ describe("team rows", () => {
 it("uses the device's own calendar day", () => {
   expect(localDay(0, new Date(2026, 11, 28, 23, 30))).toBe("2026-12-28");
   expect(localDay(7, new Date(2026, 11, 28))).toBe("2027-01-04");
+});
+
+describe("delayed, on hold and closed", () => {
+  const built = stateStatuses("A");
+  const data = { tasks: [task("x", { dueDate: "2026-01-01" })], completed: [], listNames: {}, statusNames: {}, statuses: [{ id: "a1", listId: "A", name: "To Do", category: "todo", color: "#000", position: 1 }, ...built], truncated: false } as unknown as MyTasksResponse;
+  it("keeps delayed and held tasks on the screen, and takes a closed one away", () => {
+    expect(withChange(data, "x", { statusId: "delayed" }).tasks[0].standing).toBeNull();
+    expect(withChange(data, "x", { statusId: "on_hold" }).tasks[0].standing).toBe("on_hold");
+    expect(withChange(data, "x", { statusId: "closed" }).tasks).toHaveLength(0);
+  });
+  it("does not count work on hold as late", () => {
+    const held = [task("h", { dueDate: "2026-01-01", assigneeIds: ["p"], standing: "on_hold" }), task("l", { dueDate: "2026-01-01", assigneeIds: ["p"], standing: null })];
+    expect(teamRows([{ userId: "p", name: "P" }], held, "2026-02-01", "2026-02-08")[0]).toMatchObject({ overdue: 1 });
+  });
+  it("puts them in the order delayed, on hold, done, closed", () => {
+    const done = { id: "d", listId: "A", name: "Done", category: "done" as const, color: "#000", position: 5 };
+    expect(mergeStatuses([...built, done]).statuses.map((s) => s.name)).toEqual(["Delayed", "On hold", "Done", "Closed"]);
+  });
 });

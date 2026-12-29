@@ -14,6 +14,7 @@ const TEXT: Record<NotificationItem["type"], (n: NotificationItem) => string> = 
   comment: (n) => `${n.actorName ?? "Someone"} commented on`,
   due_soon: () => "Due soon:",
   overdue: () => "Overdue:",
+  check_again: () => "On hold, time to check again:",
 };
 
 export default function InboxPage() {

@@ -6,6 +6,8 @@ export interface OpenTask {
   id: string; title: string; listId: string; listName: string; spaceId: string; spaceName: string;
   category: StatusCategory; priority: string; startDate: string | null; dueDate: string | null;
   assigneeIds: string[]; blocked: number;
+  /** On hold, by itself or with its project: still open, but not late, due or in need of a decision. */
+  held?: boolean;
   /** The last change or comment. */
   lastActivity: string;
 }
@@ -18,9 +20,9 @@ const PRIORITY_RANK: Record<string, number> = { urgent: 0, high: 1, normal: 2, l
 const time = (s: string) => Date.parse(s.includes("T") ? s : `${s.replace(" ", "T")}Z`);
 const daysSince = (s: string, at: Date) => Math.floor((at.getTime() - time(s)) / 864e5);
 
-export const isLate = (t: OpenTask, today: string) => !!t.dueDate && t.dueDate < today;
+export const isLate = (t: OpenTask, today: string) => !t.held && !!t.dueDate && t.dueDate < today;
 /** The planned start has passed, but nobody has moved it out of its first stage. */
-export const isLateToStart = (t: OpenTask, today: string) => t.category === "todo" && !!t.startDate && t.startDate < today;
+export const isLateToStart = (t: OpenTask, today: string) => !t.held && t.category === "todo" && !!t.startDate && t.startDate < today;
 /** Work that should be moving, with no change or comment for two weeks. Tasks planned for later are left alone. */
 export const isQuiet = (t: OpenTask, today: string, at: Date) =>
   (t.category === "active" || (!!t.startDate && t.startDate <= today)) && daysSince(t.lastActivity, at) >= QUIET_DAYS;
@@ -37,7 +39,7 @@ export function decisions(tasks: OpenTask[], today: string, weekOut: string, at:
   const counts = Object.fromEntries(kinds.map((k) => [k, 0])) as Record<DecisionReason, number>;
   // Most important first, then the one that has waited longest.
   const when = (t: OpenTask) => t.dueDate ?? t.startDate ?? "9999";
-  const sorted = [...tasks].sort((a, b) => (PRIORITY_RANK[a.priority] ?? 4) - (PRIORITY_RANK[b.priority] ?? 4) || when(a).localeCompare(when(b)));
+  const sorted = tasks.filter((t) => !t.held).sort((a, b) => (PRIORITY_RANK[a.priority] ?? 4) - (PRIORITY_RANK[b.priority] ?? 4) || when(a).localeCompare(when(b)));
   const items: DashboardData["decisions"]["items"] = [];
   for (const t of sorted) {
     const reasons = kinds.filter((k) => rules[k](t));
@@ -53,7 +55,7 @@ export function decisions(tasks: OpenTask[], today: string, weekOut: string, at:
   return { counts, items };
 }
 
-const HEALTH_ORDER: Record<ProjectHealth["state"], number> = { off_track: 0, at_risk: 1, on_track: 2 };
+const HEALTH_ORDER: Record<ProjectHealth["state"], number> = { off_track: 0, at_risk: 1, on_track: 2, on_hold: 3 };
 
 /** Off track: 15% or more of the open tasks are overdue (at least 2). At risk: anything overdue, or a quarter late to start (at least 2). */
 export function healthState(open: number, overdue: number, lateStart: number): ProjectHealth["state"] {
@@ -62,8 +64,8 @@ export function healthState(open: number, overdue: number, lateStart: number): P
   return "on_track";
 }
 
-/** One row per space, or per list when looking at one space. Those with nothing open are left out. */
-export function projectHealth(tasks: OpenTask[], done: Map<string, number>, by: "space" | "list", today: string): ProjectHealth[] {
+/** One row per space, or per list when looking at one space. Those with nothing open are left out. `said`: the projects on hold or delayed, with why. */
+export function projectHealth(tasks: OpenTask[], done: Map<string, number>, by: "space" | "list", today: string, said: Map<string, { held: boolean; reason: string }> = new Map()): ProjectHealth[] {
   const rows = new Map<string, ProjectHealth>();
   for (const t of tasks) {
     const id = by === "space" ? t.spaceId : t.listId;
@@ -73,7 +75,12 @@ export function projectHealth(tasks: OpenTask[], done: Map<string, number>, by: 
     if (isLate(t, today)) r.overdue++;
     if (isLateToStart(t, today)) r.lateStart++;
   }
-  for (const r of rows.values()) r.state = healthState(r.open, r.overdue, r.lateStart);
+  for (const r of rows.values()) {
+    const s = said.get(r.id);
+    // Nothing is moving when the project is on hold, or every open task in it is.
+    r.state = s?.held || tasks.filter((t) => (by === "space" ? t.spaceId : t.listId) === r.id).every((t) => t.held) ? "on_hold" : healthState(r.open, r.overdue, r.lateStart);
+    if (s) r.reason = s.reason;
+  }
   return [...rows.values()].sort((a, b) => HEALTH_ORDER[a.state] - HEALTH_ORDER[b.state] || b.overdue - a.overdue || b.lateStart - a.lateStart || a.name.localeCompare(b.name));
 }
 
@@ -85,7 +92,7 @@ export function teamLoad(tasks: OpenTask[], names: Map<string, string>, today: s
       let r = rows.get(userId);
       if (!r) rows.set(userId, (r = { userId, name: names.get(userId) ?? "Former member", open: 0, overdue: 0, week: 0, nextWeek: 0 }));
       r.open++;
-      if (!t.dueDate) continue;
+      if (!t.dueDate || t.held) continue;
       if (t.dueDate < today) r.overdue++;
       else if (t.dueDate <= weekOut) r.week++;
       else if (t.dueDate <= twoWeeksOut) r.nextWeek++;

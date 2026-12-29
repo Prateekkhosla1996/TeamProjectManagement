@@ -149,11 +149,15 @@ const created = await call(rw, "create_task", { listId, title: `From Claude ${RU
 check("create_task creates a task with a description", !created.isError && created.out.created.title === `From Claude ${RUN}` && created.out.created.priority === "high", created.text.slice(0, 300));
 const tid = created.out?.created?.id;
 const statuses = (await call(rw, "list_tasks", { listId })).out?.statuses ?? [];
-const doneName = statuses[statuses.length - 1];
+const doneName = "Done";
 const upd = await call(rw, "update_task", { taskId: tid, status: doneName.toUpperCase(), assigneeIds: [me.user.id] });
 check("update_task moves it by status name (any case) and assigns it", !upd.isError && upd.out.updated.status === doneName && upd.out.updated.assignees.includes("Connie Tester"), upd.text.slice(0, 300));
 const badStatus = await call(rw, "update_task", { taskId: tid, status: "Nope" });
 check("an unknown status lists the real ones", badStatus.isError && badStatus.text.includes(doneName), badStatus.text);
+const noWhy = await call(rw, "update_task", { taskId: tid, status: "Closed" });
+check("closing without a reason is refused", noWhy.isError && /Why is this closed/.test(noWhy.text), noWhy.text);
+const closed = await call(rw, "update_task", { taskId: tid, status: "closed", reason: "Vendor cancelled" });
+check("closing with a reason works and shows it", !closed.isError && closed.out.updated.status === "Closed" && closed.out.updated.reason === "Vendor cancelled" && closed.out.updated.done === false, closed.text.slice(0, 300));
 check("update_task with nothing to change is refused", (await call(rw, "update_task", { taskId: tid })).isError);
 // ---------- creating spaces and lists ----------
 const ns = await call(rw, "create_space", { workspaceId: wid, name: `Claude space ${RUN}` });

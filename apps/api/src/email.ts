@@ -21,7 +21,7 @@ export interface EmailEnv {
 
 export interface OutgoingEmail { to: string; toName?: string; subject: string; text: string; html: string }
 
-export type NotificationKind = "assigned" | "mentioned" | "comment" | "due_soon" | "overdue";
+export type NotificationKind = "assigned" | "mentioned" | "comment" | "due_soon" | "overdue" | "check_again";
 export interface EmailItem { type: NotificationKind; actorName: string | null; taskTitle: string; url: string }
 
 export function smtpSettings(env: Pick<EmailEnv, "SMTP_HOST" | "SMTP_PORT" | "SMTP_SECURITY">): { host: string; port: number; security: "tls" | "starttls" | "none" } | null {
@@ -60,6 +60,7 @@ const LINE: Record<NotificationKind, (i: EmailItem) => string> = {
   comment: (i) => `${i.actorName ?? "Someone"} commented on “${i.taskTitle}”`,
   due_soon: (i) => `“${i.taskTitle}” is due soon`,
   overdue: (i) => `“${i.taskTitle}” is overdue`,
+  check_again: (i) => `Time to check again: “${i.taskTitle}” is on hold`,
 };
 
 export function buildEmail(items: EmailItem[], opts: { appUrl: string; mode: "instant" | "digest"; recipientName: string }): { subject: string; text: string; html: string } {

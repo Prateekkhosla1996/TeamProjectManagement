@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
-import { formatDuration, type Priority, type Status, type Tag, type Task, describeRepeat } from "@team-pm/shared";
+import { formatDuration, isTaskState, type Priority, type Status, type Tag, type Task, describeRepeat } from "@team-pm/shared";
+import { ReasonLine } from "./ReasonDialog";
 import { AvatarStack, DueDate, Icon, PriorityChip, SpaceTile, TagChips, colorVar, type PlaceOf } from "./shared";
 
 interface Props {
@@ -75,7 +76,8 @@ export default function Board({ statuses, tasks, names, tagsById, canEdit, activ
                     onDragOver={(e) => { if (dragId && open && !sorted) { e.preventDefault(); e.stopPropagation(); setOverCol(s.id); setOverCard(t.id); } }}
                     onClick={() => onOpen(t.id)} onKeyDown={(e) => e.key === "Enter" && onOpen(t.id)}
                     className={`flex cursor-pointer flex-col gap-2 rounded-panel border bg-surface-container-lowest p-3 text-sm shadow-sm transition-[border-color,box-shadow,transform] duration-150 motion-safe:hover:-translate-y-px hover:shadow-lift ${canEdit ? "active:cursor-grabbing" : ""} ${dragId === t.id ? "opacity-40" : ""} ${activeId === t.id ? "border-secondary ring-1 ring-secondary" : "border-outline-variant/60 hover:border-outline"}`}>
-                    <div className={`font-medium text-pretty ${t.completedAt ? "text-on-surface-variant line-through" : "text-on-surface"}`}>{t.title}</div>
+                    <div className={`font-medium text-pretty ${t.completedAt || t.standing === "closed" ? "text-on-surface-variant line-through" : "text-on-surface"}`}>{t.title}</div>
+                    <ReasonLine info={t.state} wrap />
                     {placeOf && <Place place={placeOf(t)} />}
                     {t.tagIds.length > 0 && <TagChips ids={t.tagIds} byId={tagsById} max={3} />}
                     <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -101,7 +103,7 @@ export default function Board({ statuses, tasks, names, tagsById, canEdit, activ
                 </div>
               ))}
               {dragId && overCol === s.id && !overCard && <div className="h-1 rounded bg-secondary" />}
-              {canEdit && onAdd && <AddCard onAdd={(title) => onAdd(s.id, title)} />}
+              {canEdit && onAdd && !isTaskState(s.id) && <AddCard onAdd={(title) => onAdd(s.id, title)} />}
             </div>
           </div>
         );

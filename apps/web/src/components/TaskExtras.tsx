@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { LAST_DAY_OF_MONTH, MAX_ATTACHMENTS_PER_TASK, MAX_ATTACHMENT_BYTES, RECURRENCES, WEEKDAY_SHORT, describeRepeat, firstOccurrenceFrom, formatDuration, monthDayLabel, earlierFirstDate, nextRepeat, type Recurrence, parseDuration, type Attachment, type CustomField, type Member, type Status, type Task, type TaskDetail } from "@team-pm/shared";
+import { LAST_DAY_OF_MONTH, MAX_ATTACHMENTS_PER_TASK, MAX_ATTACHMENT_BYTES, RECURRENCES, WEEKDAY_SHORT, describeRepeat, firstOccurrenceFrom, formatDuration, monthDayLabel, earlierFirstDate, isTaskState, nextRepeat, type Recurrence, type TaskState, parseDuration, type Attachment, type CustomField, type Member, type Status, type Task, type TaskDetail } from "@team-pm/shared";
 import { api } from "../api";
 import { Icon } from "./shared";
 import { useAuth } from "../auth";
@@ -440,7 +440,8 @@ export function describeEvent(action: string, detail: Record<string, unknown> | 
   if (action !== "updated" || !detail) return [action.replace(/_/g, " ")];
   const out: string[] = [];
   if (detail.title !== undefined) out.push(`renamed the task to “${detail.title}”`);
-  if (detail.statusId !== undefined) out.push(`moved it to ${statuses.find((s) => s.id === detail.statusId)?.name ?? "another status"}`);
+  if (isTaskState(detail.statusId as string)) out.push(`${{ delayed: "marked it as delayed", on_hold: "put it on hold", closed: "closed it" }[detail.statusId as TaskState]}: “${detail.reason}”`);
+  else if (detail.statusId !== undefined) out.push(`moved it to ${statuses.find((s) => s.id === detail.statusId)?.name ?? "another status"}`);
   if (detail.priority !== undefined) out.push(`set priority to ${detail.priority}`);
   if (detail.dueDate !== undefined) out.push(detail.dueDate ? `set the due date to ${detail.dueDate}` : "cleared the due date");
   if (detail.startDate !== undefined) out.push(detail.startDate ? `set the start date to ${detail.startDate}` : "cleared the start date");
@@ -450,6 +451,8 @@ export function describeEvent(action: string, detail: Record<string, unknown> | 
   if (detail.recurrence !== undefined) out.push(detail.recurrence ? `made it repeat ${describeRepeat({ recurrence: detail.recurrence as Recurrence, repeatWeekdays: detail.repeatWeekdays as number[] | undefined, repeatMonthDay: detail.repeatMonthDay as number | undefined })}` : "stopped it repeating");
   else if (Array.isArray(detail.repeatWeekdays)) out.push(`set it to repeat on ${describeRepeat({ recurrence: "weekly", repeatWeekdays: detail.repeatWeekdays as number[] }).replace("weekly on ", "")}`);
   else if (typeof detail.repeatMonthDay === "number") out.push(`set it to repeat monthly on ${monthDayLabel(detail.repeatMonthDay)}`);
+  if (detail.checkOn !== undefined) out.push(detail.checkOn ? `set it to be checked again on ${detail.checkOn}` : "removed the date to check again");
+  if (detail.onClose === "stop") out.push("stopped it repeating");
   if (detail.repeatUntil !== undefined) out.push(detail.repeatUntil ? `set it to repeat until ${detail.repeatUntil}` : "removed the date it repeats until");
   if (detail.estimateMin !== undefined) out.push(detail.estimateMin ? `set the estimate to ${formatDuration(Number(detail.estimateMin) * 60)}` : "cleared the estimate");
   return out;

@@ -1,9 +1,19 @@
 // Spaces, lists and statuses.
 // Split out of index.ts; see index.ts for the order the parts are registered in.
-import { param, need, parse, uid, one, now, logActivity, seedStatuses, TASK_SELECT, mapList, mapStatus, mapTask, mapField, mapView, mapAutomation } from "../core";
+import { param, need, parse, uid, one, now, logActivity, seedStatuses, TASK_SELECT, mapList, mapStatus, mapTask, mapField, mapView, mapAutomation, STATE_BY_NAME } from "../core";
 import type { AppCtx, TaskRow, App } from "../core";
-import { nameSchema, patchNameSchema, patchListSchema, MAX_LIST_TASKS, createStatusSchema, patchStatusSchema } from "@team-pm/shared";
+import { nameSchema, patchNameSchema, patchListSchema, MAX_LIST_TASKS, createStatusSchema, patchStatusSchema, stateStatuses, STATE_QUESTION } from "@team-pm/shared";
+import type { TaskState } from "@team-pm/shared";
 import { HTTPException } from "hono/http-exception";
+
+/** Marking a whole project (space or list) as delayed, putting it on hold, closing it or starting it again: the columns to set, and the log entry. */
+function projectState(c: AppCtx, kind: "space" | "list", row: any, b: { state?: TaskState | null; reason?: string }) {
+  const same = { set: [row.state, row.state_reason, row.state_by, row.state_at], log: [] as D1PreparedStatement[] };
+  if (b.state === undefined) { if (b.reason) throw new HTTPException(400, { message: "A reason goes with Delayed, On hold or Closed" }); return same; }
+  if (b.state === null) return row.state ? { set: [null, null, null, null], log: [logActivity(c, row.workspace_id, kind, row.id, "resumed", { name: row.name, from: row.state })] } : same;
+  if (!b.reason) throw new HTTPException(400, { message: `${STATE_QUESTION[b.state]} Write one line.` });
+  return { set: [b.state, b.reason, c.get("userId"), now()], log: [logActivity(c, row.workspace_id, kind, row.id, b.state, { name: row.name, reason: b.reason })] };
+}
 
 export function registerSpaces(app: App) {
 
@@ -24,7 +34,8 @@ export function registerSpaces(app: App) {
   app.patch("/api/spaces/:id", async (c: AppCtx) => {
     const s = await one<any>(c, "SELECT * FROM spaces WHERE id = ?", param(c, "id"));
     const b = await parse(c, patchNameSchema);
-    await need(c, s.workspace_id, b.archived === undefined ? "member" : "admin");
+    await need(c, s.workspace_id, b.archived === undefined && b.state === undefined ? "member" : "admin");
+    const st = projectState(c, "space", s, b);
     const stmts: D1PreparedStatement[] = [];
     let archivedAt: string | null = s.archived_at;
     if (b.archived === true && !s.archived_at) {
@@ -38,9 +49,9 @@ export function registerSpaces(app: App) {
     }
     if (b.name !== undefined && b.name !== s.name) stmts.push(logActivity(c, s.workspace_id, "space", s.id, "renamed", { from: s.name, to: b.name }));
     await c.env.DB.batch([
-      c.env.DB.prepare("UPDATE spaces SET name = ?, color = ?, position = ?, archived_at = ? WHERE id = ?")
-        .bind(b.name ?? s.name, b.color ?? s.color, b.position ?? s.position, archivedAt, s.id),
-      ...stmts,
+      c.env.DB.prepare("UPDATE spaces SET name = ?, color = ?, position = ?, archived_at = ?, state = ?, state_reason = ?, state_by = ?, state_at = ? WHERE id = ?")
+        .bind(b.name ?? s.name, b.color ?? s.color, b.position ?? s.position, archivedAt, ...st.set, s.id),
+      ...stmts, ...st.log,
     ]);
     return c.json({ ok: true });
   });
@@ -62,7 +73,8 @@ export function registerSpaces(app: App) {
   app.patch("/api/lists/:id", async (c: AppCtx) => {
     const l = await one<any>(c, "SELECT * FROM lists WHERE id = ?", param(c, "id"));
     const b = await parse(c, patchListSchema);
-    await need(c, l.workspace_id, b.archived === undefined ? "member" : "admin");
+    await need(c, l.workspace_id, b.archived === undefined && b.state === undefined ? "member" : "admin");
+    const st = projectState(c, "list", l, b);
     let archivedAt: string | null = l.archived_at;
     const log: D1PreparedStatement[] = [];
     // Moving the list to another space: its tasks, statuses, fields, views and automations all go with it.
@@ -89,8 +101,8 @@ export function registerSpaces(app: App) {
     }
     if (b.name !== undefined && b.name !== l.name) log.push(logActivity(c, l.workspace_id, "list", l.id, "renamed", { from: l.name, to: b.name }));
     await c.env.DB.batch([
-      c.env.DB.prepare("UPDATE lists SET name = ?, position = ?, archived_at = ?, space_id = ? WHERE id = ?").bind(b.name ?? l.name, position, archivedAt, spaceId, l.id),
-      ...log,
+      c.env.DB.prepare("UPDATE lists SET name = ?, position = ?, archived_at = ?, space_id = ?, state = ?, state_reason = ?, state_by = ?, state_at = ? WHERE id = ?").bind(b.name ?? l.name, position, archivedAt, spaceId, ...st.set, l.id),
+      ...log, ...st.log,
     ]);
     return c.json({ ok: true });
   });
@@ -186,14 +198,14 @@ export function registerSpaces(app: App) {
   });
 
   app.get("/api/lists/:id", async (c: AppCtx) => {
-    const l = await one<any>(c, "SELECT * FROM lists WHERE id = ?", param(c, "id"));
+    const l = await one<any>(c, `SELECT *, ${STATE_BY_NAME} FROM lists WHERE id = ?`, param(c, "id"));
     await need(c, l.workspace_id, "guest", l.space_id);
     // Open work first, capped so one huge list cannot make the page or the free-tier row budget explode.
     const [statuses, tasks, total, fields, values, views, deps, automations] = await c.env.DB.batch([
       c.env.DB.prepare("SELECT * FROM statuses WHERE list_id = ? ORDER BY position").bind(l.id),
       c.env.DB.prepare(
         `${TASK_SELECT} JOIN statuses ls ON ls.id = t.status_id WHERE t.list_id = ? AND t.parent_id IS NULL
-       ORDER BY (ls.category = 'done'), t.position LIMIT ?`,
+       ORDER BY (ls.category = 'done' OR t.state IS 'closed'), t.position LIMIT ?`,
       ).bind(l.id, MAX_LIST_TASKS),
       c.env.DB.prepare("SELECT count(*) AS n FROM tasks WHERE list_id = ? AND parent_id IS NULL").bind(l.id),
       c.env.DB.prepare("SELECT * FROM custom_fields WHERE list_id = ? ORDER BY position").bind(l.id),
@@ -207,7 +219,7 @@ export function registerSpaces(app: App) {
     for (const v of values.results as any[]) (valueMap[v.task_id] ??= {})[v.field_id] = v.value;
     return c.json({
       list: { ...mapList(l), workspaceId: l.workspace_id, archived: !!l.archived_at },
-      statuses: (statuses.results as any[]).map(mapStatus),
+      statuses: [...(statuses.results as any[]).map(mapStatus), ...stateStatuses(l.id)],
       tasks: (tasks.results as unknown as TaskRow[]).map(mapTask).sort((a, b) => a.position - b.position),
       truncated: n > MAX_LIST_TASKS,
       total: n,

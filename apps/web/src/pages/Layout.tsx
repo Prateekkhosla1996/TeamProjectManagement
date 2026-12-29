@@ -7,6 +7,8 @@ import { useLiveUpdates } from "../live";
 import { useIsPhone } from "../hooks";
 import ItemMenu from "../components/ItemMenu";
 import MoveDialog from "../components/MoveDialog";
+import { ReasonHost } from "../components/ReasonDialog";
+import { ProjectMark, useProjectState } from "../components/ProjectState";
 import { NavLink, Outlet, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
@@ -92,6 +94,7 @@ export default function Layout() {
   const isAdmin = ws?.role === "owner" || ws?.role === "admin";
   const [renaming, setRenaming] = useState<{ id: string; draft: string } | null>(null);
   const [sideError, setSideError] = useState("");
+  const project = useProjectState();
   const location = useLocation();
   // Resolves once the sidebar has actually refetched, so anything that navigates next never sees the old tree.
   const afterChange = () => {
@@ -147,6 +150,7 @@ export default function Layout() {
 
   return (
     <>
+    <ReasonHost />
     {movingList && (
       <MoveDialog wid={wid} kind="list" what={`the list “${movingList.name}”`} currentId={movingList.spaceId}
         onClose={() => setMovingList(null)}
@@ -206,7 +210,7 @@ export default function Layout() {
               onClick={() => { const n = ask("Space name"); if (n) addSpace.mutate(n); }}><Icon name="add" /></button>}
             </span>
           </div>
-          {sideError && <p role="alert" className="rounded-md bg-error-container px-2 py-1 text-xs text-on-error-container">{sideError}</p>}
+          {(sideError || project.error) && <p role="alert" className="rounded-md bg-error-container px-2 py-1 text-xs text-on-error-container">{sideError || project.error}</p>}
           {tree.error && !tree.data && <p role="alert" className="px-2 text-xs text-on-surface-variant">Your spaces didn't load. <button className="font-medium text-secondary underline pointer-coarse:min-h-11" onClick={() => tree.refetch()}>Try again</button></p>}
           {tree.data?.spaces.map((s) => (
             <div key={s.id}>
@@ -218,11 +222,12 @@ export default function Layout() {
                   aria-expanded={!collapsed[s.id]} title={s.name}>
                   <SpaceTile space={s} />
                   <span className="line-clamp-2 break-words leading-snug">{s.name}</span>
+                  <ProjectMark state={s.state} />
                   <Icon name="keyboard_arrow_down" size={14} className={`text-on-surface-variant transition-transform duration-150 ${collapsed[s.id] ? "-rotate-90" : "hidden group-hover:block"}`} />
                   {collapsed[s.id] && s.lists.length > 0 && <span className="ml-auto text-label-sm text-on-surface-variant tabular-nums group-hover:hidden" title={`${s.lists.length} list${s.lists.length === 1 ? "" : "s"}`}>{s.lists.length}</span>}
                 </button>
                 )}
-                {canEdit && renaming?.id !== s.id && <ItemMenu label={s.name} onRename={() => setRenaming({ id: s.id, draft: s.name })} onArchive={isAdmin ? () => archiveSpace(s) : undefined} />}
+                {canEdit && renaming?.id !== s.id && <ItemMenu label={s.name} onRename={() => setRenaming({ id: s.id, draft: s.name })} more={isAdmin ? project.options({ kind: "space", ...s }) : []} onArchive={isAdmin ? () => archiveSpace(s) : undefined} />}
                 {canEdit && <button className="hidden h-6 w-6 shrink-0 place-items-center rounded text-on-surface-variant hover:bg-surface-container-high focus:grid group-hover:grid group-focus-within:grid pointer-coarse:grid pointer-coarse:h-10 pointer-coarse:w-10" title="New list from template" aria-label={`New list from template in ${s.name}`}
                   onClick={() => setTemplateFor({ id: s.id, name: s.name })}><Icon name="content_copy" size={14} /></button>}
                 {canEdit && <button className="hidden h-6 w-6 shrink-0 place-items-center rounded text-on-surface-variant hover:bg-surface-container-high focus:grid group-hover:grid group-focus-within:grid pointer-coarse:grid pointer-coarse:h-10 pointer-coarse:w-10" title="New list" aria-label={`New list in ${s.name}`}
@@ -234,8 +239,8 @@ export default function Layout() {
                     <div className="min-w-0 flex-1 px-1 py-0.5">{renameInput("list", l.id, l.name)}</div>
                   ) : (
                     <>
-                      <NavLink to={`/w/${wid}/l/${l.id}`} className={(a) => link(a) + " min-w-0 flex-1"} title={l.name}><span className="line-clamp-2 break-words leading-snug">{l.name}</span></NavLink>
-                      {canEdit && <ItemMenu label={l.name} onRename={() => setRenaming({ id: l.id, draft: l.name })} onMove={() => setMovingList({ id: l.id, name: l.name, spaceId: s.id })} onArchive={isAdmin ? () => archiveList(l) : undefined} />}
+                      <NavLink to={`/w/${wid}/l/${l.id}`} className={(a) => link(a) + " min-w-0 flex-1"} title={l.name}><span className="line-clamp-2 break-words leading-snug">{l.name}</span><ProjectMark state={l.state} /></NavLink>
+                      {canEdit && <ItemMenu label={l.name} onRename={() => setRenaming({ id: l.id, draft: l.name })} onMove={() => setMovingList({ id: l.id, name: l.name, spaceId: s.id })} more={isAdmin ? project.options({ kind: "list", ...l }) : []} onArchive={isAdmin ? () => archiveList(l) : undefined} />}
                     </>
                   )}
                 </div>

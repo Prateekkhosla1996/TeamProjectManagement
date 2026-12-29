@@ -179,5 +179,14 @@ await call("POST", "/push/subscriptions", noah, shared);
 await call("POST", "/push/subscriptions", owner, shared);
 check("a browser belongs to whoever turned push on last", (await call("GET", "/push/subscriptions", noah)).data.devices.length === 0 && (await call("GET", "/push/subscriptions", owner)).data.devices.length === 1);
 
+// ---------- "check again on" for a task on hold ----------
+const held = await mk(`Held ${RUN}`, d(-1));
+const heldId = held.task?.id ?? held.id;
+await call("PATCH", `/tasks/${heldId}`, owner, { statusId: "on_hold", reason: "Waiting for approval", checkOn: "2031-03-15" });
+await call("POST", "/dev/daily?at=2031-03-15T04:00:00.000Z", owner);
+for (let i = 0; i < 4; i++) await call("POST", `/tasks/${heldId}/comments`, owner, { body: `note ${i}` }); // pushes go out after a change that notifies someone, 60 at a time (or every 10 minutes)
+const again = (await pushesOf(owner, 1)).find((p) => p.title === "Time to check again");
+check("a task on hold is pushed on its check-again day, with the reason", again?.body.includes("Waiting for approval") && again.url.includes(heldId), JSON.stringify(again));
+
 console.log(failures ? `\n${failures} check(s) FAILED, ${passes} passed` : `\nAll ${passes} checks passed`);
 process.exit(failures ? 1 : 0);

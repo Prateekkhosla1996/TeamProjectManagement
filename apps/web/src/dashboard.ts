@@ -36,7 +36,9 @@ export function mixed(items: DecisionItem[], limit = 6): DecisionItem[] {
 
 export function healthReason(p: ProjectHealth): string {
   const parts = [p.overdue && `${p.overdue} overdue`, p.lateStart && `${p.lateStart} late to start`].filter(Boolean);
-  return parts.length ? parts.join(", ") : "Nothing is late";
+  if (p.state === "on_hold") return p.reason ?? "Everything open is on hold";
+  const late = parts.length ? parts.join(", ") : "Nothing is late";
+  return p.reason ? `Delayed: ${p.reason} · ${late}` : late;
 }
 
 /** The first line of the page: is anything wrong? */

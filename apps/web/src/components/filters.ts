@@ -25,6 +25,8 @@ export function applyFilters(tasks: Task[], f: ViewConfig, statuses: Pick<Status
     }
     // A task matches when it carries any of the chosen tags ("none" = no tags at all).
     if (tagIds.length && !tagIds.some((id) => (id === "none" ? t.tagIds.length === 0 : t.tagIds.includes(id)))) return false;
+    // Work on hold or closed is not late and not coming up.
+    if (t.standing && f.due && f.due !== "none") return false;
     if (f.due === "overdue" && !(t.dueDate && t.dueDate < today && !t.completedAt)) return false;
     if (f.due === "week" && !(t.dueDate && t.dueDate >= today && t.dueDate <= weekOut)) return false;
     if (f.due === "next_week" && !(t.dueDate && t.dueDate > weekOut && t.dueDate <= twoWeeksOut)) return false;

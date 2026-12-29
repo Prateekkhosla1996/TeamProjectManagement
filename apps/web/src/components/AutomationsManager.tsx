@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ACTION_TYPES, PRIORITIES, type ActionType, type ListDetail, type Member, type TriggerType } from "@team-pm/shared";
+import { ACTION_TYPES, PRIORITIES, isTaskState, type ActionType, type ListDetail, type Member, type TriggerType } from "@team-pm/shared";
 import { api } from "../api";
 
 const ACTION_LABEL: Record<ActionType, string> = {
@@ -10,6 +10,7 @@ const ACTION_LABEL: Record<ActionType, string> = {
 };
 
 export default function AutomationsManager({ list, members, onClose, onChange }: { list: ListDetail; members: Member[]; onClose: () => void; onChange: () => void }) {
+  const own = list.statuses.filter((s) => !isTaskState(s.id)); // Delayed, On hold and Closed need a reason from a person
   const [error, setError] = useState("");
   const [trigger, setTrigger] = useState<TriggerType>("task_created");
   const [triggerStatus, setTriggerStatus] = useState("");
@@ -75,7 +76,7 @@ export default function AutomationsManager({ list, members, onClose, onChange }:
               </select>
               {trigger === "status_changed" && (
                 <select className="input" value={triggerStatus} onChange={(e) => setTriggerStatus(e.target.value)} aria-label="Trigger status">
-                  <option value="">to any status</option>{list.statuses.map((s) => <option key={s.id} value={s.id}>to {s.name}</option>)}
+                  <option value="">to any status</option>{own.map((s) => <option key={s.id} value={s.id}>to {s.name}</option>)}
                 </select>
               )}
             </div>
@@ -87,7 +88,7 @@ export default function AutomationsManager({ list, members, onClose, onChange }:
               {action === "assign_user" && <select className="input" value={value} onChange={(e) => setValue(e.target.value)} aria-label="Person">{members.filter((m) => m.role !== "guest").map((m) => <option key={m.userId} value={m.userId}>{m.name}</option>)}</select>}
               {action === "set_priority" && <select className="input" value={value} onChange={(e) => setValue(e.target.value)} aria-label="Priority">{PRIORITIES.map((p) => <option key={p} value={p}>{p}</option>)}</select>}
               {action === "set_due_in_days" && <input className="input w-24" type="number" min={0} max={365} value={value} onChange={(e) => setValue(e.target.value)} aria-label="Days" />}
-              {action === "set_status" && <select className="input" value={value} onChange={(e) => setValue(e.target.value)} aria-label="Target status">{list.statuses.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>}
+              {action === "set_status" && <select className="input" value={value} onChange={(e) => setValue(e.target.value)} aria-label="Target status">{own.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>}
             </div>
           </div>
           <button className="btn-primary">Add automation</button>

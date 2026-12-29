@@ -1,8 +1,9 @@
 // Sending push notifications: assignments and mentions as they happen, and deadline reminders once a day.
 // Email is separate and unchanged; these jobs never send email or add anything to the Inbox.
 import { buildPushRequest, loadVapid, type PushMessage, type PushSubscriptionRow, type Vapid } from "./push";
+import { standingSql } from "./core";
 import type { Env } from "./index";
-import { DEFAULT_TIMEZONE, localDate, localMinuteOfDay } from "@team-pm/shared";
+import { CHECK_AGAIN_PREFIX, DEFAULT_TIMEZONE, localDate, localMinuteOfDay } from "@team-pm/shared";
 
 /** Every time zone some workspace uses, so scheduled jobs can work out each zone's "today". */
 export async function workspaceTimezones(env: Env): Promise<string[]> {
@@ -87,14 +88,15 @@ export async function sendPendingPushes(env: Env) {
   const { results } = await env.DB.prepare(
     `UPDATE notifications SET pushed_at = ?1
      WHERE id IN (SELECT id FROM notifications WHERE pushed_at IS NULL ORDER BY created_at LIMIT 60)
-     RETURNING id, user_id, workspace_id, type, task_id, actor_id, created_at`,
+     RETURNING id, user_id, workspace_id, type, task_id, actor_id, created_at, dedupe_key`,
   ).bind(now).all<any>();
-  const fresh = results.filter((n) => PUSHED_TYPES.includes(n.type) && Date.now() - Date.parse(`${n.created_at.replace(" ", "T")}Z`) < 864e5);
+  const again = (n: any) => String(n.dedupe_key ?? "").startsWith(CHECK_AGAIN_PREFIX);
+  const fresh = results.filter((n) => (PUSHED_TYPES.includes(n.type) || again(n)) && Date.now() - Date.parse(`${n.created_at.replace(" ", "T")}Z`) < 864e5);
   if (!fresh.length) return 0;
   // Only people with at least one device, and only tasks that still exist in lists that are not archived.
   const ids = fresh.map((n) => n.id);
   const { results: rows } = await env.DB.prepare(
-    `SELECT n.id, n.user_id, n.workspace_id, n.type, t.id AS task_id, t.title, t.list_id, t.due_date, a.name AS actor
+    `SELECT n.id, n.user_id, n.workspace_id, n.type, n.dedupe_key, t.id AS task_id, t.title, t.list_id, t.due_date, t.state_reason, a.name AS actor
      FROM notifications n JOIN tasks t ON t.id = n.task_id JOIN lists l ON l.id = t.list_id AND l.archived_at IS NULL
      LEFT JOIN users a ON a.id = n.actor_id
      WHERE n.id IN (${ids.map(() => "?").join(",")}) AND EXISTS (SELECT 1 FROM push_subscriptions p WHERE p.user_id = n.user_id)`,
@@ -103,7 +105,9 @@ export async function sendPendingPushes(env: Env) {
   for (const r of rows) {
     if (requests >= MAX_SENDS_PER_RUN) break;
     const who = r.actor ?? "Someone";
-    const msg: PushMessage = r.type === "assigned"
+    const msg: PushMessage = again(r)
+      ? { title: "Time to check again", body: `"${clip(r.title, 100)}" is on hold${r.state_reason ? `: ${r.state_reason}` : ""}`, url: taskUrl(r.workspace_id, r.list_id, r.task_id), tag: `check-${r.task_id}` }
+      : r.type === "assigned"
       ? { title: "Assigned to you", body: `${who} assigned you "${clip(r.title, 120)}"${r.due_date ? ` · due ${shortDate(r.due_date)}` : ""}`, url: taskUrl(r.workspace_id, r.list_id, r.task_id), tag: `task-${r.task_id}` }
       : { title: "You were mentioned", body: `${who} mentioned you on "${clip(r.title, 120)}"`, url: taskUrl(r.workspace_id, r.list_id, r.task_id), tag: `mention-${r.task_id}` };
     requests += (await pushToUser(env, r.user_id, msg, MAX_SENDS_PER_RUN - requests, "high")).requests;
@@ -143,6 +147,7 @@ async function remindersFor(env: Env, tz: string, now: Date, budget: number) {
      JOIN task_assignees ta ON ta.task_id = t.id
      JOIN statuses s ON s.id = t.status_id AND s.category != 'done'
      JOIN lists l ON l.id = t.list_id AND l.archived_at IS NULL
+     JOIN spaces sp ON sp.id = l.space_id AND ${standingSql()} IS NULL
      JOIN users u ON u.id = ta.user_id AND u.placeholder = 0
      WHERE t.due_date IN (?1, ?2, ?3) AND t.workspace_id IN (SELECT id FROM workspaces WHERE timezone = ?4)
        AND EXISTS (SELECT 1 FROM push_subscriptions p WHERE p.user_id = ta.user_id)

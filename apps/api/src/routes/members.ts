@@ -1,6 +1,6 @@
 // Workspace settings, members, name-only people and invites.
 // Split out of index.ts; see index.ts for the order the parts are registered in.
-import { param, need, mapList, parse, one, logActivity, rateLimit, uid, RANK, now, clientIp } from "../core";
+import { param, need, mapList, mapState, STATE_BY_NAME, parse, one, logActivity, rateLimit, uid, RANK, now, clientIp } from "../core";
 import type { AppCtx, App } from "../core";
 import { HTTPException } from "hono/http-exception";
 import { updateWorkspaceSchema, personNameSchema, mergePersonSchema, updateMemberSchema, createInviteSchema, addMemberSchema } from "@team-pm/shared";
@@ -39,11 +39,11 @@ export function registerMembers(app: App) {
     const gs = role === "guest" ? " AND space_id IN (SELECT space_id FROM guest_spaces WHERE user_id = ?2)" : "";
     const bindFor = (sql: string) => (role === "guest" ? c.env.DB.prepare(sql.replace("?", "?1")).bind(wid, c.get("userId")) : c.env.DB.prepare(sql).bind(wid));
     const [spaces, lists] = await c.env.DB.batch([
-      bindFor(`SELECT * FROM spaces WHERE workspace_id = ? AND archived_at IS NULL${gs.replace("space_id", "id")} ORDER BY position`),
-      bindFor(`SELECT * FROM lists WHERE workspace_id = ? AND archived_at IS NULL${gs} ORDER BY position`),
+      bindFor(`SELECT *, ${STATE_BY_NAME} FROM spaces WHERE workspace_id = ? AND archived_at IS NULL${gs.replace("space_id", "id")} ORDER BY position`),
+      bindFor(`SELECT *, ${STATE_BY_NAME} FROM lists WHERE workspace_id = ? AND archived_at IS NULL${gs} ORDER BY position`),
     ]);
     const tree = (spaces.results as any[]).map((s) => ({
-      id: s.id, name: s.name, color: s.color, position: s.position,
+      id: s.id, name: s.name, color: s.color, position: s.position, state: mapState(s),
       lists: (lists.results as any[]).filter((l) => l.space_id === s.id).map(mapList),
     }));
     return c.json({ spaces: tree });

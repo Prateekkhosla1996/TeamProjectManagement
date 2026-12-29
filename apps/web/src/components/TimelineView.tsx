@@ -99,7 +99,7 @@ export default function TimelineView({ tasks, deps, statuses, canEdit, activeId,
             <button key={t.id} onClick={() => onOpen(t.id)} style={{ height: ROW }} title={t.title}
               className={`flex w-full items-center gap-2 border-b border-outline-variant px-3 text-left text-sm hover:bg-surface-container-low ${activeId === t.id ? "bg-secondary-container" : ""}`}>
               <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: statusById.get(t.statusId)?.color }} />
-              <span className={`truncate ${t.completedAt ? "text-slate-400 line-through" : ""}`}>{t.title}</span>
+              <span className={`truncate ${t.completedAt || t.standing === "closed" ? "text-slate-400 line-through" : ""}`}>{t.title}</span>
             </button>
           ))}
         </div>
@@ -147,7 +147,7 @@ export default function TimelineView({ tasks, deps, statuses, canEdit, activeId,
                   <div role="button" tabIndex={0} aria-label={`${t.title}, ${t.startDate ?? ""} to ${t.dueDate ?? ""}`}
                     onMouseDown={(e) => { if (canEdit && e.button === 0) setDrag({ id: t.id, startX: e.clientX, delta: 0 }); }}
                     onClick={() => { if (!drag || drag.delta === 0) onOpen(t.id); }} onKeyDown={(e) => e.key === "Enter" && onOpen(t.id)}
-                    className={`absolute flex items-center overflow-hidden rounded-full px-2 text-xs text-white ${canEdit ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"} ${t.completedAt ? "opacity-50" : ""} ${activeId === t.id ? "ring-2 ring-on-surface" : ""}`}
+                    className={`absolute flex items-center overflow-hidden rounded-full px-2 text-xs text-white ${canEdit ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"} ${t.completedAt || t.standing ? "opacity-50" : ""} ${activeId === t.id ? "ring-2 ring-on-surface" : ""}`}
                     style={{ left: x, width: Math.max(w, dayW * 0.8), top: i * ROW + 6, height: ROW - 12, background: st?.color ?? "#6366f1" }}>
                     {w > 60 && <span className="truncate">{t.title}</span>}
                     {t.blockedCount > 0 && <span className="ml-auto pl-1" title="Blocked">⛔</span>}

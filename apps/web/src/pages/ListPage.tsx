@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { PRIORITIES, type ListDetail, type Priority, type Task, type ViewConfig, describeRepeat } from "@team-pm/shared";
+import { PRIORITIES, isTaskState, type ListDetail, type Priority, type Task, type ViewConfig, describeRepeat } from "@team-pm/shared";
 import AutomationsManager from "../components/AutomationsManager";
 import CalendarView from "../components/CalendarView";
 import TimelineView from "../components/TimelineView";
@@ -9,6 +9,8 @@ import TableView from "../components/TableView";
 import { TagsManager } from "../components/Tags";
 import ImportDialog from "../components/ImportDialog";
 import MoveDialog from "../components/MoveDialog";
+import { ReasonLine, statusChange } from "../components/ReasonDialog";
+import { ProjectBanner, useProjectState } from "../components/ProjectState";
 import { useTags } from "../hooks";
 import { downloadBlob, listFileName, listToCsv } from "../exportCsv";
 import FieldsManager from "../components/FieldsManager";
@@ -69,13 +71,14 @@ export default function ListPage() {
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["tree", wid] }); qc.invalidateQueries({ queryKey: ["archived", wid] }); qc.invalidateQueries({ queryKey: ["list", lid] }); },
     onError: (e: Error) => setError(e.message),
   });
+  const project = useProjectState();
   const reload = () => { qc.invalidateQueries({ queryKey: ["list", lid] }); qc.invalidateQueries({ queryKey: ["my-tasks"] }); qc.invalidateQueries({ queryKey: ["task"] }); };
   const onErr = (e: Error) => setError(e.message);
   const create = useMutation({ mutationFn: (b: object) => api.createTask(lid, b), onSuccess: reload, onError: onErr });
   const patch = useMutation({ mutationFn: (v: { id: string; b: object }) => api.patchTask(v.id, v.b), onSuccess: reload, onError: onErr });
   // Board drag-and-drop: update the cache immediately, roll back if the server rejects it.
   const move = useMutation({
-    mutationFn: (v: { id: string; statusId: string; position: number }) => api.patchTask(v.id, { statusId: v.statusId, position: v.position }),
+    mutationFn: ({ id, ...b }: { id: string; statusId: string; position: number }) => api.patchTask(id, b),
     onMutate: async (v) => {
       await qc.cancelQueries({ queryKey: ["list", lid] });
       const prev = qc.getQueryData<ListDetail>(["list", lid]);
@@ -132,8 +135,10 @@ export default function ListPage() {
   if (!list.data && list.error) return <div className="p-3 sm:p-6"><LoadError error={list.error} onRetry={() => list.refetch()} /></div>;
   if (!list.data) return <div className="flex flex-col gap-6 p-3 sm:p-6"><span className="skeleton h-9 w-64" /><SkeletonRows /><SkeletonRows rows={3} /></div>;
   const d = list.data;
-  const progress = d.statuses.map((s) => ({ name: s.name, color: s.color, count: d.tasks.filter((t) => t.statusId === s.id).length }));
+  const progress = d.statuses.map((s) => ({ name: s.name, color: s.color, count: d.tasks.filter((t) => t.statusId === s.id).length })).filter((s, i) => d.statuses[i].id !== "closed");
   const doneCount = d.tasks.filter((t) => t.completedAt).length;
+  const toDo = d.tasks.filter((t) => t.state?.state !== "closed").length; // closed tasks will never be done
+  const here = { kind: "list" as const, id: d.list.id, name: d.list.name, state: d.list.state };
   // Only the first group with tasks carries the column names, so they are there once and not repeated all the way down.
   const firstFull = groups.find((g) => g.tasks.length)?.key;
 
@@ -143,6 +148,17 @@ export default function ListPage() {
     const done = d.statuses.find((s) => s.id === statusId)?.category === "done";
     return !(task && done && !task.completedAt && task.blockedCount > 0)
       || confirm(`"${task.title}" is still blocked by ${task.blockedCount} unfinished task(s). Mark it done anyway?`);
+  };
+  /** Every way of changing a status on this page comes through here, so Delayed, On hold and Closed always ask why. */
+  const changeStatus = async (id: string, statusId: string, position?: number) => {
+    const t = d.tasks.find((x) => x.id === id);
+    if (!t || !confirmUnblocked(id, statusId)) return;
+    // Moving a card within its own column is not a new status.
+    const b = statusId === t.statusId ? {} : await statusChange(statusId, [t]);
+    if (!b) return;
+    if (position === undefined) patch.mutate({ id, b });
+    else if (statusId === t.statusId) patch.mutate({ id, b: { position } });
+    else move.mutate({ id, statusId, position, ...b });
   };
   const toggle = (id: string) => setSelected((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
   // Adds one tag to every selected task, keeping the tags each already has.
@@ -177,7 +193,7 @@ export default function ListPage() {
           {d.tasks.length > 0 && !d.truncated && (
             <div className="order-last flex basis-full items-center gap-2.5 sm:order-none sm:basis-auto" title={progress.filter((s) => s.count).map((s) => `${s.name}: ${s.count}`).join("\n")}>
               <StatusBar parts={progress} className="h-2 flex-1 sm:w-32 sm:flex-none" />
-              <span className="whitespace-nowrap text-xs text-on-surface-variant tabular-nums"><strong className="font-semibold text-on-surface">{doneCount}</strong> of {d.tasks.length} done</span>
+              <span className="whitespace-nowrap text-xs text-on-surface-variant tabular-nums"><strong className="font-semibold text-on-surface">{doneCount}</strong> of {toDo} done</span>
             </div>
           )}
           <Menu label="List actions" button={<Icon name="more_horiz" size={18} />} className="btn-ghost !px-2"
@@ -193,6 +209,7 @@ export default function ListPage() {
                   downloadBlob(new Blob([listToCsv(d, filtered, memberName, new Map(tags.map((t) => [t.id, t.name])), tz, subs)], { type: "text/csv;charset=utf-8" }), listFileName(d.list.name));
                   if (d.truncated) setError(`Only the first ${d.tasks.length} of ${d.total} tasks are in this list view, so the file has those and their subtasks.`);
                 } },
+              ...(isAdmin && !archived ? project.options(here) : []),
               isAdmin && { label: "Statuses", icon: <Icon name="flag" />, onClick: () => setShowStatuses(true) },
               isAdmin && { label: "Custom fields", icon: <Icon name="tune" />, onClick: () => setShowFields(true) },
               isAdmin && { label: `Automations${d.automations.length ? ` (${d.automations.length})` : ""}`, icon: <Icon name="bolt" />, onClick: () => setShowAutomations(true) },
@@ -238,7 +255,9 @@ export default function ListPage() {
             {isAdmin ? <button className="btn-ghost ml-auto bg-surface-container-lowest" disabled={restoreList.isPending} onClick={() => restoreList.mutate()}>Restore list</button> : <span className="ml-auto text-xs">Ask an admin to restore it.</span>}
           </div>
         )}
-        {error && <p role="alert" className="mx-3 mt-3 sm:mx-5 text-sm text-red-600">{error}</p>}
+        {space && <ProjectBanner project={{ kind: "space", ...space }} onChange={isAdmin ? (s) => project.set({ kind: "space", ...space }, s) : undefined} />}
+        <ProjectBanner project={here} onChange={isAdmin && !archived ? (s) => project.set(here, s) : undefined} />
+        {(error || project.error) && <p role="alert" className="mx-3 mt-3 sm:mx-5 text-sm text-red-600">{error || project.error}</p>}
         {d.truncated && (
           <p role="status" className="mx-3 mt-3 sm:mx-5 rounded-panel bg-warning-container px-3 py-2 text-sm text-on-warning-container">
             Showing the first {d.tasks.length} of {d.total} tasks in this list. Archive or move finished work into another list to see the rest.
@@ -248,7 +267,12 @@ export default function ListPage() {
         {selected.size > 0 && canEdit && (
           <div className="sticky top-2 z-20 mx-3 mt-3 flex flex-wrap items-center gap-2 rounded-panel bg-inverse-surface px-3 py-2 text-sm text-inverse-on-surface shadow-lg sm:mx-5">
             <strong>{selected.size} selected</strong>
-            <select className="rounded bg-white/15 px-2 py-1" defaultValue="" onChange={(e) => e.target.value && bulk({ statusId: e.target.value })} aria-label="Set status">
+            <select className="rounded bg-white/15 px-2 py-1" defaultValue="" onChange={async (e) => {
+              const el = e.target, to = el.value;
+              el.value = ""; // so the same choice works again after a cancel
+              const b = to && await statusChange(to, d.tasks.filter((t) => selected.has(t.id)));
+              if (b) bulk(b);
+            }} aria-label="Set status">
               <option value="" disabled>Set status…</option>{d.statuses.map((s) => <option className="bg-surface-container-lowest text-on-surface" key={s.id} value={s.id}>{s.name}</option>)}
             </select>
             <select className="rounded bg-white/15 px-2 py-1" defaultValue="" onChange={(e) => e.target.value && bulk({ assigneeIds: e.target.value === "none" ? [] : [e.target.value] })} aria-label="Set assignee">
@@ -270,13 +294,13 @@ export default function ListPage() {
         {view === "board" ? (
           <Board statuses={d.statuses} tasks={filtered} names={memberName} tagsById={tagsById} canEdit={canEdit} activeId={taskId}
             onOpen={openTask} onAdd={(statusId, title) => create.mutate({ title, statusId })}
-            onMove={(id, statusId, position) => { if (confirmUnblocked(id, statusId)) move.mutate({ id, statusId, position }); }} />
+            onMove={changeStatus} />
         ) : view === "table" ? (
           <TableView key={lid} storageKey={lid} tasks={filtered} statuses={d.statuses} names={memberName} tagsById={tagsById} fields={d.fields} values={d.values} canEdit={canEdit}
             activeId={taskId} selected={selected} onToggle={toggle}
             onToggleAll={(ids, on) => setSelected((s) => { const n = new Set(s); ids.forEach((id) => (on ? n.add(id) : n.delete(id))); return n; })}
             onOpen={openTask} onAdd={(title) => create.mutate({ title })}
-            onStatus={(id, statusId) => { if (confirmUnblocked(id, statusId)) patch.mutate({ id, b: { statusId } }); }}
+            onStatus={changeStatus}
             onPriority={(id, priority) => patch.mutate({ id, b: { priority } })} />
         ) : view === "timeline" ? (
           <TimelineView tasks={filtered} deps={d.deps} statuses={d.statuses} canEdit={canEdit} activeId={taskId} onOpen={openTask}
@@ -287,7 +311,7 @@ export default function ListPage() {
         <div className="@container flex flex-col gap-5 p-3 sm:p-6">
           {d.tasks.length === 0 ? <EmptyState icon="format_list_bulleted" title="This list is ready for its first task" hint={canEdit ? "Type a title in the box at the top, or press C to start typing." : "Tasks will show up here once someone adds them."} />
             : filtered.length === 0 && <EmptyState icon="search" title="No tasks match these filters" hint="Try fewer filters, or clear them to see the whole list."><button className="btn-secondary mt-2" onClick={() => setFilter(EMPTY_FILTER)}>Clear filters</button></EmptyState>}
-          {(filtered.length > 0 || groupBy === "status") && groups.map((g) => g.tasks.length === 0 ? (groupBy === "status" && (filtered.length > 0 || d.tasks.length === 0) && (
+          {(filtered.length > 0 || groupBy === "status") && groups.map((g) => g.tasks.length === 0 ? (groupBy === "status" && !isTaskState(g.statusId) && (filtered.length > 0 || d.tasks.length === 0) && (
             // An empty status takes one slim line, so the lists with work in them stand out.
             <section key={g.key} aria-label={`${g.label}, no tasks`} className="flex min-h-9 items-center gap-3 rounded-panel border border-dashed border-outline-variant pl-3">
               <GroupPill label={g.label} color={g.color} count={0} />
@@ -308,9 +332,9 @@ export default function ListPage() {
                   <TaskRow key={t.id} task={t} selected={selected.has(t.id)} canEdit={canEdit}
                     onSelect={() => toggle(t.id)} onOpen={() => openTask(t.id)} active={t.id === taskId}
                     status={statusById.get(t.statusId)} statuses={d.statuses} names={memberName} tagsById={tagsById}
-                    onStatus={(statusId) => { if (confirmUnblocked(t.id, statusId)) patch.mutate({ id: t.id, b: { statusId } }); }} />
+                    onStatus={(statusId) => changeStatus(t.id, statusId)} />
                 ))}
-                {canEdit && groupBy === "status" && (
+                {canEdit && groupBy === "status" && !isTaskState(g.statusId) && (
                   <QuickAdd onAdd={(title) => create.mutate({ title, statusId: g.statusId })} />
                 )}
               </div>
@@ -373,18 +397,19 @@ function TaskRow(p: {
     <div className={`flex min-h-11 flex-wrap items-center sm:flex-nowrap gap-x-3 gap-y-1 border-b border-outline-variant px-3 py-1.5 text-sm transition-colors duration-100 last:border-0 sm:px-4 ${p.active ? "bg-secondary-container text-on-secondary-container" : "hover:bg-surface-container-low"}`}>
       {p.canEdit && <input type="checkbox" className="h-4 w-4 accent-primary" checked={p.selected} onChange={p.onSelect} aria-label={`Select ${t.title}`} />}
       <button className="min-w-0 flex-1 basis-[10rem] break-words text-left sm:truncate pointer-coarse:py-2" onClick={p.onOpen}>
-        <span className={t.completedAt ? "text-on-surface-variant line-through" : p.active ? "font-medium" : ""}>{t.title}</span>
+        <span className={t.completedAt || t.standing === "closed" ? "text-on-surface-variant line-through" : p.active ? "font-medium" : ""}>{t.title}</span>
         {t.subtaskCount > 0 && <span className="ml-2 hidden items-center gap-0.5 align-middle font-mono text-[11px] text-slate-500 tabular-nums sm:inline-flex" title="Subtasks done"><Icon name="subdirectory_arrow_right" size={13} />{t.subtaskDone}/{t.subtaskCount}</span>}
         {t.blockedCount > 0 && <span className="chip ml-2 bg-error-container align-middle text-on-error-container" title="Waiting on other tasks"><Icon name="lock" size={12} />Blocked</span>}
         {t.attachmentCount > 0 && <span className="ml-2 inline-flex items-center gap-0.5 align-middle text-xs text-slate-500" title={`${t.attachmentCount} attachment(s)`} aria-label={`${t.attachmentCount} attachments`}><Icon name="attach_file" size={13} />{t.attachmentCount}</span>}
         {t.recurrence && <span className="ml-2 inline-flex align-middle text-slate-500" title={`Repeats ${describeRepeat(t)}`} aria-label={`Repeats ${describeRepeat(t)}`}><Icon name="repeat" size={13} /></span>}
+        <ReasonLine info={t.state} className="mt-0.5" />
       </button>
       {/* Phones: one quiet line of facts under the title (status is changed from the task panel or Board). */}
       <button type="button" tabIndex={-1} aria-hidden="true" onClick={p.onOpen} className="flex basis-full items-center gap-2 pl-6 text-left text-xs text-on-surface-variant sm:hidden">
         <span className="min-w-0 flex-1 truncate tabular-nums">
           {[p.status?.name,
             t.priority !== "none" ? t.priority[0].toUpperCase() + t.priority.slice(1) : "",
-            t.dueDate && !t.completedAt && !isOverdue(t) ? dueLabel(t.dueDate) : "",
+            t.dueDate && !t.completedAt && !t.standing && !isOverdue(t) ? dueLabel(t.dueDate) : "",
             t.subtaskCount ? `${t.subtaskDone}/${t.subtaskCount} subtasks` : ""].filter(Boolean).join(" · ")}
         </span>
         {isOverdue(t) && <DueDate task={t} />}

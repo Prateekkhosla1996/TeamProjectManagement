@@ -121,8 +121,9 @@ export function TagChips({ ids, byId, max = 3 }: { ids: string[]; byId: Map<stri
   );
 }
 
-export function isOverdue(t: Pick<Task, "dueDate" | "completedAt">) {
-  return !!t.dueDate && !t.completedAt && t.dueDate < localDay();
+/** Late: past its due date and neither finished, on hold nor closed. */
+export function isOverdue(t: Pick<Task, "dueDate" | "completedAt" | "standing">) {
+  return !!t.dueDate && !t.completedAt && !t.standing && t.dueDate < localDay();
 }
 
 export function formatDate(d: string | null) {
@@ -138,10 +139,11 @@ export function dueLabel(due: string, today = localDay()) {
 }
 
 /** A task's due date in words, red when late and amber when it is close. Hover shows the exact date. */
-export function DueDate({ task, icon = false }: { task: Pick<Task, "dueDate" | "completedAt">; icon?: boolean }) {
+export function DueDate({ task, icon = false }: { task: Pick<Task, "dueDate" | "completedAt" | "standing">; icon?: boolean }) {
   if (!task.dueDate) return null;
-  const label = task.completedAt ? formatDate(task.dueDate) : dueLabel(task.dueDate);
-  const tone = isOverdue(task) ? "font-semibold text-error" : !task.completedAt && (label === "Today" || label === "Tomorrow") ? "font-semibold text-warning" : "text-on-surface-variant";
+  const quiet = !!task.completedAt || !!task.standing;
+  const label = quiet ? formatDate(task.dueDate) : dueLabel(task.dueDate);
+  const tone = isOverdue(task) ? "font-semibold text-error" : !quiet && (label === "Today" || label === "Tomorrow") ? "font-semibold text-warning" : "text-on-surface-variant";
   return <span className={`inline-flex items-center gap-1 whitespace-nowrap text-xs tabular-nums ${tone}`} title={`Due ${formatDate(task.dueDate)}`}>{icon && <Icon name="calendar_today" size={12} />}{label}</span>;
 }
 

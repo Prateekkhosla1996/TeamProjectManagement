@@ -3,7 +3,7 @@
 import { param, need, parse, uid, one, watchStmts, notifyStmts, logActivity, now, RANK } from "../core";
 import type { AppCtx, App } from "../core";
 import { loadTask, validateAssignees } from "./tasks";
-import { checklistItemSchema, patchChecklistItemSchema, createCommentSchema, patchCommentSchema } from "@team-pm/shared";
+import { checklistItemSchema, patchChecklistItemSchema, createCommentSchema, patchCommentSchema, CHECK_AGAIN_PREFIX } from "@team-pm/shared";
 import { HTTPException } from "hono/http-exception";
 
 // ---------- comments ----------
@@ -97,7 +97,7 @@ export function registerComments(app: App) {
     const nScope = role === "guest" ? " AND t.list_id IN (SELECT l.id FROM lists l JOIN guest_spaces g ON g.space_id = l.space_id AND g.user_id = n.user_id)" : "";
     const [items, unread] = await c.env.DB.batch([
       c.env.DB.prepare(
-        `SELECT n.id, n.type, n.task_id, n.created_at, n.read_at, t.title, t.list_id, u.name AS actor_name,
+        `SELECT n.id, CASE WHEN n.dedupe_key LIKE '${CHECK_AGAIN_PREFIX}%' THEN 'check_again' ELSE n.type END AS type, n.task_id, n.created_at, n.read_at, t.title, t.list_id, u.name AS actor_name,
          substr(cm.body, 1, 160) AS snippet, nl.name AS list_name, nsp.name AS space_name
        FROM notifications n JOIN tasks t ON t.id = n.task_id LEFT JOIN users u ON u.id = n.actor_id
        LEFT JOIN comments cm ON cm.id = n.comment_id AND cm.task_id = n.task_id

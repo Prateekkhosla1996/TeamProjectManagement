@@ -1,5 +1,6 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { PRIORITIES, type CustomField, type Priority, type Status, type Tag, type Task, formatDuration } from "@team-pm/shared";
+import { ReasonLine } from "./ReasonDialog";
 import { AvatarStack, DueDate, Icon, PriorityChip, StatusChip, StatusSelect, SpaceTile, TagChips, formatDate, type PlaceOf } from "./shared";
 
 interface Props {
@@ -171,10 +172,11 @@ export default function TableView(p: Props) {
                   {ticks && <td className="px-3"><input type="checkbox" checked={!!p.selected?.has(t.id)} onChange={() => p.onToggle?.(t.id)} aria-label={`Select ${t.title}`} /></td>}
                   <td className={`sticky left-0 z-[1] max-w-[22rem] px-3 py-1.5 ${p.activeId === t.id ? "bg-secondary-container" : "bg-surface-container-lowest"}`}>
                     <button className="block max-w-full truncate text-left hover:underline pointer-coarse:py-2" title={t.title} onClick={() => p.onOpen(t.id)}>
-                      <span className={t.completedAt ? "text-slate-400 line-through" : ""}>{t.title}</span>
+                      <span className={t.completedAt || t.standing === "closed" ? "text-slate-400 line-through" : ""}>{t.title}</span>
                       {t.subtaskCount > 0 && <span className="ml-2 text-xs text-slate-500">{t.subtaskDone}/{t.subtaskCount}</span>}
                       {t.blockedCount > 0 && <span className="chip ml-2 bg-error-container text-on-error-container"><Icon name="lock" size={12} />Blocked</span>}
                     </button>
+                    <ReasonLine info={t.state} className="pb-0.5" />
                   </td>
                   {show("status") && (
                   <td className="px-3 py-1.5">

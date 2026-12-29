@@ -1,10 +1,10 @@
 // Tasks: tags, CSV / ClickUp import, reading, editing and deleting tasks.
 // Split out of index.ts; see index.ts for the order the parts are registered in.
-import { one, TASK_SELECT, param, need, parse, uid, watchStmts, notifyStmts, logActivity, automationStmts, mapTask, mapStatus, rateLimit, now, ATTACHMENT_SELECT, mapAttachment, RANK, wsTimezone } from "../core";
+import { one, TASK_SELECT, param, need, parse, uid, watchStmts, notifyStmts, logActivity, automationStmts, mapTask, mapStatus, rateLimit, now, ATTACHMENT_SELECT, mapAttachment, RANK, wsTimezone, standingSql } from "../core";
 import type { AppCtx, TaskRow, App } from "../core";
 import { createNextStmts, planNext } from "../repeats";
 import { HTTPException } from "hono/http-exception";
-import { createTagSchema, TAG_COLORS, patchTagSchema, createTaskSchema, importSchema, mapStatus as matchImportStatus, mapPriority, patchTaskSchema, localDate } from "@team-pm/shared";
+import { createTagSchema, TAG_COLORS, patchTagSchema, createTaskSchema, importSchema, mapStatus as matchImportStatus, mapPriority, patchTaskSchema, localDate, isTaskState, stateStatuses, STATE_LABEL, STATE_QUESTION } from "@team-pm/shared";
 import type { ImportResult } from "@team-pm/shared";
 
 // ---------- tasks ----------
@@ -96,6 +96,7 @@ export function registerTasks(app: App) {
     const b = await parse(c, createTaskSchema);
 
     let statusId = b.statusId;
+    if (isTaskState(statusId)) throw new HTTPException(400, { message: `Create the task first, then change it to ${STATE_LABEL[statusId]} with a reason` });
     let category: string;
     if (statusId) {
       const ok = await c.env.DB.prepare("SELECT id, category FROM statuses WHERE id = ? AND list_id = ?").bind(statusId, l.id).first<{ category: string }>();
@@ -230,11 +231,11 @@ export function registerTasks(app: App) {
       c.env.DB.prepare(`${TASK_SELECT} WHERE t.parent_id = ? ORDER BY t.position`).bind(t.id),
       c.env.DB.prepare("SELECT field_id, value FROM custom_field_values WHERE task_id = ?").bind(t.id),
       c.env.DB.prepare(
-        `SELECT b.id, b.title, (s.category = 'done') AS done FROM task_dependencies d JOIN tasks b ON b.id = d.blocked_by_id
+        `SELECT b.id, b.title, (s.category = 'done' OR b.state IS 'closed') AS done FROM task_dependencies d JOIN tasks b ON b.id = d.blocked_by_id
        JOIN statuses s ON s.id = b.status_id WHERE d.task_id = ? ORDER BY b.title`,
       ).bind(t.id),
       c.env.DB.prepare(
-        `SELECT b.id, b.title, (s.category = 'done') AS done FROM task_dependencies d JOIN tasks b ON b.id = d.task_id
+        `SELECT b.id, b.title, (s.category = 'done' OR b.state IS 'closed') AS done FROM task_dependencies d JOIN tasks b ON b.id = d.task_id
        JOIN statuses s ON s.id = b.status_id WHERE d.blocked_by_id = ? ORDER BY b.title`,
       ).bind(t.id),
       c.env.DB.prepare(
@@ -262,6 +263,16 @@ export function registerTasks(app: App) {
     const b = await parse(c, patchTaskSchema);
     const stmts: D1PreparedStatement[] = [];
     let listId = t.list_id;
+    // "Delayed", "On hold" and "Closed" sit on top of the task's own status, which stays as it was. Any ordinary status ends them.
+    const asked = isTaskState(b.statusId) ? b.statusId : null;
+    const state = asked ?? (b.statusId ? null : t.state);
+    if (asked && asked !== t.state && !b.reason) throw new HTTPException(400, { message: `${STATE_QUESTION[asked]} Write one line.` });
+    if (!asked && (b.reason || b.checkOn || b.onClose)) throw new HTTPException(400, { message: "A reason goes with Delayed, On hold or Closed" });
+    if (b.checkOn && asked !== "on_hold") throw new HTTPException(400, { message: "Only a task on hold can have a day to check again" });
+    if (b.checkOn && b.checkOn !== t.check_on && b.checkOn < localDate(await wsTimezone(c.env, t.workspace_id))) throw new HTTPException(400, { message: "The day to check again cannot be in the past" });
+    if (asked) b.statusId = undefined;
+    const said = !!asked && !!b.reason; // a new hold or close, or a new reason for the present one
+    const checkOn = state !== "on_hold" ? null : b.checkOn !== undefined ? b.checkOn : asked === t.state || !asked ? t.check_on : null;
     let statusId = b.statusId ?? t.status_id;
     let parentId: string | null = t.parent_id;
     let moved: { fromList: string; toList: string } | null = null;
@@ -324,12 +335,19 @@ export function registerTasks(app: App) {
       for (const g of ids) stmts.push(c.env.DB.prepare("INSERT INTO task_tags (task_id, tag_id) VALUES (?,?)").bind(t.id, g));
     }
 
-    const cat = await c.env.DB.prepare("SELECT category FROM statuses WHERE id = ?").bind(statusId).first<{ category: string }>();
+    let cat = await c.env.DB.prepare("SELECT category FROM statuses WHERE id = ?").bind(statusId).first<{ category: string }>();
+    // A finished task that is put on hold or closed is no longer finished: underneath it goes back to the list's first open status.
+    if (state && cat?.category === "done") {
+      const open = await c.env.DB.prepare("SELECT id, category FROM statuses WHERE list_id = ? AND category != 'done' ORDER BY position LIMIT 1").bind(listId).first<{ id: string; category: string }>();
+      if (!open) throw new HTTPException(400, { message: "This list only has finished statuses. Add an open one first." });
+      statusId = open.id; cat = open;
+    }
     const completedAt = cat?.category === "done" ? (t.completed_at ?? now()) : null;
 
     const dueDate = b.dueDate === undefined ? t.due_date : b.dueDate;
     const startDate = b.startDate === undefined ? t.start_date : b.startDate;
-    const recurrence = b.recurrence === undefined ? t.recurrence : b.recurrence;
+    const closing = asked === "closed" && t.state !== "closed";
+    const recurrence = closing && b.onClose === "stop" ? null : b.recurrence === undefined ? t.recurrence : b.recurrence;
     if (recurrence && !dueDate) throw new HTTPException(400, { message: "A recurring task needs a due date" });
     // The chosen days only apply to their kind of repeat: weekdays to weekly, a day of the month to monthly.
     let weekdays: string | null = b.repeatWeekdays === undefined ? t.repeat_weekdays : b.repeatWeekdays ? [...new Set(b.repeatWeekdays)].sort().join(",") : null;
@@ -345,25 +363,27 @@ export function registerTasks(app: App) {
     stmts.push(
       c.env.DB.prepare(
         `UPDATE tasks SET title = ?, description = ?, status_id = ?, list_id = ?, priority = ?, start_date = ?, due_date = ?,
-         position = ?, completed_at = ?, updated_at = ?, estimate_min = ?, recurrence = ?, parent_id = ?, repeat_weekdays = ?, repeat_monthday = ?, repeat_until = ?, repeat_next_id = ?, assigned_by = ? WHERE id = ?`,
+         position = ?, completed_at = ?, updated_at = ?, estimate_min = ?, recurrence = ?, parent_id = ?, repeat_weekdays = ?, repeat_monthday = ?, repeat_until = ?, repeat_next_id = ?, assigned_by = ?,
+         state = ?, state_reason = ?, state_by = ?, state_at = ?, check_on = ? WHERE id = ?`,
       ).bind(
         b.title ?? t.title, b.description ?? t.description, statusId, listId, b.priority ?? t.priority,
         startDate, dueDate, b.position ?? t.position, completedAt, now(),
-        b.estimateMin === undefined ? t.estimate_min : b.estimateMin, recurrence, parentId, weekdays, monthDay, until, recurrence ? t.repeat_next_id : null, assignedBy, t.id,
+        b.estimateMin === undefined ? t.estimate_min : b.estimateMin, recurrence, parentId, weekdays, monthDay, until, recurrence ? t.repeat_next_id : null, assignedBy,
+        state, !state ? null : said ? b.reason! : t.state_reason, !state ? null : said ? c.get("userId") : t.state_by, !state ? null : said ? now() : t.state_at, checkOn, t.id,
       ),
-      logActivity(c, t.workspace_id, "task", t.id, "updated", moved ? { ...b, ...moved } : b),
+      logActivity(c, t.workspace_id, "task", t.id, "updated", { ...b, ...(said && { statusId: asked }), ...moved }),
     );
 
-    // Completing a recurring task schedules the next occurrence (only on the not-done -> done transition).
+    // Completing or closing a recurring task schedules the next occurrence (only on the not-done -> done transition).
     let spawnedId: string | null = null;
-    if (cat?.category === "done" && !t.completed_at && recurrence && dueDate && !t.parent_id && !t.repeat_next_id) {
+    if ((closing || (cat?.category === "done" && !t.completed_at)) && recurrence && dueDate && !t.parent_id && !t.repeat_next_id) {
       const next = planNext({ id: t.id, due_date: dueDate, start_date: startDate, recurrence, repeat_weekdays: weekdays, repeat_monthday: monthDay, repeat_until: until });
       if (next) {
         spawnedId = next.id;
         stmts.push(...createNextStmts(c.env.DB, [next], c.get("userId"))); // copies the row as the update above leaves it
       }
     }
-    if (statusId !== t.status_id && listId === t.list_id) stmts.push(...(await automationStmts(c, t.workspace_id, listId, t.id, "status_changed", statusId)));
+    if (statusId !== t.status_id && listId === t.list_id && !state) stmts.push(...(await automationStmts(c, t.workspace_id, listId, t.id, "status_changed", statusId)));
     await c.env.DB.batch(stmts);
     const saved = await loadTask(c, t.id);
     // The 10-minute job may have created the next one a moment earlier; then ours was not.
@@ -375,7 +395,7 @@ export function registerTasks(app: App) {
     await need(c, t.workspace_id, "member");
     // Deleting the next copy of a repeating task: if the one before is still open and not past its day, it carries on
     // repeating (this undoes marking it done by mistake). Otherwise the repeat ends here, or the job would bring it back.
-    const keeps = "completed_at IS NULL AND due_date >= ?2";
+    const keeps = "completed_at IS NULL AND state IS NOT 'closed' AND due_date >= ?2";
     await c.env.DB.batch([
       c.env.DB.prepare(`UPDATE tasks SET repeat_next_id = NULL, recurrence = CASE WHEN ${keeps} THEN recurrence END, repeat_until = CASE WHEN ${keeps} THEN repeat_until END WHERE repeat_next_id = ?1 AND workspace_id = ?3`)
         .bind(t.id, localDate(await wsTimezone(c.env, t.workspace_id)), t.workspace_id),
@@ -403,7 +423,7 @@ export function registerTasks(app: App) {
      JOIN statuses st ON st.id = t.status_id AND st.category != 'done'
      JOIN lists al ON al.id = t.list_id AND al.archived_at IS NULL
      JOIN spaces asp ON asp.id = al.space_id AND asp.archived_at IS NULL
-     WHERE t.workspace_id = ?2${scope}${guestScope} ORDER BY (t.due_date IS NULL), t.due_date, t.position LIMIT ${TEAM_TASKS_LIMIT + 1}`,
+     WHERE t.workspace_id = ?2 AND ${standingSql("al", "asp")} IS NOT 'closed'${scope}${guestScope} ORDER BY (t.due_date IS NULL), t.due_date, t.position LIMIT ${TEAM_TASKS_LIMIT + 1}`,
     );
     const done = c.env.DB.prepare(
       `${TASK_SELECT}
@@ -427,7 +447,7 @@ export function registerTasks(app: App) {
     // Every status of those lists, so a board can show the columns and a task can be moved to any status its list has.
     // The ids go in as one JSON value: a query takes at most 100 separate ones, and "everyone" covers more than that.
     const statuses = ids.length
-      ? (await c.env.DB.prepare("SELECT s.* FROM json_each(?1) j CROSS JOIN statuses s ON s.list_id = j.value ORDER BY s.position").bind(JSON.stringify(ids)).all()).results.map(mapStatus)
+      ? (await c.env.DB.prepare("SELECT s.* FROM json_each(?1) j CROSS JOIN statuses s ON s.list_id = j.value ORDER BY s.position").bind(JSON.stringify(ids)).all()).results.map(mapStatus).concat(ids.flatMap(stateStatuses))
       : [];
     // Status names too, for the Claude connector.
     const statusNames = Object.fromEntries(statuses.map((x) => [x.id, x.name]));

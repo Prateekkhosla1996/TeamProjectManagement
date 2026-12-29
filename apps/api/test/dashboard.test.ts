@@ -87,3 +87,18 @@ it("the late-to-start filter shows only tasks not begun", () => {
   const list = [task("a", "todo", "2020-01-01"), task("b", "doing", "2020-01-01"), task("c", "todo", null), task("d", "todo", "2099-01-01")];
   expect(applyFilters(list, { ...EMPTY_FILTER, due: "late_start" }, statuses).map((x) => x.id)).toEqual(["a"]);
 });
+
+describe("work on hold", () => {
+  const late = { dueDate: "2020-01-01" };
+  it("needs no decision and leaves the late numbers, but stays open", () => {
+    const tasks = [t("a", { ...late, held: true }), t("b", late)];
+    expect(decisions(tasks, "2026-01-01", "2026-01-08", new Date("2026-01-01")).counts.overdue).toBe(1);
+    expect(projectHealth(tasks, new Map(), "space", "2026-01-01")[0]).toMatchObject({ open: 2, overdue: 1 });
+  });
+  it("shows a project as on hold with its reason, or when all its open tasks are", () => {
+    const tasks = [t("a", late)], id = tasks[0].spaceId;
+    expect(projectHealth(tasks, new Map(), "space", "2026-01-01", new Map([[id, { held: true, reason: "Budget" }]]))[0]).toMatchObject({ state: "on_hold", reason: "Budget" });
+    expect(projectHealth([t("a", { ...late, held: true })], new Map(), "space", "2026-01-01")[0].state).toBe("on_hold");
+    expect(projectHealth(tasks, new Map(), "space", "2026-01-01", new Map([[id, { held: false, reason: "Late" }]]))[0]).toMatchObject({ state: "at_risk", reason: "Late" });
+  });
+});

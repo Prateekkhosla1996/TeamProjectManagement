@@ -2,6 +2,7 @@
 // As with the daily brief, the app works out every number and the AI only writes the words around them (see brief.ts).
 import { localDate, localDayStartUtc, utcOffsetMinutes } from "@team-pm/shared";
 import type { PeriodStats, PeriodSummary } from "@team-pm/shared";
+import { standingSql } from "./core";
 import type { Env } from "./core";
 import { MAX_PROMPT_CHARS, STYLE_RULES, askGroq, clip, linkTasks, readAnswer, withCodes } from "./brief";
 import type { BriefBody, FactTask } from "./brief";
@@ -33,7 +34,7 @@ export async function loadPeriod(env: Env, wid: string, scope: Scope, from: stri
   // Times are stored in two forms ("2026-12-28T09:00:00.000Z" and "2026-12-28 09:00:00"), so they are converted before comparing.
   const [doneQ, openQ, createdQ, beforeQ, peopleQ] = await db.batch<any>([
     db.prepare(`SELECT ${cols} ${base} AND datetime(t.completed_at) >= datetime(?) AND datetime(t.completed_at) < datetime(?)`).bind(...args, start.toISOString(), end.toISOString()),
-    db.prepare(`SELECT ${cols} ${base} AND t.completed_at IS NULL AND t.due_date >= ? AND t.due_date <= ? AND t.due_date < ?`).bind(...args, from, to, today),
+    db.prepare(`SELECT ${cols} ${base} AND t.completed_at IS NULL AND ${standingSql()} IS NULL AND t.due_date >= ? AND t.due_date <= ? AND t.due_date < ?`).bind(...args, from, to, today),
     db.prepare(`SELECT ${group}, count(*) AS n ${base} AND datetime(t.created_at) >= datetime(?) AND datetime(t.created_at) < datetime(?) GROUP BY group_id`).bind(...args, start.toISOString(), end.toISOString()),
     db.prepare(`SELECT count(*) AS n ${base} AND datetime(t.completed_at) >= datetime(?) AND datetime(t.completed_at) < datetime(?)`).bind(...args, before.toISOString(), start.toISOString()),
     db.prepare("SELECT u.id, u.name FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = ?").bind(wid),

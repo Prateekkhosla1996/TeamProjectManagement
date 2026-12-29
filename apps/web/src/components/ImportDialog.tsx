@@ -83,12 +83,14 @@ export default function ImportDialog({ list, wid, onClose, onDone }: { list: Lis
     return { tasks: out, parentOf, noTitle, badDates };
   }, [file, mapping]);
 
+  // Finished work is imported as done; Delayed, On hold and Closed need a reason, so a file cannot set them.
+  const own = useMemo(() => list.statuses.flatMap((s) => (s.category === "todo" || s.category === "active" || s.category === "done" ? [{ ...s, category: s.category }] : [])), [list.statuses]);
   const statusPlan = useMemo(() => {
     if (!prepared || mapping?.status === undefined || mapping.status < 0) return [];
     const counts = new Map<string, number>();
     prepared.tasks.forEach((t) => t.status && counts.set(t.status, (counts.get(t.status) ?? 0) + 1));
-    return [...counts].map(([from, n]) => ({ from, n, ...mapStatus(from, list.statuses) }));
-  }, [prepared, mapping, list.statuses]);
+    return [...counts].map(([from, n]) => ({ from, n, ...mapStatus(from, own) }));
+  }, [prepared, mapping, own]);
 
   const people = useMemo(() => {
     const byEmail = new Set<string>(), byName = new Map<string, number>();
@@ -194,7 +196,7 @@ export default function ImportDialog({ list, wid, onClose, onDone }: { list: Lis
                   {statusPlan.map((s) => (
                     <li key={s.from}>Status “{s.from}” ({s.n}) goes to <strong>{s.status.name}</strong>{s.how === "default" && <span className="text-on-warning-container"> (no match, so the first status is used)</span>}</li>
                   ))}
-                  {mapping.status < 0 && <li>No status column: every task starts as <strong>{list.statuses[0]?.name}</strong>.</li>}
+                  {mapping.status < 0 && <li>No status column: every task starts as <strong>{own[0]?.name}</strong>.</li>}
                   {badPriorities.size > 0 && <li>Unknown priorities are left as none: {[...badPriorities].slice(0, 5).join(", ")}</li>}
                   {unmatched.length > 0 && <li>{unmatched.length} assignee name{unmatched.length === 1 ? " does" : "s do"} not match anyone in this workspace and will be skipped: {unmatched.slice(0, 5).join(", ")}{unmatched.length > 5 ? "…" : ""}</li>}
                   {newTags > 0 && <li>{newTags} different tag{newTags === 1 ? "" : "s"} found; missing ones are created.</li>}
@@ -209,7 +211,7 @@ export default function ImportDialog({ list, wid, onClose, onDone }: { list: Lis
                       {prepared.tasks.slice(0, 5).map((t, i) => (
                         <tr key={i} className="border-t border-outline-variant">
                           <td className="max-w-[14rem] truncate px-2 py-1.5" title={t.title}>{prepared.parentOf.has(t) ? "↳ " : ""}{t.title}</td>
-                          <td className="px-2 py-1.5">{(t.status ? mapStatus(t.status, list.statuses) : { status: list.statuses[0] }).status?.name}</td>
+                          <td className="px-2 py-1.5">{(t.status ? mapStatus(t.status, own) : { status: own[0] }).status?.name}</td>
                           <td className="px-2 py-1.5 capitalize">{(t.priority && mapPriority(t.priority)) || "none"}</td>
                           <td className="px-2 py-1.5">{t.dueDate ?? ""}</td>
                           <td className="px-2 py-1.5">{(t.assignees ?? []).join(", ")}</td>

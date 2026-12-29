@@ -1,13 +1,13 @@
 // The workspace dashboard.
 // Split out of index.ts; see index.ts for the order the parts are registered in.
 import { HTTPException } from "hono/http-exception";
-import { one, param, parse, need, rateLimit, wsTimezone } from "../core";
+import { one, param, parse, need, rateLimit, wsTimezone, standingSql, mapState } from "../core";
 import type { AppCtx, App, Env } from "../core";
 import { AiError, briefsOn, latestBrief } from "../brief";
 import { summarize } from "../summary";
 import { decisions, projectHealth, teamLoad } from "../dashboardRules";
 import type { OpenTask } from "../dashboardRules";
-import { localDate, localDayStartUtc, localWeekStart, periodSummarySchema, utcOffsetMinutes } from "@team-pm/shared";
+import { isTaskState, stateStatuses, localDate, localDayStartUtc, localWeekStart, periodSummarySchema, utcOffsetMinutes } from "@team-pm/shared";
 import type { DashboardData, StatusCategory } from "@team-pm/shared";
 
 /** Everything the dashboard shows. Also what the AI brief is written from (../brief.ts), so both always give the same numbers. */
@@ -24,15 +24,18 @@ export async function loadDashboard(env: Env, wid: string, { listId, spaceId }: 
   const mondayUtc = localDayStartUtc(tz, localWeekStart(tz, nowAt)).toISOString();
   const offset = `${utcOffsetMinutes(tz, nowAt) >= 0 ? "+" : ""}${utcOffsetMinutes(tz, nowAt)} minutes`;
   // The open tasks are read once, lightly; what is late, stuck or too much is worked out from them (dashboardRules.ts).
-  const [openRows, byList, memberRows, weeks, time] = await db.batch([
+  // A finished task stays finished, whatever its project does. Work in a closed project is not open.
+  const standing = `(CASE WHEN s.category != 'done' THEN ${standingSql()} END)`;
+  const by = "(SELECT name FROM users WHERE id = %.state_by) AS state_by_name";
+  const [openRows, byList, memberRows, weeks, time, stoppedRows, projectRows] = await db.batch([
     db.prepare(
-      `SELECT t.id, t.title, t.list_id, l.name AS list_name, l.space_id, sp.name AS space_name, s.category, t.priority, t.start_date, t.due_date, t.updated_at,
+      `SELECT t.id, t.title, t.list_id, l.name AS list_name, l.space_id, sp.name AS space_name, s.category, t.priority, t.start_date, t.due_date, t.updated_at, ${standing} IS NOT NULL AS held, t.state,
        (SELECT group_concat(user_id) FROM task_assignees WHERE task_id = t.id) AS assignees,
-       (SELECT count(*) FROM task_dependencies d JOIN tasks bt ON bt.id = d.blocked_by_id JOIN statuses bs ON bs.id = bt.status_id WHERE d.task_id = t.id AND bs.category != 'done') AS blocked,
+       (SELECT count(*) FROM task_dependencies d JOIN tasks bt ON bt.id = d.blocked_by_id JOIN statuses bs ON bs.id = bt.status_id WHERE d.task_id = t.id AND bs.category != 'done' AND bt.state IS NOT 'closed') AS blocked,
        CASE WHEN t.updated_at < datetime('now', '-13 days') THEN (SELECT MAX(created_at) FROM activity_events e WHERE e.entity_type = 'task' AND e.entity_id = t.id) END AS last_event
-     ${from} AND s.category != 'done' ORDER BY (t.due_date IS NULL), t.due_date, t.position`,
+     ${from} AND s.category != 'done' AND ${standing} IS NOT 'closed' ORDER BY (t.due_date IS NULL), t.due_date, t.position`,
     ).bind(...args),
-    db.prepare(`SELECT t.list_id, l.space_id, s.name, s.category, s.color, s.position, count(*) AS n ${from} GROUP BY s.id`).bind(...args),
+    db.prepare(`SELECT t.list_id, l.space_id, s.name, s.category, s.color, s.position, COALESCE(${standing}, t.state) AS standing, count(*) AS n ${from} GROUP BY s.id, standing`).bind(...args),
     db.prepare("SELECT u.id, u.name FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = ?").bind(wid),
     db.prepare(
       `SELECT date(t.completed_at, ?, 'weekday 0', '-6 days') AS week_start, count(*) AS n,
@@ -45,21 +48,38 @@ export async function loadDashboard(env: Env, wid: string, { listId, spaceId }: 
      FROM time_entries te CROSS JOIN tasks t ON t.id = te.task_id JOIN lists l ON l.id = t.list_id JOIN users u ON u.id = te.user_id
      WHERE t.workspace_id = ? AND te.duration_sec IS NOT NULL AND te.started_at >= datetime('now', '-30 days')${scope} GROUP BY te.user_id, u.name ORDER BY sec DESC`,
     ).bind(mondayUtc, ...args),
+    db.prepare(
+      `SELECT t.id, t.title, t.list_id, l.name AS list_name, sp.name AS space_name, t.state, t.state_reason, t.state_at, t.check_on, ${by.replace("%", "t")},
+       SUM(t.state = 'closed') OVER () AS closed_n ${from} AND t.state IS NOT NULL AND (t.state != 'closed' OR t.state_at >= ?)
+     ORDER BY t.state DESC, t.state_at DESC LIMIT 40`,
+    ).bind(...args, new Date(nowAt.getTime() - 30 * 864e5).toISOString()),
+    db.prepare(
+      `SELECT 'space' AS kind, x.id, x.name, x.id AS space_id, x.state, x.state_reason, x.state_at, ${by.replace("%", "x")} FROM spaces x WHERE x.workspace_id = ?1 AND x.archived_at IS NULL AND x.state IS NOT NULL
+       UNION ALL SELECT 'list', x.id, x.name, x.space_id, x.state, x.state_reason, x.state_at, ${by.replace("%", "x")} FROM lists x JOIN spaces xs ON xs.id = x.space_id AND xs.archived_at IS NULL
+       WHERE x.workspace_id = ?1 AND x.archived_at IS NULL AND x.state IS NOT NULL ORDER BY 5 DESC, 7 DESC`,
+    ).bind(wid),
   ]);
   const open: OpenTask[] = (openRows.results as any[]).map((r) => ({
-    id: r.id, title: r.title, listId: r.list_id, listName: r.list_name, spaceId: r.space_id, spaceName: r.space_name, category: r.category, priority: r.priority,
-    startDate: r.start_date, dueDate: r.due_date, assigneeIds: r.assignees ? r.assignees.split(",") : [], blocked: r.blocked,
+    id: r.id, title: r.title, listId: r.list_id, listName: r.list_name, spaceId: r.space_id, spaceName: r.space_name, category: r.state === "delayed" ? "active" : r.category, priority: r.priority, // a delayed task is already explained, so it is not "late to start"
+    startDate: r.start_date, dueDate: r.due_date, assigneeIds: r.assignees ? r.assignees.split(",") : [], blocked: r.blocked, held: !!r.held,
     lastActivity: r.last_event && r.last_event > r.updated_at ? r.last_event : r.updated_at,
   }));
   const statusMap = new Map<string, { name: string; category: StatusCategory; color: string; count: number; position: number }>();
   const doneBy = new Map<string, number>();
-  for (const r of byList.results as any[]) {
+  for (const row of byList.results as any[]) {
+    const built = isTaskState(row.standing) ? stateStatuses("").find((x) => x.id === row.standing) : undefined;
+    const r = built ? { ...row, name: built.name, category: built.category, color: built.color, position: built.position } : row;
     const key = `${r.category}:${r.name}`, seen = statusMap.get(key);
     if (!seen) statusMap.set(key, { name: r.name, category: r.category, color: r.color, count: r.n, position: r.position });
     else { seen.count += r.n; seen.position = Math.min(seen.position, r.position); if (r.color < seen.color) seen.color = r.color; }
     const group = spaceId ? r.list_id : r.space_id;
     if (r.category === "done") doneBy.set(group, (doneBy.get(group) ?? 0) + r.n);
   }
+  // Projects that are delayed or have stopped, within what is being looked at. A space on hold holds every list in it.
+  const projects = (projectRows.results as any[]).filter((p) => (listId ? p.id === listId : spaceId ? p.space_id === spaceId : true));
+  const said = new Map<string, { held: boolean; reason: string }>(projects.filter((p) => p.state !== "closed" && p.kind === (spaceId ? "list" : "space")).map((p) => [p.id, { held: p.state === "on_hold", reason: p.state_reason }]));
+  const wholeSpace = spaceId && projects.find((p) => p.kind === "space" && p.state === "on_hold");
+  if (wholeSpace) for (const t of open) if (!said.get(t.listId)?.held) said.set(t.listId, { held: true, reason: wholeSpace.state_reason });
   const todo = decisions(open, today, weekOut, nowAt);
   const names = new Map((memberRows.results as any[]).map((r) => [r.id as string, r.name as string]));
   const sum = (key: string) => (weeks.results as any[]).reduce((n, w) => n + (w[key] ?? 0), 0);
@@ -69,10 +89,17 @@ export async function loadDashboard(env: Env, wid: string, { listId, spaceId }: 
   const load = teamLoad(open, names, today, weekOut, twoWeeksOut);
   return {
     today,
-    openTasks: open.length, overdue: todo.counts.overdue, dueThisWeek: open.filter((t) => t.dueDate && t.dueDate >= today && t.dueDate <= weekOut).length,
+    openTasks: open.length, overdue: todo.counts.overdue, dueThisWeek: open.filter((t) => !t.held && t.dueDate && t.dueDate >= today && t.dueDate <= weekOut).length,
     unassigned: todo.counts.unassigned, lateStart: todo.counts.late_start, completedLast7: sum("done7"),
     decisions: todo,
-    health: projectHealth(open, doneBy, spaceId ? "list" : "space", today),
+    health: projectHealth(open, doneBy, spaceId ? "list" : "space", today, said),
+    stopped: {
+      onHold: open.filter((t) => t.held).length,
+      delayed: (openRows.results as any[]).filter((r) => r.state === "delayed" && !r.held).length,
+      closedLast30: (stoppedRows.results[0] as any)?.closed_n ?? 0,
+      projects: projects.map((p) => ({ kind: p.kind, id: p.id, name: p.name, ...mapState(p)! })),
+      tasks: (stoppedRows.results as any[]).map((r) => ({ id: r.id, title: r.title, listId: r.list_id, listName: r.list_name, spaceName: r.space_name, checkOn: r.check_on, ...mapState(r)! })),
+    },
     load,
     byStatus: [...statusMap.values()].sort((a, b) => a.position - b.position).map(({ position: _p, ...x }) => x),
     byAssignee: load.map((r) => ({ userId: r.userId, name: r.name, open: r.open })).sort((a, b) => b.open - a.open || a.name.localeCompare(b.name)),
@@ -82,7 +109,7 @@ export async function loadDashboard(env: Env, wid: string, { listId, spaceId }: 
     completedPrev7: sum("done_prev7"),
     timeThisWeekSec: (time.results as any[]).reduce((n, r) => n + r.week_sec, 0),
     timeThisWeekByUser: (time.results as any[]).filter((r) => r.week_sec > 0).map((r) => ({ userId: r.user_id, seconds: r.week_sec })),
-    dueSoon: open.filter((t) => t.dueDate && t.dueDate <= soonTo).slice(0, 8).map((t) => ({ id: t.id, title: t.title, listId: t.listId, listName: t.listName, spaceName: t.spaceName, dueDate: t.dueDate! })),
+    dueSoon: open.filter((t) => !t.held && t.dueDate && t.dueDate <= soonTo).slice(0, 8).map((t) => ({ id: t.id, title: t.title, listId: t.listId, listName: t.listName, spaceName: t.spaceName, dueDate: t.dueDate! })),
   };
 }
 

@@ -66,9 +66,9 @@ export function nextRepeat(t: RepeatRule, notBefore = ""): string | null {
   return t.repeatUntil && d > t.repeatUntil ? null : d;
 }
 /** Dates from `from` to `to` on which later copies of this task will be due. Only the newest open copy has any. */
-export function upcomingRepeats(t: RepeatRule & { completedAt: string | null; parentId: string | null; repeatNextId: string | null }, from: string, to: string): string[] {
+export function upcomingRepeats(t: RepeatRule & { completedAt: string | null; parentId: string | null; repeatNextId: string | null; standing?: Standing | null }, from: string, to: string): string[] {
   const out: string[] = [];
-  if (t.completedAt || t.parentId || t.repeatNextId) return out;
+  if (t.completedAt || t.parentId || t.repeatNextId || t.standing) return out;
   for (let d = nextRepeat(t, from); d && d <= to; d = nextRepeat({ ...t, repeatMonthDay: t.repeatMonthDay ?? Number(t.dueDate!.slice(8)), dueDate: d })) out.push(d);
   return out;
 }
@@ -87,7 +87,27 @@ export function earlierFirstDate(t: RepeatRule & { startDate: string | null }, t
 }
 
 export const STATUS_CATEGORIES = ["todo", "active", "done"] as const;
-export type StatusCategory = (typeof STATUS_CATEGORIES)[number];
+/**
+ * The built-in statuses every list has besides its own. They need a reason, and cannot be edited or deleted.
+ * Delayed work goes on and still counts as late; work on hold pauses; closed work has ended without being finished.
+ */
+export const TASK_STATES = ["delayed", "on_hold", "closed"] as const;
+export type TaskState = (typeof TASK_STATES)[number];
+export type StatusCategory = (typeof STATUS_CATEGORIES)[number] | TaskState;
+export const STATE_LABEL: Record<TaskState, string> = { delayed: "Delayed", on_hold: "On hold", closed: "Closed" };
+export const STATE_QUESTION: Record<TaskState, string> = { delayed: "Why is this delayed?", on_hold: "Why is this on hold?", closed: "Why is this closed?" };
+/** Work that has stopped, for now or for good: never late, and no reminders. */
+export type Standing = Exclude<TaskState, "delayed">;
+export const isTaskState = (s: string | null | undefined): s is TaskState => (TASK_STATES as readonly (string | null | undefined)[]).includes(s);
+/** The built-in statuses as a list shows them. Their id is the state itself, the same in every list. */
+export const stateStatuses = (listId: string): Status[] => [
+  { id: "delayed", listId, name: STATE_LABEL.delayed, category: "delayed", color: "#c2410c", position: 1e9 - 1 },
+  { id: "on_hold", listId, name: STATE_LABEL.on_hold, category: "on_hold", color: "#7c3aed", position: 1e9 },
+  { id: "closed", listId, name: STATE_LABEL.closed, category: "closed", color: "#64748b", position: 1e9 + 1 },
+];
+export const MAX_REASON = 120;
+/** Why something is on hold or closed: one line. */
+export const reasonSchema = z.string().transform((s) => s.replace(/\s+/g, " ").trim()).pipe(z.string().min(1, "Write one line saying why").max(MAX_REASON, `Keep the reason to one line (${MAX_REASON} characters)`));
 
 export const DEFAULT_STATUSES: { name: string; category: StatusCategory; color: string }[] = [
   { name: "To Do", category: "todo", color: "#94a3b8" },
@@ -213,7 +233,11 @@ export const nameSchema = z.object({
   name: z.string().trim().min(1).max(100),
   color: z.string().max(20).optional(),
 });
-export const patchNameSchema = nameSchema.partial().extend({ archived: z.boolean().optional(), position: z.number().optional() });
+export const patchNameSchema = nameSchema.partial().extend({
+  archived: z.boolean().optional(), position: z.number().optional(),
+  /** Mark the whole project (a space or a list) as delayed, put it on hold or close it, with a reason; null starts it again. */
+  state: z.enum(TASK_STATES).nullable().optional(), reason: reasonSchema.optional(),
+});
 /** A list can also move to another space in the same workspace. */
 export const patchListSchema = patchNameSchema.extend({ spaceId: z.string().max(64).optional() });
 
@@ -269,6 +293,12 @@ export const patchTaskSchema = z.object({
   repeatMonthDay: z.number().int().min(-1).max(31).refine((n) => n !== 0, "Choose a day from 1 to 31, or the last day").nullable().optional(),
   /** The last day the task may repeat on, or null for no end. */
   repeatUntil: dateStr.optional(),
+  /** Needed when statusId is "delayed", "on_hold" or "closed": why, in one line. */
+  reason: reasonSchema.optional(),
+  /** On hold: the day to be reminded to look at it again. */
+  checkOn: dateStr.optional(),
+  /** Closing a repeating task: carry on with the next one (the default) or stop repeating. */
+  onClose: z.enum(["next", "stop"]).optional(),
 });
 
 // ---------- v1.1: custom fields, dependencies, time, views ----------
@@ -387,6 +417,8 @@ export const patchCommentSchema = z.object({ body: z.string().trim().min(1).max(
 
 export const NOTIFICATION_TYPES = ["assigned", "mentioned", "comment", "due_soon", "overdue"] as const;
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
+/** "check_again" is stored as "due_soon" with a dedupe key that starts with this. */
+export const CHECK_AGAIN_PREFIX = "check:";
 
 // ---------- helpers shared by client and tests ----------
 /** "1h 30m", "90m", "1.5h", "45" (minutes) -> seconds, or null if it cannot be read. */
@@ -411,7 +443,7 @@ export interface Attachment {
 }
 export interface Comment { id: string; taskId: string; authorId: string; authorName: string; body: string; createdAt: string; editedAt: string | null }
 export interface NotificationItem {
-  id: string; type: NotificationType; taskId: string; taskTitle: string; listId: string;
+  id: string; type: NotificationType | "check_again"; taskId: string; taskTitle: string; listId: string;
   actorName: string | null; createdAt: string; read: boolean;
   /** The first part of the comment, for mention and comment notifications (null if it was deleted). */
   snippet: string | null;
@@ -431,14 +463,16 @@ export interface Member { userId: string; name: string; email: string; role: Rol
 /** A label for people; each person has one at most. It never changes what they can see or do. */
 export interface Department { id: string; name: string; color: string }
 export interface Status { id: string; listId: string; name: string; category: StatusCategory; color: string; position: number }
-export interface ListInfo { id: string; spaceId: string; name: string; position: number; archived?: boolean }
+/** Why something is delayed, on hold or closed, who said so and when. */
+export interface StateInfo { state: TaskState; reason: string; byName: string | null; at: string }
+export interface ListInfo { id: string; spaceId: string; name: string; position: number; archived?: boolean; state: StateInfo | null }
 export interface ArchivedData {
   spaces: { id: string; name: string; color: string; archivedAt: string; listCount: number; taskCount: number }[];
   lists: { id: string; name: string; spaceId: string; spaceName: string; archivedAt: string; taskCount: number }[];
 }
 /** What a permanent delete of archived items removed. */
 export interface PurgeResult { spaces: number; lists: number; tasks: number }
-export interface SpaceNode { id: string; name: string; color: string; position: number; lists: ListInfo[] }
+export interface SpaceNode { id: string; name: string; color: string; position: number; lists: ListInfo[]; state: StateInfo | null }
 export interface ChecklistItem { id: string; taskId: string; text: string; done: boolean; position: number }
 export interface Task {
   id: string;
@@ -446,7 +480,12 @@ export interface Task {
   parentId: string | null;
   title: string;
   description: string;
+  /** "delayed", "on_hold" and "closed" are the built-in statuses. */
   statusId: string;
+  /** Set while the task itself is delayed, on hold or closed. resumeStatusId is the status it goes back to. */
+  state: (StateInfo & { checkOn: string | null; resumeStatusId: string }) | null;
+  /** On hold or closed by itself, by its parent task or by its project. Such a task is never late and sends no reminders. */
+  standing: Standing | null;
   priority: Priority;
   startDate: string | null;
   dueDate: string | null;
@@ -517,7 +556,7 @@ export interface DecisionItem {
   /** Days since the last change or comment. */
   quietDays: number;
 }
-export interface ProjectHealth { id: string; name: string; state: "on_track" | "at_risk" | "off_track"; open: number; done: number; overdue: number; lateStart: number }
+export interface ProjectHealth { id: string; name: string; state: "on_track" | "at_risk" | "off_track" | "on_hold"; /** Why it is on hold or delayed. */ reason?: string; open: number; done: number; overdue: number; lateStart: number }
 /** All counts include subtasks and leave out archived spaces and lists, like My Tasks. */
 export interface DashboardData {
   /** Today in the workspace's time zone. */
@@ -530,6 +569,18 @@ export interface DashboardData {
   health: ProjectHealth[];
   /** Open tasks per person: overdue, due in the next 7 days, and due in the 7 days after that. */
   load: { userId: string; name: string; open: number; overdue: number; week: number; nextWeek: number }[];
+  /** Work that is delayed or has stopped. Tasks on hold are open but in none of the late, due or decision numbers; closed ones are not open. */
+  stopped: {
+    /** Open tasks on hold, by themselves or with their project. */
+    onHold: number;
+    /** Open tasks marked as delayed. */
+    delayed: number;
+    /** Tasks closed in the last 30 days. */
+    closedLast30: number;
+    projects: (StateInfo & { kind: "space" | "list"; id: string; name: string })[];
+    /** The latest ones: on hold, then delayed, then closed. */
+    tasks: (StateInfo & { id: string; title: string; listId: string; listName: string; spaceName: string; checkOn: string | null })[];
+  };
   openTasks: number; overdue: number; dueThisWeek: number; unassigned: number; completedLast7: number;
   byStatus: { name: string; category: StatusCategory; color: string; count: number }[];
   byAssignee: { userId: string; name: string; open: number }[];

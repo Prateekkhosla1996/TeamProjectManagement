@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { PRIORITIES, type Status } from "@team-pm/shared";
+import { PRIORITIES, STATE_LABEL, isTaskState, type Status } from "@team-pm/shared";
 import { api } from "../api";
 import { useAuth } from "../auth";
 import Comments from "./Comments";
 import { TagField, TagsManager } from "./Tags";
 import { Icon, LoadError, SpaceTile, colorVar } from "./shared";
 import MoveDialog from "./MoveDialog";
+import { ReasonLine, askReason, statusChange } from "./ReasonDialog";
 import { ActivitySection, AttachmentsSection, DependenciesSection, DocsSection, FieldsSection, ScheduleSection, TimeSection } from "./TaskExtras";
 
 interface Props {
@@ -153,7 +154,7 @@ export default function TaskPanel({ taskId, wid, statuses, canEdit, onClose, onC
             const toDone = statuses.find((s) => s.id === e.target.value)?.category === "done";
             const open = d.blockedBy.filter((b) => !b.done).length;
             if (toDone && !task.completedAt && open > 0 && !confirm(`This task is still blocked by ${open} unfinished task(s). Mark it done anyway?`)) return;
-            patch.mutate({ statusId: e.target.value });
+            statusChange(e.target.value, [task]).then((b) => b && patch.mutate(b));
           }}>
             {statuses.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
           </select></span></label>
@@ -166,6 +167,17 @@ export default function TaskPanel({ taskId, wid, statuses, canEdit, onClose, onC
           <label className="min-w-0"><span className={label}><Icon name="calendar_today" size={13} />Due date</span>
           <input type="date" className="input tabular-nums" disabled={ro} value={task.dueDate ?? ""} onChange={(e) => patch.mutate({ dueDate: e.target.value || null })} /></label>
         </div>
+        {task.state && (
+          <div className="-mt-1 flex items-start gap-2 rounded-panel bg-surface-container px-3 py-2">
+            <ReasonLine info={task.state} wrap className="flex-1 !text-sm" />
+            {!ro && <button type="button" className="shrink-0 text-xs font-medium text-secondary underline pointer-coarse:min-h-11" onClick={async () => {
+              const s = task.state!;
+              const b = await askReason({ state: s.state, what: task.title, current: s });
+              if (b) patch.mutate({ statusId: s.state, ...b });
+            }}>Change</button>}
+          </div>
+        )}
+        {!task.state && task.standing && <p className="-mt-1 rounded-panel bg-surface-container px-3 py-2 text-xs text-on-surface-variant">{task.parentId ? "Its parent task or its project" : "Its project"} is {task.standing === "closed" ? "closed" : "on hold"}, so this is not counted as late and sends no reminders.</p>}
         <div className="grid grid-cols-[6rem_1fr] items-center gap-x-3 gap-y-2 text-sm empty:hidden">
           <ScheduleSection task={task} canEdit={canEdit} patch={(b) => patch.mutate(b)} openTask={(id) => setParams({ task: id })} />
         </div>
@@ -255,10 +267,11 @@ export default function TaskPanel({ taskId, wid, statuses, canEdit, onClose, onC
                 <li key={s.id} className="flex items-center gap-2 rounded-md bg-surface-container-low px-2 py-1.5 text-sm">
                   <input type="checkbox" className="accent-primary" disabled={ro} checked={!!s.completedAt} aria-label={`Complete ${s.title}`}
                     onChange={(e) => {
-                      const target = e.target.checked ? statuses.find((x) => x.category === "done") : statuses.find((x) => x.category === "todo") ?? statuses[0];
+                      const target = e.target.checked ? statuses.find((x) => x.category === "done") : statuses.find((x) => x.category === "todo") ?? statuses.find((x) => !isTaskState(x.id));
                       if (target) api.patchTask(s.id, { statusId: target.id }).then(done).catch(fail);
                     }} />
                   <button className={`truncate text-left hover:underline ${s.completedAt ? "text-on-surface-variant line-through" : ""}`} onClick={() => setParams({ task: s.id })}>{s.title}</button>
+                  {s.state && <span className="ml-auto shrink-0 text-xs text-on-surface-variant" title={s.state.reason}>{STATE_LABEL[s.state.state]}</span>}
                 </li>
               ))}
             </ul>
@@ -301,7 +314,7 @@ export default function TaskPanel({ taskId, wid, statuses, canEdit, onClose, onC
 
         <ActivitySection taskId={taskId} statuses={statuses} members={members.data?.members ?? []} refreshKey={task.updatedAt + d.blockedBy.length + d.checklist.length} />
 
-        {!ro && <button className="btn-danger self-start" onClick={() => confirm(`Delete this task and its subtasks?${task.recurrence && !task.repeatNextId ? "\n\nThis can stop it repeating. To skip only this one, mark it done instead." : ""}`) && del.mutate()}><Icon name="delete" />Delete task</button>}
+        {!ro && <button className="btn-danger self-start" onClick={() => confirm(`Delete this task and its subtasks?${task.recurrence && !task.repeatNextId ? "\n\nThis can stop it repeating. To skip only this one, close it instead." : ""}`) && del.mutate()}><Icon name="delete" />Delete task</button>}
       </div>
       {manageTags && <TagsManager wid={wid} isAdmin={isAdmin} onClose={() => setManageTags(false)} onChange={done} />}
     </aside>

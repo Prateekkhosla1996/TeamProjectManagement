@@ -58,6 +58,8 @@ function taskOut(t: any, statusName?: Map<string, string>, people?: Map<string, 
   return {
     id: t.id, title: t.title, status: statusName?.get(t.statusId) ?? t.statusId, priority: t.priority,
     dueDate: t.dueDate, startDate: t.startDate, done: !!t.completedAt,
+    ...(t.state ? { reason: t.state.reason, ...(t.state.checkOn ? { checkAgainOn: t.state.checkOn } : {}) } : {}),
+    ...(t.standing && !t.state ? { stoppedWithProject: t.standing } : {}),
     assignees: t.assigneeIds.map((a: string) => people?.get(a) ?? a),
     ...(t.assignedById ? { assignedBy: t.assignedByName ?? people?.get(t.assignedById) ?? t.assignedById } : {}),
     ...(t.parentId ? { parentId: t.parentId } : {}),
@@ -135,13 +137,13 @@ export const TOOLS: Tool[] = [
   },
   {
     name: "list_tasks", title: "List tasks", write: false,
-    description: "Tasks in a list, with the list's statuses. Finished tasks are left out unless includeDone is true.",
-    inputSchema: obj({ listId: id("list"), includeDone: { type: "boolean", description: "Include finished tasks (default false)" } }, ["listId"]),
+    description: "Tasks in a list, with the list's statuses. Finished and closed tasks are left out unless includeDone is true.",
+    inputSchema: obj({ listId: id("list"), includeDone: { type: "boolean", description: "Include finished and closed tasks (default false)" } }, ["listId"]),
     run: async (a, api) => {
       const l = await workspaceOfList(api, a.listId);
       const people = await peopleOf(api, l.list.workspaceId);
       const names = new Map<string, string>(l.statuses.map((s: any) => [s.id, s.name]));
-      const tasks = l.tasks.filter((t) => a.includeDone || !t.completedAt).slice(0, 300);
+      const tasks = l.tasks.filter((t) => a.includeDone || (!t.completedAt && t.standing !== "closed")).slice(0, 300);
       return {
         list: l.list.name, archived: l.list.archived, statuses: l.statuses.map((s: any) => s.name),
         tasks: tasks.map((t) => taskOut(t, names, people)),
@@ -198,10 +200,10 @@ export const TOOLS: Tool[] = [
   },
   {
     name: "update_task", title: "Update a task", write: true,
-    description: "Change a task's title, description, status, priority, dates, assignees or who it was assigned by, or move it to another list (listId, from list_spaces; it can be in another space). Only the fields you pass change.",
+    description: "Change a task's title, description, status, priority, dates, assignees or who it was assigned by, or move it to another list (listId, from list_spaces; it can be in another space). The statuses Delayed, On hold and Closed (stopped without being finished) need a one-line reason from the person. Only the fields you pass change.",
     inputSchema: obj({
       taskId: id("task"), title: str("New title", { minLength: 1, maxLength: 300 }), description: str("New description (replaces the old one)", { maxLength: 20000 }),
-      status: str("Status name, e.g. Done. When moving, a status of the new list."), priority: PRIORITY, dueDate: DATE, startDate: DATE, assigneeIds: ASSIGNEES, assignedById: ASSIGNED_BY,
+      status: str("Status name, e.g. Done. When moving, a status of the new list."), reason: str("Why it is delayed, on hold or closed, in one line. Only with one of those statuses.", { minLength: 1, maxLength: 120 }), checkAgainOn: DATE, priority: PRIORITY, dueDate: DATE, startDate: DATE, assigneeIds: ASSIGNEES, assignedById: ASSIGNED_BY,
       listId: str("Move the task to this list (a list id from list_spaces)", { minLength: 1, maxLength: 64 }),
     }, ["taskId"]),
     run: async (a, api) => {
@@ -214,6 +216,8 @@ export const TOOLS: Tool[] = [
       for (const k of ["title", "description", "priority", "dueDate", "startDate", "assigneeIds"]) if (a[k] !== undefined) body[k] = a[k];
       if (a.assignedById !== undefined) body.assignedById = a.assignedById === null ? null : seg(a.assignedById, "user");
       if (a.status) body.statusId = statusIdFor(l.statuses, a.status);
+      if (a.reason !== undefined) body.reason = a.reason;
+      if (a.checkAgainOn !== undefined) body.checkOn = a.checkAgainOn;
       if (!Object.keys(body).length) throw new ToolError("Nothing to change: pass at least one field.");
       const { task } = await api("PATCH", `/tasks/${tid}`, body);
       return { updated: taskOut(task, new Map(l.statuses.map((s: any) => [s.id, s.name])), await peopleOf(api, l.list.workspaceId)) };

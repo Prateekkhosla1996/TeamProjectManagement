@@ -27,7 +27,7 @@ export function listToCsv(
       t.id, t.title, t.description, status.get(t.statusId) ?? "", t.priority,
       t.assigneeIds.map((id) => names.get(id) ?? "").filter(Boolean).join("; "),
       t.tagIds.map((id) => tagNames.get(id) ?? "").filter(Boolean).join("; "),
-      t.startDate, t.dueDate, t.parentId, t.estimateMin, Math.round(t.trackedSec / 60), exportTime(t.createdAt, timeZone), exportTime(t.completedAt, timeZone), t.assignedByName ?? "",
+      t.startDate, t.dueDate, t.parentId, t.estimateMin, Math.round(t.trackedSec / 60), exportTime(t.createdAt, timeZone), exportTime(t.completedAt, timeZone), t.assignedByName ?? "", t.state?.reason ?? "",
       ...custom,
     ]);
   }

@@ -12,6 +12,7 @@ import CalendarView from "../components/CalendarView";
 import TimelineView from "../components/TimelineView";
 import FilterBar from "../components/FilterBar";
 import PeoplePicker from "../components/PeoplePicker";
+import { ReasonLine, statusChange, type Answer } from "../components/ReasonDialog";
 import TeamView from "../components/TeamView";
 import ViewTabs, { VIEWS, type ViewName, type ViewTab } from "../components/ViewTabs";
 import { EMPTY_FILTER, applyFilters, isFiltering } from "../components/filters";
@@ -25,6 +26,7 @@ const VIEW_KEY = "teampm.mytasks.view";
 const savedView = () => { try { return localStorage.getItem(VIEW_KEY); } catch { return null; } };
 
 function bucket(t: Task): string {
+  if (t.standing) return "On hold"; // closed ones are not listed here
   if (!t.dueDate) return "No due date";
   const today = localDay();
   const weekOut = localDay(7);
@@ -32,7 +34,7 @@ function bucket(t: Task): string {
   if (t.dueDate === today) return "Today";
   return t.dueDate <= weekOut ? "Next 7 days" : "Later";
 }
-const ORDER = ["Overdue", "Today", "Next 7 days", "Later", "No due date"];
+const ORDER = ["Overdue", "Today", "Next 7 days", "Later", "No due date", "On hold"];
 const UNASSIGNED = "Unassigned";
 /** What the dashboard hands over, so that a number there opens exactly the tasks behind it. */
 export interface MyTasksLink {
@@ -99,7 +101,7 @@ export default function MyTasksPage() {
   const canEdit = role !== "guest";
   const [error, setError] = useState("");
   const patch = useMutation({
-    mutationFn: (v: { id: string; b: Partial<Task> }) => api.patchTask(v.id, v.b),
+    mutationFn: (v: { id: string; b: Partial<Task> & Partial<Omit<Answer, "dueDate">> }) => api.patchTask(v.id, v.b),
     onMutate: async (v) => {
       const key = ["my-tasks", wid, who];
       setError("");
@@ -111,14 +113,15 @@ export default function MyTasksPage() {
     onError: (e: Error, _v, ctx) => { if (ctx?.before) qc.setQueryData(ctx.key, ctx.before); setError(e.message); },
     onSettled: () => { reload(); qc.invalidateQueries({ queryKey: ["task"] }); },
   });
-  const setStatus = (id: string, sharedId: string) => {
+  const setStatus = async (id: string, sharedId: string) => {
     const t = shown.all.find((x) => x.id === id);
     const target = merged.statuses.find((s) => s.id === sharedId);
     if (!t || !target || t.statusId === sharedId) return;
     const statusId = merged.ownId(t.listId, sharedId);
     if (!statusId) { setError(`"${q.data?.listNames[t.listId] ?? "That list"}" has no "${target.name}" status.`); return; }
     if (target.category === "done" && t.blockedCount > 0 && !confirm(`"${t.title}" is still blocked by ${t.blockedCount} unfinished task(s). Mark it done anyway?`)) return;
-    patch.mutate({ id, b: { statusId } });
+    const b = await statusChange(statusId, [t]);
+    if (b) patch.mutate({ id, b });
   };
 
   const grouped = useMemo(() => {
@@ -170,6 +173,7 @@ export default function MyTasksPage() {
           {space && <>{space.name} / </>}{q.data?.listNames[t.listId] ?? ""}
           {!forMe && !byPerson && t.assigneeIds.length > 0 && <> · {t.assigneeIds.map((id) => nameOf.get(id) ?? "Former member").join(", ")}</>}
         </span>
+        <ReasonLine info={t.state ?? (t.standing ? space?.lists.find((l) => l.id === t.listId)?.state ?? space?.state : null)} label className="mt-0.5" />
       </span>
       {byPerson && !done && <span className={`hidden w-20 text-xs sm:block ${t.dueDate && isOverdue(t) ? "font-medium text-error" : "text-on-surface-variant"}`}>{t.dueDate ? bucket(t) : ""}</span>}
       {!done && <PriorityChip priority={t.priority} className={t.priority === "high" || t.priority === "urgent" ? "" : "max-sm:hidden"} />}

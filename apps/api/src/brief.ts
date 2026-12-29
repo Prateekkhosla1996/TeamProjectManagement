@@ -76,7 +76,7 @@ export function buildFacts(d: DashboardData, changes: Changes, weekly: boolean):
       finished: weekly ? d.completedLast7 : changes.finishedCount, // on Mondays, the same number as the "Finished" tile
       created: changes.created, ...(weekly && { finishedInThe7DaysBefore: d.completedPrev7 }),
     },
-    projectsInTrouble: d.health.filter((p) => p.state !== "on_track").slice(0, 8).map((p) => ({ name: clip(p.name, 60), state: p.state === "off_track" ? "off track" : "at risk", open: p.open, overdue: p.overdue, notBegunButShouldHave: p.lateStart })),
+    projectsInTrouble: d.health.filter((p) => p.state === "off_track" || p.state === "at_risk").slice(0, 8).map((p) => ({ name: clip(p.name, 60), state: p.state === "off_track" ? "off track" : "at risk", open: p.open, overdue: p.overdue, notBegunButShouldHave: p.lateStart })),
     people: d.load.filter((r) => r.overdue + r.week > 0).slice(0, 6).map((r) => ({ name: clip(r.name, 40), overdue: r.overdue, dueIn7Days: r.week })),
     exampleTasks: tasks,
   };

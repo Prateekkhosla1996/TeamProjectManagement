@@ -1,10 +1,10 @@
-import type { MyTasksResponse, Status, StatusCategory, Task } from "@team-pm/shared";
+import { isTaskState, type MyTasksResponse, type Status, type StatusCategory, type Task } from "@team-pm/shared";
 
 /**
  * My Tasks shows tasks from many lists, and every list has its own statuses. Statuses with the same name and meaning are
  * shown as one ("To Do" in every list is one board column). These helpers go between the shared ones and each list's own.
  */
-const RANK: Record<StatusCategory, number> = { todo: 0, active: 1, done: 2 };
+const RANK: Record<StatusCategory, number> = { todo: 0, active: 1, delayed: 2, on_hold: 3, done: 4, closed: 5 };
 export const statusKey = (s: Pick<Status, "name" | "category">) => `${s.category}:${s.name.trim().toLowerCase()}`;
 
 export interface MergedStatuses {
@@ -24,7 +24,7 @@ export function mergeStatuses(all: Status[]): MergedStatuses {
   const byList = new Map<string, Map<string, string>>();
   for (const s of all) {
     const key = statusKey(s);
-    toShared.set(s.id, key);
+    toShared.set(s.id, key); // the built-in ones have the same id in every list
     if (!byList.has(s.listId)) byList.set(s.listId, new Map());
     const own = byList.get(s.listId)!;
     if (!own.has(key)) own.set(key, s.id);
@@ -41,7 +41,7 @@ export function mergeStatuses(all: Status[]): MergedStatuses {
   };
 }
 
-/** The answer as it will look after a change, so the screen can move at once. A finished task goes to "completed", and back. */
+/** The answer as it will look after a change, so the screen can move at once. A finished task goes to "completed", and back; a closed one leaves. */
 export function withChange(data: MyTasksResponse, id: string, change: Partial<Task>, now = new Date().toISOString()): MyTasksResponse {
   const task = data.tasks.find((t) => t.id === id) ?? data.completed.find((t) => t.id === id);
   if (!task) return data;
@@ -49,6 +49,8 @@ export function withChange(data: MyTasksResponse, id: string, change: Partial<Ta
   const status = data.statuses?.find((s) => s.id === next.statusId);
   const done = status ? status.category === "done" : !!task.completedAt;
   next.completedAt = done ? task.completedAt ?? now : null;
+  if (change.statusId && change.statusId !== task.statusId) next.standing = isTaskState(change.statusId) && change.statusId !== "delayed" ? change.statusId : null;
+  if (next.standing === "closed") return { ...data, tasks: data.tasks.filter((t) => t.id !== id), completed: data.completed.filter((t) => t.id !== id) };
   const put = (list: Task[], here: boolean, atStart: boolean) => {
     if (!here) return list.filter((t) => t.id !== id);
     if (list.some((t) => t.id === id)) return list.map((t) => (t.id === id ? next : t));
@@ -69,8 +71,8 @@ export interface TeamRow { id: string; name: string; open: Task[]; overdue: numb
 export function teamRows(people: { userId: string; name: string }[], tasks: Task[], today = localDay(), weekOut = localDay(7)): TeamRow[] {
   const row = (id: string, name: string, open: Task[]): TeamRow => ({
     id, name, open,
-    overdue: open.filter((t) => t.dueDate && t.dueDate < today).length,
-    week: open.filter((t) => t.dueDate && t.dueDate >= today && t.dueDate <= weekOut).length,
+    overdue: open.filter((t) => !t.standing && t.dueDate && t.dueDate < today).length,
+    week: open.filter((t) => !t.standing && t.dueDate && t.dueDate >= today && t.dueDate <= weekOut).length,
   });
   const open = tasks.filter((t) => !t.completedAt);
   const rows = people.map((p) => row(p.userId, p.name, open.filter((t) => t.assigneeIds.includes(p.userId))))

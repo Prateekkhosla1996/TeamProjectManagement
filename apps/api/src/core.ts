@@ -4,7 +4,7 @@ import type { OAuthHelpers } from "@cloudflare/workers-oauth-provider";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { DEFAULT_TIMEZONE, localDate, nextOccurrence, viewConfigSchema, DEFAULT_STATUSES, MAX_ATTACHMENT_BYTES } from "@team-pm/shared";
-import type { Role, NotificationType, Recurrence } from "@team-pm/shared";
+import type { Role, NotificationType, Recurrence, Standing, StateInfo, TaskState } from "@team-pm/shared";
 import { HTTPException } from "hono/http-exception";
 import type { ZodTypeAny, z } from "zod";
 import { emailConfigured } from "./email";
@@ -211,22 +211,36 @@ export interface TaskRow {
   assignees: string | null; tags: string | null; sub_count: number; sub_done: number;
   estimate_min: number | null; recurrence: Recurrence | null; repeat_weekdays: string | null; repeat_monthday: number | null; repeat_until: string | null; repeat_next_id: string | null; blocked_count: number; tracked_sec: number; space_id: string; attachment_count: number;
   assigned_by: string | null; assigned_by_name: string | null;
+  state: TaskState | null; state_reason: string | null; state_by: string | null; state_at: string | null; state_by_name: string | null; check_on: string | null; outer_state: Standing | null;
 }
+/**
+ * "on_hold", "closed" or NULL: how a task stands, counting its parent task, list and space as well as itself. Closed wins.
+ * For a query with tasks as `t` and the given aliases for its list and space. Do not use it for finished (done) tasks.
+ */
+export const standingSql = (l = "l", sp = "sp") => {
+  const all = `(t.state, (SELECT pt.state FROM tasks pt WHERE pt.id = t.parent_id), ${l}.state, ${sp}.state)`;
+  return `(CASE WHEN 'closed' IN ${all} THEN 'closed' WHEN 'on_hold' IN ${all} THEN 'on_hold' END)`;
+};
 export const TASK_SELECT = `
   SELECT t.*,
     (SELECT group_concat(user_id) FROM task_assignees WHERE task_id = t.id) AS assignees,
     (SELECT group_concat(tag_id) FROM task_tags WHERE task_id = t.id) AS tags,
-    (SELECT count(*) FROM tasks s WHERE s.parent_id = t.id) AS sub_count,
+    (SELECT count(*) FROM tasks s WHERE s.parent_id = t.id AND s.state IS NOT 'closed') AS sub_count,
     (SELECT count(*) FROM tasks s JOIN statuses st ON st.id = s.status_id WHERE s.parent_id = t.id AND st.category = 'done') AS sub_done,
     (SELECT count(*) FROM task_dependencies d JOIN tasks bt ON bt.id = d.blocked_by_id JOIN statuses bs ON bs.id = bt.status_id
-       WHERE d.task_id = t.id AND bs.category != 'done') AS blocked_count,
+       WHERE d.task_id = t.id AND bs.category != 'done' AND bt.state IS NOT 'closed') AS blocked_count,
+    (SELECT name FROM users WHERE id = t.state_by) AS state_by_name,
+    (SELECT CASE WHEN 'closed' IN (ol.state, os.state, (SELECT state FROM tasks WHERE id = t.parent_id)) THEN 'closed'
+       WHEN 'on_hold' IN (ol.state, os.state, (SELECT state FROM tasks WHERE id = t.parent_id)) THEN 'on_hold' END FROM lists ol JOIN spaces os ON os.id = ol.space_id WHERE ol.id = t.list_id) AS outer_state,
     (SELECT COALESCE(SUM(duration_sec), 0) FROM time_entries WHERE task_id = t.id) AS tracked_sec,
     (SELECT space_id FROM lists WHERE id = t.list_id) AS space_id,
     (SELECT count(*) FROM attachments WHERE task_id = t.id) AS attachment_count,
     (SELECT name FROM users WHERE id = t.assigned_by) AS assigned_by_name
   FROM tasks t`;
 export const mapTask = (r: TaskRow) => ({
-  id: r.id, listId: r.list_id, parentId: r.parent_id, title: r.title, description: r.description, statusId: r.status_id,
+  id: r.id, listId: r.list_id, parentId: r.parent_id, title: r.title, description: r.description, statusId: r.state ?? r.status_id,
+  state: r.state ? { state: r.state, reason: r.state_reason ?? "", byName: r.state_by_name, at: r.state_at ?? r.updated_at, checkOn: r.check_on, resumeStatusId: r.status_id } : null,
+  standing: r.completed_at ? null : r.state === "closed" ? r.state : r.outer_state ?? (r.state === "on_hold" ? r.state : null),
   priority: r.priority, startDate: r.start_date, dueDate: r.due_date, position: r.position,
   assigneeIds: r.assignees ? r.assignees.split(",") : [],
   tagIds: r.tags ? r.tags.split(",") : [],
@@ -258,7 +272,11 @@ export const mapAutomation = (r: any) => ({
   id: r.id, listId: r.list_id, name: r.name, triggerType: r.trigger_type, triggerValue: r.trigger_value,
   actionType: r.action_type, actionValue: r.action_value, enabled: !!r.enabled,
 });
-export const mapList = (r: any) => ({ id: r.id, spaceId: r.space_id, name: r.name, position: r.position });
+/** A space's or list's hold or close. The row needs `state_by_name` for the name. */
+export const mapState = (r: any): StateInfo | null => (r.state ? { state: r.state, reason: r.state_reason ?? "", byName: r.state_by_name ?? null, at: r.state_at } : null);
+/** Selects a space or list with the name of whoever put it on hold or closed it. */
+export const STATE_BY_NAME = "(SELECT name FROM users WHERE id = state_by) AS state_by_name";
+export const mapList = (r: any) => ({ id: r.id, spaceId: r.space_id, name: r.name, position: r.position, state: mapState(r) });
 
 export function seedStatuses(c: AppCtx, listId: string) {
   return DEFAULT_STATUSES.map((s, i) =>
