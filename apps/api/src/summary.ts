@@ -30,12 +30,12 @@ export async function loadPeriod(env: Env, wid: string, scope: Scope, from: stri
     WHERE t.workspace_id = ?${scope.kind === "space" ? " AND l.space_id = ?" : scope.kind === "list" ? " AND l.id = ?" : ""}`;
   const args = scope.kind ? [wid, scope.id] : [wid], db = env.DB;
   const cols = `t.id, t.title, t.due_date, date(t.completed_at, '${offset}') AS day, t.priority, (SELECT group_concat(user_id) FROM task_assignees WHERE task_id = t.id) AS assignees, ${group}`;
-  // A finished task's time is written by the app as ISO; a created one's can be in either stored form, so that one is converted first.
+  // Times are stored in two forms ("2026-12-28T09:00:00.000Z" and "2026-12-28 09:00:00"), so they are converted before comparing.
   const [doneQ, openQ, createdQ, beforeQ, peopleQ] = await db.batch<any>([
-    db.prepare(`SELECT ${cols} ${base} AND t.completed_at >= ? AND t.completed_at < ?`).bind(...args, start.toISOString(), end.toISOString()),
+    db.prepare(`SELECT ${cols} ${base} AND datetime(t.completed_at) >= datetime(?) AND datetime(t.completed_at) < datetime(?)`).bind(...args, start.toISOString(), end.toISOString()),
     db.prepare(`SELECT ${cols} ${base} AND t.completed_at IS NULL AND t.due_date >= ? AND t.due_date <= ? AND t.due_date < ?`).bind(...args, from, to, today),
     db.prepare(`SELECT ${group}, count(*) AS n ${base} AND datetime(t.created_at) >= datetime(?) AND datetime(t.created_at) < datetime(?) GROUP BY group_id`).bind(...args, start.toISOString(), end.toISOString()),
-    db.prepare(`SELECT count(*) AS n ${base} AND t.completed_at >= ? AND t.completed_at < ?`).bind(...args, before.toISOString(), start.toISOString()),
+    db.prepare(`SELECT count(*) AS n ${base} AND datetime(t.completed_at) >= datetime(?) AND datetime(t.completed_at) < datetime(?)`).bind(...args, before.toISOString(), start.toISOString()),
     db.prepare("SELECT u.id, u.name FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = ?").bind(wid),
   ]);
   const done = doneQ.results as Row[], open = openQ.results as Row[], names = new Map(peopleQ.results.map((r: any) => [r.id as string, clip(r.name, 40)]));

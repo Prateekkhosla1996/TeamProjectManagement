@@ -103,7 +103,7 @@ export function withCodes(facts: object): { json: string; values: Map<string, nu
 
 /** How every text is written, whatever it is about. */
 export const STYLE_RULES = `- Use only the FACTS below. Never estimate, calculate, compare in percent or guess a cause.
-- Never write a number yourself, neither as digits nor as a word. Every number in FACTS has a code, as in "[N2]=27". Write only the code in square brackets, [N2], and the app puts the number there. Take the code from the exact fact you are describing: a project's own code for a project, a total's code for everything together.
+- Never write a number yourself, neither as digits nor as a word. Every number in FACTS has a code, as in "[N2]=27". Write only the code in square brackets, [N2], without the "=27", and the app puts the number there. Take the code from the exact fact you are describing: a project's own code for a project, a total's code for everything together.
 - Do not start a text with its kind (such as "Risk:").
 - Be specific: name one project, person or kind of work per point and say what stands out. Never list several projects with rows of numbers, and never use vague words such as "several", "many" or "various".
 - "refs": the labels (such as "T1") of the tasks a point is about, 3 at most, or an empty list. Only refer to a task when the text is about that very task. The page shows those tasks' titles as links under the point, so do not write labels or full titles in the text.
@@ -176,7 +176,9 @@ export function readAnswer(raw: string, facts: { exampleTasks: FactTask[] }, ids
     if ((text.match(CODE) ?? []).some((c) => !values.has(c.replace(/[[\]]/g, "")))) return null;
     return text.replace(CODE, (c) => String(values.get(c.replace(/[[\]]/g, ""))));
   };
-  const tidy = (s: string) => s.replace(/^\s*(risk|at risk|decision|decide|changed?)\s*:\s*/i, "").replace(/\s*[([]\s*T\d+(\s*,\s*T\d+)*\s*[)\]]/g, "").trim();
+  // Sometimes the AI copies a code with its number, "[N2]=27". That is fine when the number is the right one; otherwise it counts as its own.
+  const plain = (s: string) => s.replace(/\[(N\d+)\]\s*=\s*(\d+(?:\.\d+)?)/g, (all, code, v) => (values.get(code) === Number(v) ? `[${code}]` : all));
+  const tidy = (s: string) => plain(s).replace(/^\s*(risk|at risk|decision|decide|changed?)\s*:\s*/i, "").replace(/\s*[([]\s*T\d+(\s*,\s*T\d+)*\s*[)\]]/g, "").trim();
   // The AI is told not to write labels; when it still does, the reader gets the task's title instead.
   const named = (s: string, max: number) => clip(s.replace(LABEL, (r) => { const t = tasks.find((x) => x.ref === r); return t ? `“${clip(t.title, 60)}”` : r; }), max);
   const labels = (s: string) => s.match(LABEL) ?? [];

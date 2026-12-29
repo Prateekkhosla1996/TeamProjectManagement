@@ -126,6 +126,8 @@ export function registerDashboard(app: App) {
       if (e instanceof HTTPException) throw e;
       console.error("summary failed:", (e as Error).message);
       const busy = e instanceof AiError && e.status === 429;
+      // Groq did nothing, so it does not count towards anyone's limit.
+      if (busy) await c.env.DB.prepare("UPDATE rate_limits SET count = count - 1 WHERE key IN (?, 'summary:all') AND count > 0").bind(`summary:user:${c.get("userId")}`).run();
       throw new HTTPException(busy ? 429 : 502, { message: busy ? "The AI is busy. Please try again in a minute." : "The AI could not write this summary. Please try again." });
     }
   });

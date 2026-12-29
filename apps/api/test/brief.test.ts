@@ -123,6 +123,9 @@ describe("trusting nothing in the answer", () => {
     const late = [...values].find(([, v]) => v === 9)![0];
     expect((await read([p(`It is [${late}] days late.`, ["T1"]), p("It is 9 days late.", ["T1"]), p("Over ten are late."), p("[N999] are late.")])).points.map((x) => x.text)).toEqual(["It is 9 days late."]);
   });
+  it("accepts a code copied with its own number, but not with another", async () => {
+    expect((await read([p("[N2]=1 is late."), p("[N2]=5 are late.")])).points.map((x) => x.text)).toEqual(["1 is late."]);
+  });
   it("allows numbers that belong to a name or to the period", async () => {
     db.prepare("UPDATE tasks SET title = 'Azure 900 exam'").run();
     expect((await read([p("Azure 900 exam is late."), p("Nothing moved in the last 7 days.")])).points).toHaveLength(2);
@@ -161,10 +164,10 @@ describe("summarizing a period", () => {
   beforeEach(() => {
     asked = 0;
     // India is 5:30 ahead: 18:29 UTC on 28 December is still the 28th there, 18:31 is the 29th.
-    add("d1", { status: "done", due: "2026-12-28", done: "2026-12-28T18:29:00.000Z" });
+    add("d1", { status: "done", due: "2026-12-28", done: "2026-12-28 18:29:00" }); // the other stored form
     add("d2", { status: "done", due: "2026-12-05", done: "2026-12-28T18:29:00.000Z" });
     add("d3", { status: "done", done: "2026-12-28T18:31:00.000Z" });
-    add("d4", { status: "done", done: "2026-11-30T18:29:00.000Z" }); // 30 November in India
+    add("d4", { status: "done", done: "2026-11-30 18:29:00" }); // 30 November in India
     add("soon", { due: "2026-12-29" }); // due today: not late yet
   });
   it("counts by the workspace's days", async () => {
