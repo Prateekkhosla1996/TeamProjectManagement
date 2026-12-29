@@ -16,6 +16,8 @@ import type { LiveEvent } from "./live";
 export interface Env {
   /** The built web app. Optional so tests can run without it. */
   ASSETS?: Fetcher;
+  /** The relay that runs the API next to the database (near-db/). Without it, the API runs where the request arrives. */
+  NEAR_DB?: Fetcher;
   DB: D1Database;
   JWT_SECRET: string;
   /** Push notifications: the VAPID key pair as a JSON Web Key (secret). Without it, push is switched off. */

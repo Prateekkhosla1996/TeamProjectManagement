@@ -1,6 +1,6 @@
 // End-to-end test of the built-in SMTP sender. It hosts a fake mail server, so no real email is sent anywhere.
 // Start the API pointed at it (from apps/api), then run this script:
-//   npx wrangler dev --port 8787 --var EMAIL_PROVIDER:smtp --var SMTP_HOST:127.0.0.1 --var SMTP_PORT:2525 \
+//   npx wrangler dev -c wrangler.jsonc -c near-db/wrangler.jsonc --port 8787 --var EMAIL_PROVIDER:smtp --var SMTP_HOST:127.0.0.1 --var SMTP_PORT:2525 \
 //       --var SMTP_SECURITY:none --var SMTP_USER:mailer --var SMTP_PASS:s3cret --var EMAIL_FROM:noreply@netcomlearning.com
 //   node apps/api/scripts/smtp-test.mjs
 // (Encrypted modes STARTTLS/TLS cannot be exercised locally because the runtime insists on a trusted certificate.)

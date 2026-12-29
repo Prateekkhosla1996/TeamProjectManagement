@@ -3,6 +3,7 @@
 // The OAuth provider sits in front of the app for the Claude connector. It answers the OAuth endpoints itself
 // (discovery, client registration, token, revocation), lets only requests with a valid access token through to /mcp,
 // and hands everything else, including the /authorize page, to the normal app unchanged.
+import { WorkerEntrypoint } from "cloudflare:workers";
 import { OAuthProvider } from "@cloudflare/workers-oauth-provider";
 import { appFile } from "./appFiles";
 import app, { type Env } from "./index";
@@ -30,9 +31,18 @@ const providerFor = (request: Request) => (provider ??= new OAuthProvider<Env>({
   resourceMetadata: { resource: `${new URL(request.url).origin}/mcp`, resource_name: "Team PM" },
 }));
 
+/** The API itself. The relay in ../near-db calls this from next to the database, and it runs where its caller runs. */
+export class Api extends WorkerEntrypoint<Env> {
+  fetch(request: Request) { return providerFor(request).fetch(request, this.env, this.ctx); }
+}
+
+// Requests arrive near the person. The app's files are answered there. Everything else goes to the API next to the
+// database; without that binding (local development, or to undo the split) the API runs right here.
 export default {
-  fetch: (request: Request, env: Env, ctx: ExecutionContext) =>
-    env.ASSETS && new URL(request.url).pathname.startsWith("/assets/") ? appFile(request, env.ASSETS) : providerFor(request).fetch(request, env, ctx),
+  fetch(request: Request, env: Env, ctx: ExecutionContext) {
+    if (env.ASSETS && new URL(request.url).pathname.startsWith("/assets/")) return appFile(request, env.ASSETS);
+    return env.NEAR_DB ? env.NEAR_DB.fetch(request) : providerFor(request).fetch(request, env, ctx);
+  },
   scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext) {
     app.scheduled(event, env, ctx);
     // Tidy expired connector tokens and grants out of KV (it only removes what has already expired).

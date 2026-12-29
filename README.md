@@ -120,7 +120,7 @@ node apps/api/scripts/restrict.mjs prepare   # then restart the API with the dom
 3. `npx wrangler d1 create team-pm`, then paste the returned `database_id` into `apps/api/wrangler.jsonc`.
 4. `npm run db:migrate:remote -w @team-pm/api`
 5. `npx wrangler secret put JWT_SECRET -c apps/api/wrangler.jsonc` (a random string of 32+ characters; the API refuses to run with less)
-6. `npm run deploy`
+6. `npm run deploy` (the very first time only, follow "Two Workers" in `docs/operations.md`: the two need each other)
 
 You get a free `*.workers.dev` URL. Free-tier limits change, so check Cloudflare's current Workers and D1 limits; they are far above what a small team needs.
 

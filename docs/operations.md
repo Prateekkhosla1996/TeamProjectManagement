@@ -24,6 +24,21 @@ Then deploy:
 npm run deploy
 ```
 
+### Two Workers
+
+- **team-pm** has the public address, the data, the secrets and the timed jobs. It answers near the person and serves the app's files.
+- **team-pm-near-db** (`apps/api/near-db`) is a relay with no data, secrets or public address. Cloudflare runs it next to the database, and it calls team-pm's `Api` entrypoint, which then runs there too. Every API request goes through it.
+
+`npm run deploy` deploys both. Each needs the other to exist, so the **first time only**:
+
+1. Remove the `services` line from `apps/api/wrangler.jsonc` and run `npx wrangler deploy` (from `apps/api`).
+2. `npx wrangler deploy -c near-db/wrangler.jsonc`
+3. Put the `services` line back and run `npx wrangler deploy`.
+
+**To undo the split:** remove the `services` line and deploy team-pm. The API then runs where requests arrive (slower pages, nothing else changes). Never delete team-pm-near-db while that line is there: the API would stop.
+
+**To check it:** `curl -sI https://<address>/login` should have no `cf-placement` header, and pages should take about 0.5 s from India.
+
 ## 2. Signing people up
 
 Production is **invite-only** (`SIGNUP=invite-only` in `wrangler.jsonc`). The first account created becomes the workspace owner; everyone after that needs an invite link from **Members > Create invite link** (7-day expiry). Send links privately. Local dev uses `SIGNUP=open` from `.dev.vars`.

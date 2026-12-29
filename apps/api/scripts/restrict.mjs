@@ -1,7 +1,7 @@
 // Email-domain restriction test. Two phases, because it needs an account that already exists from before the policy:
 //   1. Start the API normally (npm run dev:api)                 -> node apps/api/scripts/restrict.mjs prepare
 //   2. Restart it with the policy on:
-//        npx wrangler dev --port 8787 --var ALLOWED_EMAIL_DOMAINS:netcomlearning.com   (from apps/api)
+//        npx wrangler dev -c wrangler.jsonc -c near-db/wrangler.jsonc --port 8787 --var ALLOWED_EMAIL_DOMAINS:netcomlearning.com   (from apps/api)
 //                                                                 -> node apps/api/scripts/restrict.mjs verify
 import { readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

@@ -5,9 +5,9 @@
   // Live updates: one small Durable Object per workspace holds the open WebSockets (SQLite-backed, as the free plan requires).
   "durable_objects": { "bindings": [{ "name": "HUB", "class_name": "WorkspaceHub" }] },
   "migrations": [{ "tag": "v1-live-updates", "new_sqlite_classes": ["WorkspaceHub"] }],
-  // Runs the API next to the database, which is in Singapore. Every page makes several database trips, one after another,
-  // so the distance between the two counts most. Check where it ran with the cf-placement response header.
-  "placement": { "region": "aws:ap-southeast-1" },
+  // This Worker answers near the person, so the app's files arrive quickly. It passes API requests to a small relay that
+  // runs next to the database (near-db/wrangler.jsonc). To undo that, remove this line and deploy.
+  "services": [{ "binding": "NEAR_DB", "service": "team-pm-near-db" }],
   "compatibility_date": "2025-09-01",
   // Lets the Claude connector fetch client metadata documents, and keeps every outgoing fetch on the public internet.
   "compatibility_flags": ["global_fetch_strictly_public"],
