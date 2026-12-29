@@ -4,6 +4,9 @@ import { DatabaseSync } from "node:sqlite";
 import { beforeEach, describe, expect, it } from "vitest";
 import { MAX_PROMPT_CHARS, buildFacts, buildPrompt, latestBrief, readAnswer, runBriefs, withCodes, type Changes } from "../src/brief";
 import { loadDashboard } from "../src/routes/dashboard";
+import { summarize } from "../src/summary";
+import { periods } from "../../web/src/dashboard";
+import { periodSummarySchema } from "@team-pm/shared";
 import type { Env } from "../src/core";
 
 // The real job on an in-memory database with every migration applied; only Groq is replaced.
@@ -147,4 +150,66 @@ it("keeps the question small for a busy workspace with long titles", async () =>
   expect(buildPrompt(facts, true).length).toBeLessThanOrEqual(MAX_PROMPT_CHARS);
   expect(facts.exampleTasks.length).toBeGreaterThan(5);
   expect(ids.size).toBe(facts.exampleTasks.length);
+});
+
+describe("summarizing a period", () => {
+  const DEC = ["2026-12-01", "2026-12-28"] as const, IST = "Asia/Kolkata";
+  const answer = { summary: "Work moved on.", points: [{ kind: "risk", text: "[N5] is still open.", refs: ["T1"] }, { kind: "changed", text: "Finished.", refs: ["T2"] }] };
+  let asked = 0;
+  const run = (from: string = DEC[0], to: string = DEC[1], o: { scope?: any; now?: Date; f?: typeof fetch } = {}) =>
+    summarize(env, "w1", o.scope ?? { kind: "", id: "" }, from, to, IST, async () => { asked++; }, o.now ?? TUE, o.f ?? reply(answer));
+  beforeEach(() => {
+    asked = 0;
+    // India is 5:30 ahead: 18:29 UTC on 28 December is still the 28th there, 18:31 is the 29th.
+    add("d1", { status: "done", due: "2026-12-28", done: "2026-12-28T18:29:00.000Z" });
+    add("d2", { status: "done", due: "2026-12-05", done: "2026-12-28T18:29:00.000Z" });
+    add("d3", { status: "done", done: "2026-12-28T18:31:00.000Z" });
+    add("d4", { status: "done", done: "2026-11-30T18:29:00.000Z" }); // 30 November in India
+    add("soon", { due: "2026-12-29" }); // due today: not late yet
+  });
+  it("counts by the workspace's days", async () => {
+    const r = await run();
+    // Every task here was created at midnight UTC on 1 December, which is that day in India too.
+    expect(r.stats).toEqual({ finished: 2, onTime: 1, late: 1, created: 6, previousFinished: 1, stillOpen: 1 });
+    expect(r.points.map((p) => p.kind)).toEqual(["changed", "risk"]);
+    expect(r.points[1].tasks).toEqual([{ id: "a", title: "Task a", listId: "w1-l" }]);
+    expect((await run("2026-12-29", "2026-12-29")).stats).toMatchObject({ finished: 1, stillOpen: 0, created: 0 });
+  });
+  it("sends no descriptions, addresses or dates", async () => {
+    await run();
+    const facts = sent[0].messages[0].content.split("FACTS (JSON):")[1];
+    expect(facts).toContain("was due in this period, still open");
+    expect(facts).not.toMatch(/SECRET|@|2026/);
+  });
+  it("reuses a recent answer, for a shorter time when the period includes today", async () => {
+    await run(); await run(DEC[0], DEC[1], { now: later(23 * 60) });
+    expect([asked, sent.length]).toEqual([1, 1]);
+    await run(DEC[0], DEC[1], { now: later(25 * 60) });
+    expect(asked).toBe(2);
+    await run("2026-12-28", "2026-12-29"); await run("2026-12-28", "2026-12-29", { now: later(59) }); await run("2026-12-28", "2026-12-29", { now: later(61) });
+    expect(asked).toBe(4);
+  });
+  it("keeps to the space or list asked about, and never mixes up their answers", async () => {
+    db.prepare("INSERT INTO spaces (id, workspace_id, name, position) VALUES ('other','w1','Other',2)").run();
+    expect((await run(DEC[0], DEC[1], { scope: { kind: "space", id: "other" } })).stats.finished).toBe(0);
+    expect((await run(DEC[0], DEC[1], { scope: { kind: "space", id: "w1-s" } })).stats.finished).toBe(2);
+    expect((await run(DEC[0], DEC[1], { scope: { kind: "list", id: "w1-l" } })).stats.finished).toBe(2);
+    expect(asked).toBe(2);
+  });
+  it("does not ask the AI about an empty period, and keeps nothing when the AI fails", async () => {
+    expect(await run("2026-01-01", "2026-01-31")).toMatchObject({ points: [], stats: { finished: 0 } });
+    expect(asked).toBe(0);
+    await expect(run(DEC[0], DEC[1], { f: reply("", "stop", 429) })).rejects.toMatchObject({ status: 429 });
+    expect((await run()).points).toHaveLength(2);
+  });
+  it("works out the usual weeks and months", () => {
+    const of = (d: string) => Object.fromEntries(periods(d).map((x) => [x.id, [x.from, x.to]]));
+    expect(of("2026-12-29")).toEqual({ this_week: ["2026-12-28", "2026-12-29"], last_week: ["2026-12-21", "2026-12-27"], this_month: ["2026-12-01", "2026-12-29"], last_month: ["2026-11-01", "2026-11-30"] });
+    expect(of("2027-03-07")).toMatchObject({ this_week: ["2027-03-01", "2027-03-07"], last_month: ["2027-02-01", "2027-02-28"] }); // a Sunday
+    expect(of("2027-01-01").last_month).toEqual(["2026-12-01", "2026-12-31"]);
+  });
+  it("accepts a year and no more", () => {
+    const ok = (from: string, to: string) => periodSummarySchema.safeParse({ from, to }).success;
+    expect([ok("2028-01-01", "2028-12-31"), ok("2026-01-01", "2027-01-02"), ok("2026-02-30", "2026-03-01"), ok("2026-03-02", "2026-03-01")]).toEqual([true, false, false, false]);
+  });
 });

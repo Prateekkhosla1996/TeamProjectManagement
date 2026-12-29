@@ -12,6 +12,7 @@ describe("groupsFor", () => {
     expect(groupsFor("POST", "/api/me/password")).toEqual([]);
     expect(groupsFor("POST", "/api/workspaces/w1/notifications/read")).toEqual([]);
     expect(groupsFor("POST", "/api/lists/1/save-template")).toEqual([]);
+    expect(groupsFor("POST", "/api/workspaces/w1/summary")).toEqual([]);
   });
   it("task and list-content writes refresh content", () => {
     expect(groupsFor("PATCH", "/api/tasks/1")).toEqual(["content"]);

@@ -23,7 +23,7 @@ const SHOW_DAYS = 3;
 export const briefsOn = (env: Env) => !!env.GROQ_API_KEY || env.AI_PROVIDER === "sample";
 
 export interface Changes { finished: { id: string; title: string; space: string }[]; finishedCount: number; created: number }
-interface FactTask { ref: string; title: string; space: string; what: string[]; daysLate?: number; daysPastStart?: number; daysQuiet?: number; dueInDays?: number; owners?: string[] }
+export interface FactTask { ref: string; title: string; space: string; what: string[]; daysLate?: number; daysPastStart?: number; daysQuiet?: number; dueInDays?: number; owners?: string[] }
 export interface Facts {
   /** How things stand now, whenever they went wrong. */
   now: Record<string, number>;
@@ -35,7 +35,7 @@ export interface Facts {
   exampleTasks: FactTask[];
 }
 
-const clip = (s: string, n = 90) => { const t = s.replace(/\s+/g, " ").trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
+export const clip = (s: string, n = 90) => { const t = s.replace(/\s+/g, " ").trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
 const days = (from: string, to: string) => Math.round((Date.parse(to) - Date.parse(from)) / 864e5);
 const WHAT: Record<DecisionReason, string> = { overdue: "overdue", unassigned: "no owner", blocked: "blocked by another task", late_start: "not begun, start date passed", quiet: "no activity" };
 
@@ -88,7 +88,7 @@ export function buildFacts(d: DashboardData, changes: Changes, weekly: boolean):
  * The facts as the AI sees them, with a code for every number: {"overdue":"[N2]=27"}. The AI writes the code and the app fills in
  * the number, so a sentence cannot carry a number the app did not work out. Zeros are left out: they are not news.
  */
-export function withCodes(facts: Facts): { json: string; values: Map<string, number>; codeOf: Map<number, string> } {
+export function withCodes(facts: object): { json: string; values: Map<string, number>; codeOf: Map<number, string> } {
   const values = new Map<string, number>(), codeOf = new Map<number, string>();
   const json = JSON.stringify(facts, (_k, v) => {
     if (typeof v !== "number") return v;
@@ -101,23 +101,26 @@ export function withCodes(facts: Facts): { json: string; values: Map<string, num
   return { json, values, codeOf };
 }
 
+/** How every text is written, whatever it is about. */
+export const STYLE_RULES = `- Use only the FACTS below. Never estimate, calculate, compare in percent or guess a cause.
+- Never write a number yourself, neither as digits nor as a word. Every number in FACTS has a code, as in "[N2]=27". Write only the code in square brackets, [N2], and the app puts the number there. Take the code from the exact fact you are describing: a project's own code for a project, a total's code for everything together.
+- Do not start a text with its kind (such as "Risk:").
+- Be specific: name one project, person or kind of work per point and say what stands out. Never list several projects with rows of numbers, and never use vague words such as "several", "many" or "various".
+- "refs": the labels (such as "T1") of the tasks a point is about, 3 at most, or an empty list. Only refer to a task when the text is about that very task. The page shows those tasks' titles as links under the point, so do not write labels or full titles in the text.
+- Every point must say something different. Be neutral about people: describe the work, never judge a person.
+- Simple English, no markdown, no greetings.`;
+
 export function buildPrompt(facts: Facts, weekly: boolean): string {
   return `You write a short brief for a team's project dashboard. The reader has one minute and wants to know what changed, what is at risk and what needs a decision.
 
 Rules:
-- Use only the FACTS below. Never estimate, calculate, compare in percent or guess a cause.
-- Never write a number yourself, neither as digits nor as a word. Every number in FACTS has a code, as in "[N2]=27". Write only the code in square brackets, [N2], and the app puts the number there. Take the code from the exact fact you are describing: a project's own code for a project, a code under "now" for the whole workspace.
+${STYLE_RULES}
 - "summary": one plain sentence, 25 words at most, with the most important thing and its number. Do not repeat it in the points.
 - "points": ${weekly ? "4 to 6" : "3 or 4"} points, most important first, 25 words at most each. "kind" is one of:
   - "decision": something a person must decide now. Start with a verb and say what the choice is. Give at least ${weekly ? "2" : "1"} of these when tasks are overdue, blocked, late to start or without an owner.
   - "risk": work that may slip, and why, from the facts.
   - "changed": what was finished or created in the period. Say "${facts.inPeriod.period}", never "today".
 - "now" is how things stand at this moment: never say those tasks became overdue or late in the period. "exampleTasks" are only a few examples, the most important first: never count them, and never say there are only that many.
-- Do not start a text with its kind (such as "Risk:").
-- Be specific: name one project, person or kind of work per point and say what stands out. Never list several projects with rows of numbers, and never use vague words such as "several", "many" or "various".
-- "refs": the labels (such as "T1") of the tasks a point is about, 3 at most, or an empty list. The page shows those tasks' titles as links under the point, so do not write labels or full titles in the text.
-- Every point must say something different. Be neutral about people: describe the work, never judge a person.
-- Simple English, no markdown, no greetings.
 
 Good: "Decide whether to move the dates or add help on Website Relaunch: [N901] of its [N902] open tasks are overdue."
 Good: "Pick owners for the [N903] tasks that have none, starting with this hiring work."
@@ -156,12 +159,14 @@ export interface BriefBody { summary: string; points: { kind: (typeof KINDS)[num
  * Turns the AI's answer into a brief, trusting none of it. The numbers are filled in here from their codes; a sentence with an unknown
  * code or a number the AI wrote itself is left out, and so are unknown tasks. Numbers that are part of a name ("Q3 launch") are fine.
  */
-export function readAnswer(raw: string, facts: Facts, ids: Map<string, string>): BriefBody {
+export function readAnswer(raw: string, facts: { exampleTasks: FactTask[] }, ids: Map<string, string>, order: string[] = ORDER): BriefBody {
   const answer = answerSchema.parse(JSON.parse(raw));
   const tasks = facts.exampleTasks;
   const { values } = withCodes(facts);
-  const names = [facts.inPeriod.period, "last 7 days", "next 7 days", "2 weeks", "two weeks", ...facts.projectsInTrouble.map((x) => x.name), ...facts.people.map((x) => x.name), ...tasks.flatMap((t) => [t.title, t.space])]
-    .filter((n) => DIGITS_OR_WORDS.test(n)).sort((a, b) => b.length - a.length);
+  // Names, titles and set phrases that hold a number themselves.
+  const names = ["last 7 days", "next 7 days", "2 weeks", "two weeks"];
+  JSON.stringify(facts, (_k, v) => { if (typeof v === "string" && DIGITS_OR_WORDS.test(v)) names.push(v); return v; });
+  names.sort((a, b) => b.length - a.length);
   const CODE = /\[?\bN(\d+)\b\]?/g;
   /** The text with its numbers filled in, or null if it cannot be trusted. */
   const fill = (text: string): string | null => {
@@ -184,11 +189,14 @@ export function readAnswer(raw: string, facts: Facts, ids: Map<string, string>):
   }
   const summary = fill(tidy(answer.summary));
   if (!points.length) throw new Error("no usable points in the answer");
-  return { summary: summary ? named(summary, 400) : "", points: points.slice(0, 6).sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind)) };
+  return { summary: summary ? named(summary, 400) : "", points: points.slice(0, 6).sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind)) };
 }
 
+/** Groq said no, with its HTTP status (429: over the free limit for now). */
+export class AiError extends Error { constructor(public status: number, message: string) { super(message); } }
+
 /** Asks Groq once. Errors carry the status and Groq's short error code, never its message, the key or what was sent. */
-async function askGroq(env: Env, prompt: string, fetcher: typeof fetch): Promise<string> {
+export async function askGroq(env: Env, prompt: string, fetcher: typeof fetch): Promise<string> {
   const res = await fetcher(GROQ_URL, {
     method: "POST",
     headers: { Authorization: `Bearer ${env.GROQ_API_KEY}`, "Content-Type": "application/json" },
@@ -202,7 +210,7 @@ async function askGroq(env: Env, prompt: string, fetcher: typeof fetch): Promise
   if (!res.ok) {
     const { error } = (await res.json().catch(() => ({}))) as { error?: { code?: unknown; type?: unknown } };
     const code = String(error?.code ?? error?.type ?? "");
-    throw new Error(`Groq answered ${res.status}${/^[a-z0-9_]{1,60}$/i.test(code) ? ` ${code}` : ""}`);
+    throw new AiError(res.status, `Groq answered ${res.status}${/^[a-z0-9_]{1,60}$/i.test(code) ? ` ${code}` : ""}`);
   }
   const choice = ((await res.json()) as { choices?: { finish_reason?: string; message?: { content?: string | null } }[] }).choices?.[0];
   if (choice?.finish_reason !== "stop" || !choice.message?.content) throw new Error(`Groq gave no complete answer (${choice?.finish_reason ?? "empty"})`);
@@ -275,18 +283,23 @@ async function writeBrief(env: Env, wid: string, day: string, weekly: boolean, n
   ]);
 }
 
-/** The latest brief, with its tasks as they are now: renamed ones show their new title, deleted or archived ones lose their link. */
+/** Points with their tasks as they are now: renamed ones show their new title, deleted or archived ones lose their link. */
+export async function linkTasks(env: Env, wid: string, points: BriefBody["points"]): Promise<Brief["points"]> {
+  const { results } = await env.DB.prepare(
+    `SELECT t.id, t.title, t.list_id FROM json_each(?) j JOIN tasks t ON t.id = j.value JOIN lists l ON l.id = t.list_id JOIN spaces sp ON sp.id = l.space_id
+     WHERE t.workspace_id = ? AND l.archived_at IS NULL AND sp.archived_at IS NULL`,
+  ).bind(JSON.stringify([...new Set(points.flatMap((p) => p.taskIds))]), wid).all<{ id: string; title: string; list_id: string }>();
+  const tasks = new Map(results.map((t) => [t.id, { id: t.id, title: t.title, listId: t.list_id }]));
+  return points.map((p) => ({ kind: p.kind, text: p.text, tasks: p.taskIds.flatMap((id) => tasks.get(id) ?? []) }));
+}
+
+/** The latest brief. */
 export async function latestBrief(env: Env, wid: string, today: string): Promise<BriefState> {
   if (!briefsOn(env)) return { state: "off" };
   const from = new Date(Date.parse(today) - SHOW_DAYS * 864e5).toISOString().slice(0, 10);
   const row = await env.DB.prepare("SELECT day, body, written_at FROM ai_briefs WHERE workspace_id = ? AND day >= ? AND body IS NOT NULL ORDER BY day DESC LIMIT 1").bind(wid, from).first<{ day: string; body: string; written_at: string }>();
   if (!row) return { state: "none" };
   const body = JSON.parse(row.body) as BriefBody;
-  const { results } = await env.DB.prepare(
-    `SELECT t.id, t.title, t.list_id FROM json_each(?) j JOIN tasks t ON t.id = j.value JOIN lists l ON l.id = t.list_id JOIN spaces sp ON sp.id = l.space_id
-     WHERE t.workspace_id = ? AND l.archived_at IS NULL AND sp.archived_at IS NULL`,
-  ).bind(JSON.stringify([...new Set(body.points.flatMap((p) => p.taskIds))]), wid).all<{ id: string; title: string; list_id: string }>();
-  const tasks = new Map(results.map((t) => [t.id, { id: t.id, title: t.title, listId: t.list_id }]));
-  const brief: Brief = { day: row.day, writtenAt: row.written_at, summary: body.summary, points: body.points.map((p) => ({ kind: p.kind, text: p.text, tasks: p.taskIds.flatMap((id) => tasks.get(id) ?? []) })) };
+  const brief: Brief = { day: row.day, writtenAt: row.written_at, summary: body.summary, points: await linkTasks(env, wid, body.points) };
   return { state: "ready", brief };
 }

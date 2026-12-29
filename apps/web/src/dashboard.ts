@@ -47,3 +47,16 @@ export function headline(d: Pick<DashboardData, "overdue" | "lateStart" | "dueTh
   if (d.dueThisWeek) return `You're on track. ${plural(d.dueThisWeek, "task is", "tasks are")} due in the next 7 days.`;
   return d.openTasks ? "You're on track. Nothing is overdue or due in the next 7 days." : "All clear. There are no open tasks here.";
 }
+
+export type PeriodId = "this_week" | "last_week" | "this_month" | "last_month";
+/** The usual periods around a day. Weeks start on Monday; those still running end today. */
+export function periods(today: string): { id: PeriodId; label: string; from: string; to: string }[] {
+  const add = (day: string, n: number) => new Date(Date.parse(day) + n * 864e5).toISOString().slice(0, 10);
+  const monday = add(today, -((new Date(today).getUTCDay() + 6) % 7)), first = `${today.slice(0, 8)}01`, lastMonthEnd = add(first, -1);
+  return [
+    { id: "this_week", label: "This week", from: monday, to: today },
+    { id: "last_week", label: "Last week", from: add(monday, -7), to: add(monday, -1) },
+    { id: "this_month", label: "This month", from: first, to: today },
+    { id: "last_month", label: "Last month", from: `${lastMonthEnd.slice(0, 8)}01`, to: lastMonthEnd },
+  ];
+}

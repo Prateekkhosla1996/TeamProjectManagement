@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { formatDuration, type ViewConfig } from "@team-pm/shared";
@@ -6,6 +6,7 @@ import { api } from "../api";
 import { useAuth } from "../auth";
 import { headline } from "../dashboard";
 import BriefPoints from "../components/BriefPoints";
+import SummaryDialog from "../components/SummaryDialog";
 import DecisionList from "../components/DecisionList";
 import ProjectHealthList from "../components/ProjectHealthList";
 import TeamLoad from "../components/TeamLoad";
@@ -71,7 +72,8 @@ export default function DashboardPage() {
   });
   const d = q.data;
   // Written once a day for the whole workspace. If it is off, missing or fails to load, the page simply goes without it.
-  const brief = useQuery({ queryKey: ["brief", wid], queryFn: () => api.brief(wid), enabled: !scope, staleTime: 10 * 60_000, retry: false });
+  const brief = useQuery({ queryKey: ["brief", wid], queryFn: () => api.brief(wid), staleTime: 10 * 60_000, retry: false });
+  const [summarizing, setSummarizing] = useState(false);
   const delta = d ? d.completedLast7 - d.completedPrev7 : 0;
   const weekHours = (sec: number) => `${Math.round(sec / 360) / 10}h`;
   const scopeName = kind === "space" ? tree.data?.spaces.find((x) => x.id === id)?.name ?? "this space" : kind === "list" ? tree.data?.spaces.flatMap((x) => x.lists).find((l) => l.id === id)?.name ?? "this list" : "the whole workspace";
@@ -101,7 +103,9 @@ export default function DashboardPage() {
             </optgroup>
           ))}
         </select>
+        {d && brief.data && brief.data.state !== "off" && <button type="button" className="btn-primary" onClick={() => setSummarizing(true)}><Icon name="description" size={18} />Summarize</button>}
       </PageHeader>
+      {summarizing && d && <SummaryDialog wid={wid} today={d.today} scopeName={scopeName} scope={kind === "list" ? { listId: id } : kind === "space" ? { spaceId: id } : {}} onOpen={(t) => nav(`/w/${wid}/l/${t.listId}?task=${t.id}`)} onClose={() => setSummarizing(false)} />}
       <div className="p-3 sm:p-6">
       {q.isPending && <div className="space-y-4"><span className="skeleton block h-24 !rounded-panel" /><div className="grid grid-cols-2 gap-3 lg:grid-cols-5">{[0, 1, 2, 3, 4].map((i) => <span key={i} className="skeleton h-28 !rounded-panel" />)}</div><SkeletonRows /></div>}
       {q.error && !d && <LoadError error={q.error} onRetry={() => q.refetch()} />}

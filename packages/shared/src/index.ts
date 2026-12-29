@@ -456,6 +456,15 @@ export interface Brief {
   points: { kind: "changed" | "risk" | "decision"; text: string; tasks: { id: string; title: string; listId: string }[] }[];
 }
 export type BriefState = { state: "off" | "none" } | { state: "ready"; brief: Brief };
+/** Counts for a period, from the tasks as they are now. "stillOpen": due in the period, before today, and not finished. */
+export interface PeriodStats { finished: number; onTime: number; late: number; created: number; previousFinished: number; stillOpen: number }
+/** An AI-written summary of a period (days included). No points: nothing happened in it. */
+export interface PeriodSummary { from: string; to: string; writtenAt: string; stats: PeriodStats; summary: string; points: Brief["points"] }
+export const MAX_SUMMARY_DAYS = 366;
+const realDay = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((d) => { const t = Date.parse(d); return !Number.isNaN(t) && new Date(t).toISOString().slice(0, 10) === d; }, "Choose a real date");
+export const periodSummarySchema = z.object({ from: realDay, to: realDay, spaceId: z.string().max(64).optional(), listId: z.string().max(64).optional() })
+  .refine((b) => b.from <= b.to, "The start date must be before the end date")
+  .refine((b) => (Date.parse(b.to) - Date.parse(b.from)) / 864e5 < MAX_SUMMARY_DAYS, "Choose a period of one year at most");
 /** Why a task needs someone's attention. */
 export type DecisionReason = "overdue" | "unassigned" | "blocked" | "late_start" | "quiet";
 export interface DecisionItem {

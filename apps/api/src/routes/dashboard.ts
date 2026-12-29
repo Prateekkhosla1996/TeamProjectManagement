@@ -1,11 +1,13 @@
 // The workspace dashboard.
 // Split out of index.ts; see index.ts for the order the parts are registered in.
-import { param, need, wsTimezone } from "../core";
+import { HTTPException } from "hono/http-exception";
+import { one, param, parse, need, rateLimit, wsTimezone } from "../core";
 import type { AppCtx, App, Env } from "../core";
-import { latestBrief } from "../brief";
+import { AiError, briefsOn, latestBrief } from "../brief";
+import { summarize } from "../summary";
 import { decisions, projectHealth, teamLoad } from "../dashboardRules";
 import type { OpenTask } from "../dashboardRules";
-import { localDate, localDayStartUtc, localWeekStart, utcOffsetMinutes } from "@team-pm/shared";
+import { localDate, localDayStartUtc, localWeekStart, periodSummarySchema, utcOffsetMinutes } from "@team-pm/shared";
 import type { DashboardData, StatusCategory } from "@team-pm/shared";
 
 /** Everything the dashboard shows. Also what the AI brief is written from (../brief.ts), so both always give the same numbers. */
@@ -97,5 +99,34 @@ export function registerDashboard(app: App) {
     const wid = param(c, "wid");
     await need(c, wid, "member");
     return c.json(await latestBrief(c.env, wid, localDate(await wsTimezone(c.env, wid))));
+  });
+
+  // "Summarize": what happened between two dates, for the workspace, a space or a list. Changes nothing; the answer is kept for a while.
+  app.post("/api/workspaces/:wid/summary", async (c: AppCtx) => {
+    const wid = param(c, "wid");
+    await need(c, wid, "member");
+    const b = await parse(c, periodSummarySchema);
+    if (!briefsOn(c.env)) throw new HTTPException(400, { message: "AI summaries are not set up yet" });
+    const tz = await wsTimezone(c.env, wid), today = localDate(tz);
+    if (b.from > today) throw new HTTPException(400, { message: "Choose a period that has already started" });
+    if (b.listId) await one(c, "SELECT id FROM lists WHERE id = ? AND workspace_id = ?", b.listId, wid);
+    else if (b.spaceId) await one(c, "SELECT id FROM spaces WHERE id = ? AND workspace_id = ?", b.spaceId, wid);
+    const scope = b.listId ? { kind: "list" as const, id: b.listId } : b.spaceId ? { kind: "space" as const, id: b.spaceId } : { kind: "" as const, id: "" };
+    // Groq's free plan allows about 200,000 tokens a day for everyone together, some 55 summaries; a few are left for the morning briefs.
+    const allow = async (key: string, max: number, seconds: number, message: string) => {
+      try { await rateLimit(c, key, max, seconds); } catch (e) { throw e instanceof HTTPException && e.status === 429 ? new HTTPException(429, { message }) : e; }
+    };
+    const beforeAsking = async () => {
+      await allow(`summary:user:${c.get("userId")}`, 10, 3600, "You have asked for 10 new summaries in the last hour. Please try again later.");
+      await allow("summary:all", 45, 86400, "Today's free AI summaries are used up. Please try again tomorrow.");
+    };
+    try {
+      return c.json(await summarize(c.env, wid, scope, b.from, b.to < today ? b.to : today, tz, beforeAsking));
+    } catch (e) {
+      if (e instanceof HTTPException) throw e;
+      console.error("summary failed:", (e as Error).message);
+      const busy = e instanceof AiError && e.status === 429;
+      throw new HTTPException(busy ? 429 : 502, { message: busy ? "The AI is busy. Please try again in a minute." : "The AI could not write this summary. Please try again." });
+    }
   });
 }

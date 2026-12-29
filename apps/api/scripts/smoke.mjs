@@ -493,6 +493,12 @@ check("dashboard can be scoped to one list", scoped.openTasks === 1 && scoped.co
 r = await call("GET", `/workspaces/${wid}/dashboard`, outsider);
 check("dashboard denied to outsiders (404)", r.status === 404);
 check("AI brief denied to outsiders (404)", (await call("GET", `/workspaces/${wid}/brief`, outsider)).status === 404);
+// Period summaries: only what is refused before the AI would be asked, so this never uses up the free limit.
+const ask = (who, b) => call("POST", `/workspaces/${wid}/summary`, who, b);
+check("guest cannot ask for a summary (403)", (await ask(guest, { from: "2026-01-01", to: "2026-01-31" })).status === 403);
+check("outsider cannot ask for a summary (404)", (await ask(outsider, { from: "2026-01-01", to: "2026-01-31" })).status === 404);
+for (const [why, b] of [["dates the wrong way round", { from: "2026-02-01", to: "2026-01-01" }], ["an unreal date", { from: "2026-02-30", to: "2026-03-01" }], ["more than a year", { from: "2024-01-01", to: "2026-01-01" }], ["a future period", { from: "2999-01-01", to: "2999-01-02" }], ["no dates", {}]])
+  check(`a summary with ${why} is refused (400)`, (await ask(m2, b)).status === 400);
 r = await call("GET", `/workspaces/${wid}/brief`, m2);
 check("a member can ask for the AI brief", r.status === 200 && ["off", "none", "ready"].includes(r.data.state), JSON.stringify(r.data));
 
