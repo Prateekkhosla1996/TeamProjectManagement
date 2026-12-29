@@ -103,7 +103,7 @@ export default function DashboardPage() {
             </optgroup>
           ))}
         </select>
-        {d && brief.data && brief.data.state !== "off" && <button type="button" className="btn-primary" onClick={() => setSummarizing(true)}><Icon name="description" size={18} />Summarize</button>}
+        {d && brief.data && brief.data.state !== "off" && <button type="button" className="btn-primary" onClick={() => setSummarizing(true)}><Icon name="sparkle" size={18} />Summarize</button>}
       </PageHeader>
       {summarizing && d && <SummaryDialog wid={wid} today={d.today} scopeName={scopeName} scope={kind === "list" ? { listId: id } : kind === "space" ? { spaceId: id } : {}} onOpen={(t) => nav(`/w/${wid}/l/${t.listId}?task=${t.id}`)} onClose={() => setSummarizing(false)} />}
       <div className="p-3 sm:p-6">

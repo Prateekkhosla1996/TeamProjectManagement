@@ -59,7 +59,7 @@ export default function SummaryDialog({ wid, today, scope, scopeName, onOpen, on
       onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="flex max-h-[88dvh] w-full min-w-0 max-w-2xl flex-col rounded-2xl bg-surface-container-lowest fade-in shadow-xl">
         <div className="flex items-center justify-between gap-2 border-b border-outline-variant px-4 py-3">
-          <h2 id="summary-title" className="min-w-0 truncate font-semibold">Summarize {scopeName}</h2>
+          <h2 id="summary-title" className="flex min-w-0 items-center gap-2 font-semibold"><Icon name="sparkle" size={20} className="shrink-0 text-primary" /><span className="truncate">Summarize {scopeName}</span></h2>
           <button type="button" className="btn-ghost !px-2" onClick={onClose} aria-label="Close"><Icon name="close" size={18} /></button>
         </div>
         <form className="space-y-3 px-4 py-3" onSubmit={(e) => { e.preventDefault(); if (!problem && !ask.isPending) { setCopied(""); ask.mutate({ from: picked.from, to: picked.to }); } }}>
