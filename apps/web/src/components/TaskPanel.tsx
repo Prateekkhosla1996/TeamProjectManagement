@@ -301,7 +301,7 @@ export default function TaskPanel({ taskId, wid, statuses, canEdit, onClose, onC
 
         <ActivitySection taskId={taskId} statuses={statuses} members={members.data?.members ?? []} refreshKey={task.updatedAt + d.blockedBy.length + d.checklist.length} />
 
-        {!ro && <button className="btn-danger self-start" onClick={() => confirm("Delete this task and its subtasks?") && del.mutate()}><Icon name="delete" />Delete task</button>}
+        {!ro && <button className="btn-danger self-start" onClick={() => confirm(`Delete this task and its subtasks?${task.recurrence && !task.repeatNextId ? "\n\nThis can stop it repeating. To skip only this one, mark it done instead." : ""}`) && del.mutate()}><Icon name="delete" />Delete task</button>}
       </div>
       {manageTags && <TagsManager wid={wid} isAdmin={isAdmin} onClose={() => setManageTags(false)} onChange={done} />}
     </aside>

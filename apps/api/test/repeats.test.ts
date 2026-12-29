@@ -100,7 +100,7 @@ describe("creating the next one on schedule", () => {
       INSERT INTO spaces (id, workspace_id, name, position) VALUES ('s1','w1','S',1); INSERT INTO lists (id, workspace_id, space_id, name, position) VALUES ('l1','w1','s1','L',1);
       INSERT INTO statuses (id, list_id, name, color, category, position) VALUES ('todo','l1','To do','#888888','todo',1);`);
     add("a", "2026-12-20"); add("b", "2026-12-27"); add("c", "2026-12-27");
-    db.exec(`INSERT INTO activity_events (id, workspace_id, actor_id, entity_type, entity_id, action, detail) VALUES ('e','w1','u1','task','b','created','{"recurredFrom":"a"}')`);
+    db.exec(`INSERT INTO activity_events (id, workspace_id, actor_id, entity_type, entity_id, action, detail) VALUES ('e','w1','u1','task','b','created','{"recurredFrom":"a"}'),('f','w1','u1','task','deleted-one','created','{"recurredFrom":"c"}')`);
     db.exec(readFileSync(dir + "0026_repeat_schedule.sql", "utf8"));
     expect(db.prepare("SELECT id, repeat_next_id FROM tasks ORDER BY id").all()).toMatchObject([{ id: "a", repeat_next_id: "b" }, { id: "b", repeat_next_id: null }, { id: "c", repeat_next_id: null }]);
   });

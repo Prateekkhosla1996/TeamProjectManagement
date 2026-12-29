@@ -38,6 +38,24 @@ const niceYear = (iso: string) => new Date(iso + "T00:00:00Z").toLocaleDateStrin
 const WEEK_ORDER = [1, 2, 3, 4, 5, 6, 0]; // Monday first
 const WEEKDAY_FULL = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
+/** Saved on leaving the box or Enter, so that a year being typed (0002, 0020, …) is never taken as the date. */
+function UntilInput({ task, canEdit, save }: { task: Task; canEdit: boolean; save: (v: string | null) => void }) {
+  const [draft, setDraft] = useState(task.repeatUntil ?? "");
+  useEffect(() => setDraft(task.repeatUntil ?? ""), [task.repeatUntil]);
+  const early = !!draft && !!task.dueDate && draft < task.dueDate;
+  return (
+    <>
+      <input type="date" className="input w-auto min-w-40 flex-1" disabled={!canEdit} min={task.dueDate ?? undefined} value={draft} aria-invalid={early}
+        onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+        onBlur={(e) => {
+          if (e.target.validity.badInput) return; // half-typed
+          if (!early && draft !== (task.repeatUntil ?? "")) save(draft || null);
+        }} />
+      {early && <span role="alert" className="w-full text-error">Choose the due date or a later day.</span>}
+    </>
+  );
+}
+
 function RepeatPicker({ task, canEdit, patch, openTask }: { task: Task; canEdit: boolean; patch: (b: object) => void; openTask: (id: string) => void }) {
   const rec = task.recurrence;
   const base = task.dueDate ?? localToday();
@@ -118,8 +136,7 @@ function RepeatPicker({ task, canEdit, patch, openTask }: { task: Task; canEdit:
       {rec && task.dueDate && (
         <label className="flex flex-wrap items-center gap-2 text-xs text-on-surface-variant">
           Repeat until
-          <input type="date" className="input w-auto min-w-40 flex-1" disabled={!canEdit} min={task.dueDate} value={task.repeatUntil ?? ""}
-            onChange={(e) => { const v = e.target.value; if (!v || v >= task.dueDate!) patch({ repeatUntil: v || null }); }} />
+          <UntilInput task={task} canEdit={canEdit} save={(v) => patch({ repeatUntil: v })} />
         </label>
       )}
       {rec && task.dueDate && !earlier && (
@@ -414,7 +431,7 @@ export function AttachmentsSection({ taskId, files, canEdit, isAdmin, onChange, 
 const WHEN = (iso: string) => new Date(iso.replace(" ", "T") + (iso.endsWith("Z") ? "" : "Z")).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 
 export function describeEvent(action: string, detail: Record<string, unknown> | null, statuses: Status[], names: Map<string, string>): string[] {
-  if (action === "created") return [detail?.onSchedule ? "’s repeating task was created on schedule" : detail?.recurredFrom ? "created this recurring task" : "created this task"];
+  if (action === "created") return [detail?.onSchedule ? "set this to repeat; this copy was created on schedule" : detail?.recurredFrom ? "created this recurring task" : "created this task"];
   if (action === "commented") return ["added a comment"];
   if (action === "dependency_added") return ["added a dependency"];
   if (action === "attachment_added") return [`attached “${detail?.name ?? "a file"}”`];
