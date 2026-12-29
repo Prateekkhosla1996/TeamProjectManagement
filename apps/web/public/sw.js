@@ -12,8 +12,8 @@ self.addEventListener("push", (event) => {
     body: String(msg.body).slice(0, 300),
     tag: String(msg.tag).slice(0, 64),
     renotify: true,
-    icon: "/icon-192.png",
-    badge: "/badge-96.png",
+    icon: "/icon-192.png?v=2",
+    badge: "/badge-96.png?v=2",
     data: { url },
   }));
 });

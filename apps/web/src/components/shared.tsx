@@ -212,7 +212,7 @@ export function SkeletonRows({ rows = 5 }: { rows?: number }) {
 export function Brand() {
   return (
     <div className="flex items-center gap-2">
-      <span className="grid h-8 w-8 place-items-center rounded-lg bg-gradient-to-br from-[#b9552c] to-primary text-[13px] font-semibold text-on-primary shadow-sm" aria-hidden="true">TP</span>
+      <img src="/favicon.svg?v=2" alt="" width={40} height={40} className="h-10 w-10 rounded-[10px] shadow-sm [[data-theme=dark]_&]:ring-1 [[data-theme=dark]_&]:ring-white/15" />
       <span className="text-headline-md text-on-surface">Team PM</span>
     </div>
   );
