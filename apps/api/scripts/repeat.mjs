@@ -102,5 +102,24 @@ const act = (await call("GET", `/tasks/${w}/activity`, owner)).data;
 const events = act.activity ?? act.events ?? act;
 check("the activity records the chosen days", JSON.stringify(events).includes("repeatWeekdays"));
 
+// ---------- repeat until, and one next copy only ----------
+const u = await mk("Weekly report", { dueDate: "2031-01-02" });
+check("repeat until needs a repeating task (400)", (await patch(u, { repeatUntil: "2031-01-09" })).status === 400);
+r = await patch(u, { recurrence: "weekly", repeatWeekdays: [4], repeatUntil: "2031-01-09" });
+check("a repeat can have an end date", r.status === 200 && r.data.task.repeatUntil === "2031-01-09", JSON.stringify(r.data));
+check("it cannot end before the due date (400)", (await patch(u, { repeatUntil: "2031-01-01" })).status === 400);
+const u2 = await finish(u);
+check("the next copy keeps the end date, and the first points to it", (await get(u2)).repeatUntil === "2031-01-09" && (await get(u)).repeatNextId === u2);
+await patch(u, { statusId: statuses[0].id });
+check("reopening and finishing again does not create a second copy", (await finish(u)) === null);
+check("nothing is created after the end date", (await finish(u2)) === null);
+await patch(u, { statusId: statuses[0].id });
+await call("DELETE", `/tasks/${u2}`, owner);
+t = await get(u);
+check("deleting the next copy lets the open one before it carry on", t.recurrence === "weekly" && t.repeatNextId === null && t.repeatUntil === "2031-01-09");
+const u3 = await finish(u);
+await call("DELETE", `/tasks/${u3}`, owner);
+check("deleting it when the one before is done ends the repeat", !!u3 && (await get(u)).recurrence === null);
+
 console.log(failures ? `\n${failures} check(s) FAILED, ${passes} passed` : `\nAll ${passes} checks passed`);
 process.exit(failures ? 1 : 0);

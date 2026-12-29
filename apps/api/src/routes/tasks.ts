@@ -1,9 +1,10 @@
 // Tasks: tags, CSV / ClickUp import, reading, editing and deleting tasks.
 // Split out of index.ts; see index.ts for the order the parts are registered in.
-import { one, TASK_SELECT, param, need, parse, uid, watchStmts, notifyStmts, logActivity, automationStmts, mapTask, mapStatus, rateLimit, now, ATTACHMENT_SELECT, mapAttachment, shiftDate, daysBetween, RANK } from "../core";
+import { one, TASK_SELECT, param, need, parse, uid, watchStmts, notifyStmts, logActivity, automationStmts, mapTask, mapStatus, rateLimit, now, ATTACHMENT_SELECT, mapAttachment, RANK, wsTimezone } from "../core";
 import type { AppCtx, TaskRow, App } from "../core";
+import { createNextStmts, planNext } from "../repeats";
 import { HTTPException } from "hono/http-exception";
-import { createTagSchema, TAG_COLORS, patchTagSchema, createTaskSchema, importSchema, mapStatus as matchImportStatus, mapPriority, patchTaskSchema, nextOccurrence } from "@team-pm/shared";
+import { createTagSchema, TAG_COLORS, patchTagSchema, createTaskSchema, importSchema, mapStatus as matchImportStatus, mapPriority, patchTaskSchema, localDate } from "@team-pm/shared";
 import type { ImportResult } from "@team-pm/shared";
 
 // ---------- tasks ----------
@@ -337,55 +338,47 @@ export function registerTasks(app: App) {
     if (recurrence !== "monthly") monthDay = null;
     if (b.repeatWeekdays && recurrence !== "weekly") throw new HTTPException(400, { message: "Weekdays can only be chosen for a weekly repeat" });
     if (b.repeatMonthDay && recurrence !== "monthly") throw new HTTPException(400, { message: "A day of the month can only be chosen for a monthly repeat" });
-    const rule = { weekdays: weekdays ? weekdays.split(",").map(Number) : null, monthDay };
+    const until = !recurrence ? null : b.repeatUntil === undefined ? t.repeat_until : b.repeatUntil;
+    if (b.repeatUntil && !recurrence) throw new HTTPException(400, { message: "Only a repeating task can have a date to repeat until" });
+    if (b.repeatUntil && dueDate && b.repeatUntil < dueDate) throw new HTTPException(400, { message: "\"Repeat until\" cannot be before the due date" });
 
     stmts.push(
       c.env.DB.prepare(
         `UPDATE tasks SET title = ?, description = ?, status_id = ?, list_id = ?, priority = ?, start_date = ?, due_date = ?,
-         position = ?, completed_at = ?, updated_at = ?, estimate_min = ?, recurrence = ?, parent_id = ?, repeat_weekdays = ?, repeat_monthday = ?, assigned_by = ? WHERE id = ?`,
+         position = ?, completed_at = ?, updated_at = ?, estimate_min = ?, recurrence = ?, parent_id = ?, repeat_weekdays = ?, repeat_monthday = ?, repeat_until = ?, repeat_next_id = ?, assigned_by = ? WHERE id = ?`,
       ).bind(
         b.title ?? t.title, b.description ?? t.description, statusId, listId, b.priority ?? t.priority,
         startDate, dueDate, b.position ?? t.position, completedAt, now(),
-        b.estimateMin === undefined ? t.estimate_min : b.estimateMin, recurrence, parentId, weekdays, monthDay, assignedBy, t.id,
+        b.estimateMin === undefined ? t.estimate_min : b.estimateMin, recurrence, parentId, weekdays, monthDay, until, recurrence ? t.repeat_next_id : null, assignedBy, t.id,
       ),
       logActivity(c, t.workspace_id, "task", t.id, "updated", moved ? { ...b, ...moved } : b),
     );
 
     // Completing a recurring task schedules the next occurrence (only on the not-done -> done transition).
     let spawnedId: string | null = null;
-    if (cat?.category === "done" && !t.completed_at && recurrence && dueDate && !t.parent_id) {
-      spawnedId = uid();
-      const nextDue = nextOccurrence(dueDate, recurrence, rule);
-      const first = await c.env.DB.prepare("SELECT id FROM statuses WHERE list_id = ? ORDER BY position LIMIT 1").bind(listId).first<{ id: string }>();
-      const pos = await c.env.DB.prepare("SELECT COALESCE(MAX(position),0)+1000 AS p FROM tasks WHERE list_id = ?").bind(listId).first<{ p: number }>();
-      stmts.push(
-        c.env.DB.prepare(
-          `INSERT INTO tasks (id, workspace_id, list_id, title, description, status_id, priority, start_date, due_date, position, created_by, estimate_min, recurrence, repeat_weekdays, repeat_monthday, assigned_by)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-        ).bind(
-          spawnedId, t.workspace_id, listId, b.title ?? t.title, b.description ?? t.description, first!.id, b.priority ?? t.priority,
-          // The start date keeps the same distance from the due date.
-          startDate ? shiftDate(startDate, daysBetween(dueDate, nextDue)) : null, nextDue, pos!.p, c.get("userId"),
-          b.estimateMin === undefined ? t.estimate_min : b.estimateMin, recurrence, weekdays, monthDay, assignedBy,
-        ),
-        c.env.DB.prepare("INSERT INTO task_assignees (task_id, user_id) SELECT ?, user_id FROM task_assignees WHERE task_id = ?").bind(spawnedId, t.id),
-        c.env.DB.prepare("INSERT INTO task_watchers (task_id, user_id) SELECT ?, user_id FROM task_watchers WHERE task_id = ?").bind(spawnedId, t.id),
-        c.env.DB.prepare("INSERT INTO task_tags (task_id, tag_id) SELECT ?, tag_id FROM task_tags WHERE task_id = ?").bind(spawnedId, t.id),
-        logActivity(c, t.workspace_id, "task", spawnedId, "created", { recurredFrom: t.id }),
-      );
-      if (b.listId === undefined || b.listId === t.list_id) {
-        stmts.push(c.env.DB.prepare("INSERT INTO custom_field_values (task_id, field_id, value) SELECT ?, field_id, value FROM custom_field_values WHERE task_id = ?").bind(spawnedId, t.id));
+    if (cat?.category === "done" && !t.completed_at && recurrence && dueDate && !t.parent_id && !t.repeat_next_id) {
+      const next = planNext({ id: t.id, due_date: dueDate, start_date: startDate, recurrence, repeat_weekdays: weekdays, repeat_monthday: monthDay, repeat_until: until });
+      if (next) {
+        spawnedId = next.id;
+        stmts.push(...createNextStmts(c.env.DB, [next], c.get("userId"))); // copies the row as the update above leaves it
       }
     }
     if (statusId !== t.status_id && listId === t.list_id) stmts.push(...(await automationStmts(c, t.workspace_id, listId, t.id, "status_changed", statusId)));
     await c.env.DB.batch(stmts);
-    return c.json({ task: mapTask(await loadTask(c, t.id)), spawnedId });
+    const saved = await loadTask(c, t.id);
+    // The 10-minute job may have created the next one a moment earlier; then ours was not.
+    return c.json({ task: mapTask(saved), spawnedId: spawnedId && saved.repeat_next_id === spawnedId ? spawnedId : null });
   });
 
   app.delete("/api/tasks/:id", async (c: AppCtx) => {
     const t = await loadTask(c, param(c, "id"));
     await need(c, t.workspace_id, "member");
+    // Deleting the next copy of a repeating task: if the one before is still open and not past its day, it carries on
+    // repeating (this undoes marking it done by mistake). Otherwise the repeat ends here, or the job would bring it back.
+    const keeps = "completed_at IS NULL AND due_date >= ?2";
     await c.env.DB.batch([
+      c.env.DB.prepare(`UPDATE tasks SET repeat_next_id = NULL, recurrence = CASE WHEN ${keeps} THEN recurrence END, repeat_until = CASE WHEN ${keeps} THEN repeat_until END WHERE repeat_next_id = ?1 AND workspace_id = ?3`)
+        .bind(t.id, localDate(await wsTimezone(c.env, t.workspace_id)), t.workspace_id),
       c.env.DB.prepare("DELETE FROM tasks WHERE id = ?").bind(t.id),
       logActivity(c, t.workspace_id, "task", t.id, "deleted", { title: t.title }),
     ]);

@@ -56,6 +56,36 @@ export function firstOccurrenceFrom(from: string, rec: Recurrence, rule: { weekd
   return from;
 }
 
+export interface RepeatRule { dueDate: string | null; recurrence: Recurrence | null; repeatWeekdays?: number[] | null; repeatMonthDay?: number | null; repeatUntil?: string | null }
+/** The date after the due date that the task repeats on (the first on or after `notBefore`, if given), or null when the repeat has ended. */
+export function nextRepeat(t: RepeatRule, notBefore = ""): string | null {
+  if (!t.recurrence || !t.dueDate) return null;
+  const rule = { weekdays: t.repeatWeekdays, monthDay: t.repeatMonthDay ?? Number(t.dueDate.slice(8)) };
+  let d = nextOccurrence(t.dueDate, t.recurrence, rule);
+  while (d < notBefore) d = nextOccurrence(d, t.recurrence, rule);
+  return t.repeatUntil && d > t.repeatUntil ? null : d;
+}
+/** Dates from `from` to `to` on which later copies of this task will be due. Only the newest open copy has any. */
+export function upcomingRepeats(t: RepeatRule & { completedAt: string | null; parentId: string | null; repeatNextId: string | null }, from: string, to: string): string[] {
+  const out: string[] = [];
+  if (t.completedAt || t.parentId || t.repeatNextId) return out;
+  for (let d = nextRepeat(t, from); d && d <= to; d = nextRepeat({ ...t, repeatMonthDay: t.repeatMonthDay ?? Number(t.dueDate!.slice(8)), dueDate: d })) out.push(d);
+  return out;
+}
+/**
+ * Someone may have entered the day a repeat should end as the due date. When the due date is several repeats away, this
+ * is the date the first one would normally have (from today, or the start date if later); otherwise null.
+ */
+export function earlierFirstDate(t: RepeatRule & { startDate: string | null }, today: string): string | null {
+  if (!t.recurrence || !t.dueDate) return null;
+  const first = firstOccurrenceFrom(t.startDate && t.startDate > today ? t.startDate : today, t.recurrence, {
+    weekdays: t.repeatWeekdays?.length ? t.repeatWeekdays : [new Date(t.dueDate + "T00:00:00Z").getUTCDay()],
+    monthDay: t.repeatMonthDay ?? Number(t.dueDate.slice(8)),
+  });
+  const gap = (Date.parse(t.dueDate) - Date.parse(first)) / 864e5;
+  return gap > { daily: 7, weekly: 14, monthly: 62 }[t.recurrence] ? first : null;
+}
+
 export const STATUS_CATEGORIES = ["todo", "active", "done"] as const;
 export type StatusCategory = (typeof STATUS_CATEGORIES)[number];
 
@@ -237,6 +267,8 @@ export const patchTaskSchema = z.object({
   repeatWeekdays: z.array(z.number().int().min(0).max(6)).min(1).max(7).nullable().optional(),
   /** Monthly tasks: the day of the month (1-31), or -1 for the last day. */
   repeatMonthDay: z.number().int().min(-1).max(31).refine((n) => n !== 0, "Choose a day from 1 to 31, or the last day").nullable().optional(),
+  /** The last day the task may repeat on, or null for no end. */
+  repeatUntil: dateStr.optional(),
 });
 
 // ---------- v1.1: custom fields, dependencies, time, views ----------
@@ -432,6 +464,10 @@ export interface Task {
   repeatWeekdays: number[] | null;
   /** Monthly tasks: the day of the month they repeat on (-1 = last day), or null for "the due date's day". */
   repeatMonthDay: number | null;
+  /** The last day the task may repeat on, or null for no end. */
+  repeatUntil: string | null;
+  /** The next copy of a repeating task, once it exists; the repeat then carries on from that one. */
+  repeatNextId: string | null;
   /** Number of blocking tasks that are not done yet. */
   blockedCount: number;
   trackedSec: number;

@@ -209,7 +209,7 @@ export interface TaskRow {
   priority: string; start_date: string | null; due_date: string | null; position: number;
   created_at: string; updated_at: string; completed_at: string | null;
   assignees: string | null; tags: string | null; sub_count: number; sub_done: number;
-  estimate_min: number | null; recurrence: Recurrence | null; repeat_weekdays: string | null; repeat_monthday: number | null; blocked_count: number; tracked_sec: number; space_id: string; attachment_count: number;
+  estimate_min: number | null; recurrence: Recurrence | null; repeat_weekdays: string | null; repeat_monthday: number | null; repeat_until: string | null; repeat_next_id: string | null; blocked_count: number; tracked_sec: number; space_id: string; attachment_count: number;
   assigned_by: string | null; assigned_by_name: string | null;
 }
 export const TASK_SELECT = `
@@ -235,6 +235,7 @@ export const mapTask = (r: TaskRow) => ({
   estimateMin: r.estimate_min, recurrence: r.recurrence,
   repeatWeekdays: r.recurrence === "weekly" && r.repeat_weekdays ? r.repeat_weekdays.split(",").map(Number) : null,
   repeatMonthDay: r.recurrence === "monthly" ? r.repeat_monthday ?? null : null,
+  repeatUntil: r.recurrence ? r.repeat_until ?? null : null, repeatNextId: r.recurrence ? r.repeat_next_id ?? null : null,
   blockedCount: r.blocked_count, trackedSec: r.tracked_sec, attachmentCount: r.attachment_count,
   assignedById: r.assigned_by ?? null, assignedByName: r.assigned_by ? r.assigned_by_name : null,
 });

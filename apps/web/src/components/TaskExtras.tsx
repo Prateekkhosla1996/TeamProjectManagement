@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { LAST_DAY_OF_MONTH, MAX_ATTACHMENTS_PER_TASK, MAX_ATTACHMENT_BYTES, RECURRENCES, WEEKDAY_SHORT, describeRepeat, firstOccurrenceFrom, formatDuration, monthDayLabel, nextOccurrence, type Recurrence, parseDuration, type Attachment, type CustomField, type Member, type Status, type Task, type TaskDetail } from "@team-pm/shared";
+import { LAST_DAY_OF_MONTH, MAX_ATTACHMENTS_PER_TASK, MAX_ATTACHMENT_BYTES, RECURRENCES, WEEKDAY_SHORT, describeRepeat, firstOccurrenceFrom, formatDuration, monthDayLabel, earlierFirstDate, nextRepeat, type Recurrence, parseDuration, type Attachment, type CustomField, type Member, type Status, type Task, type TaskDetail } from "@team-pm/shared";
 import { api } from "../api";
 import { Icon } from "./shared";
 import { useAuth } from "../auth";
@@ -9,13 +9,13 @@ type Fail = (e: Error) => void;
 const run = async (fn: () => Promise<unknown>, after: () => void, fail: Fail) => { try { await fn(); after(); } catch (e) { fail(e as Error); } };
 
 // ---------- schedule: recurrence + estimate ----------
-export function ScheduleSection({ task, canEdit, patch }: { task: Task; canEdit: boolean; patch: (b: object) => void }) {
+export function ScheduleSection({ task, canEdit, patch, openTask }: { task: Task; canEdit: boolean; patch: (b: object) => void; openTask: (id: string) => void }) {
   const [est, setEst] = useState(task.estimateMin ? formatDuration(task.estimateMin * 60) : "");
   useEffect(() => setEst(task.estimateMin ? formatDuration(task.estimateMin * 60) : ""), [task.estimateMin]);
   return (
     <>
       <span className="flex items-center gap-1 self-start pt-2 text-slate-500"><Icon name="repeat" size={14} className="text-slate-400" />Repeats</span>
-      <RepeatPicker task={task} canEdit={canEdit} patch={patch} />
+      <RepeatPicker task={task} canEdit={canEdit} patch={patch} openTask={openTask} />
       <span className="flex items-center gap-1 text-slate-500"><Icon name="schedule" size={14} className="text-slate-400" />Estimate</span>
       <input className="input" disabled={!canEdit} placeholder="e.g. 2h 30m" value={est} aria-label="Time estimate"
         onChange={(e) => setEst(e.target.value)}
@@ -34,11 +34,11 @@ export function ScheduleSection({ task, canEdit, patch }: { task: Task; canEdit:
 const localToday = () => new Date().toLocaleDateString("en-CA"); // YYYY-MM-DD in the viewer's time zone
 const weekdayOf = (iso: string) => new Date(iso + "T00:00:00Z").getUTCDay();
 const dayOf = (iso: string) => new Date(iso + "T00:00:00Z").getUTCDate();
-const nice = (iso: string) => new Date(iso + "T00:00:00Z").toLocaleDateString([], { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
+const niceYear = (iso: string) => new Date(iso + "T00:00:00Z").toLocaleDateString([], { weekday: "short", month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
 const WEEK_ORDER = [1, 2, 3, 4, 5, 6, 0]; // Monday first
 const WEEKDAY_FULL = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
-function RepeatPicker({ task, canEdit, patch }: { task: Task; canEdit: boolean; patch: (b: object) => void }) {
+function RepeatPicker({ task, canEdit, patch, openTask }: { task: Task; canEdit: boolean; patch: (b: object) => void; openTask: (id: string) => void }) {
   const rec = task.recurrence;
   const base = task.dueDate ?? localToday();
   // Choosing how often fills in sensible days at once (the due date's weekday or day of the month), and sets a due
@@ -65,8 +65,17 @@ function RepeatPicker({ task, canEdit, patch }: { task: Task; canEdit: boolean; 
     patch({ repeatWeekdays: next, ...alignDue({ weekdays: next }) });
   };
   const pickMonthDay = (d: number) => d !== task.repeatMonthDay && patch({ repeatMonthDay: d, ...alignDue({ monthDay: d }) });
-  const following = rec && task.dueDate ? nextOccurrence(task.dueDate, rec, { weekdays: task.repeatWeekdays, monthDay: task.repeatMonthDay }) : null;
+  const following = nextRepeat(task, localToday());
+  const earlier = task.completedAt ? null : earlierFirstDate(task, localToday());
   const cell = (on: boolean) => `grid place-items-center rounded-md text-xs tabular-nums transition-colors disabled:cursor-default ${on ? "bg-primary font-semibold text-on-primary" : "text-on-surface hover:bg-surface-container-high"}`;
+
+  // Once the next copy exists, the repeat belongs to that one; changing it here would do nothing.
+  if (rec && task.repeatNextId) return (
+    <div className="min-w-0 space-y-1 py-2 text-sm">
+      <p>Repeats {describeRepeat(task)}.</p>
+      <p className="text-xs text-on-surface-variant">The next one has been created. To change or stop the repeat, do it there. <button type="button" className="font-medium text-primary underline" onClick={() => openTask(task.repeatNextId!)}>Open the next one</button></p>
+    </div>
+  );
 
   return (
     <div className="min-w-0 space-y-2">
@@ -107,9 +116,22 @@ function RepeatPicker({ task, canEdit, patch }: { task: Task; canEdit: boolean; 
       )}
 
       {rec && task.dueDate && (
+        <label className="flex flex-wrap items-center gap-2 text-xs text-on-surface-variant">
+          Repeat until
+          <input type="date" className="input w-auto min-w-40 flex-1" disabled={!canEdit} min={task.dueDate} value={task.repeatUntil ?? ""}
+            onChange={(e) => { const v = e.target.value; if (!v || v >= task.dueDate!) patch({ repeatUntil: v || null }); }} />
+        </label>
+      )}
+      {rec && task.dueDate && !earlier && (
         <p className="text-xs text-on-surface-variant">
-          Repeats {describeRepeat(task)}. This one is due {nice(task.dueDate)}{following ? <>; when it's done, the next is due {nice(following)}.</> : "."}
+          Repeats {describeRepeat(task)}{task.repeatUntil ? ` until ${niceYear(task.repeatUntil)}` : ""}. This one is due {niceYear(task.dueDate)}. {following ? <>The next, due {niceYear(following)}, is created when this one is done or its day has passed.</> : "It is the last one."}
         </p>
+      )}
+      {earlier && (
+        <div className="rounded-lg bg-warning-container px-3 py-2 text-xs text-on-warning-container">
+          <p>The first one is due {niceYear(task.dueDate!)}, so nothing shows before then. If that is the day it should <strong>stop</strong> repeating:</p>
+          {canEdit && <button type="button" className="mt-1 text-left font-semibold underline pointer-coarse:py-2" onClick={() => patch({ dueDate: earlier, repeatUntil: task.dueDate })}>Start {niceYear(earlier)} and repeat until {niceYear(task.dueDate!)}</button>}
+        </div>
       )}
     </div>
   );
@@ -392,7 +414,7 @@ export function AttachmentsSection({ taskId, files, canEdit, isAdmin, onChange, 
 const WHEN = (iso: string) => new Date(iso.replace(" ", "T") + (iso.endsWith("Z") ? "" : "Z")).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 
 export function describeEvent(action: string, detail: Record<string, unknown> | null, statuses: Status[], names: Map<string, string>): string[] {
-  if (action === "created") return [detail?.recurredFrom ? "created this recurring task" : "created this task"];
+  if (action === "created") return [detail?.onSchedule ? "’s repeating task was created on schedule" : detail?.recurredFrom ? "created this recurring task" : "created this task"];
   if (action === "commented") return ["added a comment"];
   if (action === "dependency_added") return ["added a dependency"];
   if (action === "attachment_added") return [`attached “${detail?.name ?? "a file"}”`];
@@ -411,6 +433,7 @@ export function describeEvent(action: string, detail: Record<string, unknown> | 
   if (detail.recurrence !== undefined) out.push(detail.recurrence ? `made it repeat ${describeRepeat({ recurrence: detail.recurrence as Recurrence, repeatWeekdays: detail.repeatWeekdays as number[] | undefined, repeatMonthDay: detail.repeatMonthDay as number | undefined })}` : "stopped it repeating");
   else if (Array.isArray(detail.repeatWeekdays)) out.push(`set it to repeat on ${describeRepeat({ recurrence: "weekly", repeatWeekdays: detail.repeatWeekdays as number[] }).replace("weekly on ", "")}`);
   else if (typeof detail.repeatMonthDay === "number") out.push(`set it to repeat monthly on ${monthDayLabel(detail.repeatMonthDay)}`);
+  if (detail.repeatUntil !== undefined) out.push(detail.repeatUntil ? `set it to repeat until ${detail.repeatUntil}` : "removed the date it repeats until");
   if (detail.estimateMin !== undefined) out.push(detail.estimateMin ? `set the estimate to ${formatDuration(Number(detail.estimateMin) * 60)}` : "cleared the estimate");
   return out;
 }

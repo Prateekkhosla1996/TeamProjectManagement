@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
-import type { Task } from "@team-pm/shared";
+import { upcomingRepeats, type Task } from "@team-pm/shared";
+import { Icon } from "./shared";
 import { toIsoDate } from "./filters";
 
 interface Props {
@@ -29,6 +30,18 @@ export default function CalendarView({ tasks, canEdit, activeId, onOpen, onResch
     tasks.forEach((t) => t.dueDate && m.set(t.dueDate, [...(m.get(t.dueDate) ?? []), t]));
     return m;
   }, [tasks]);
+  // Later copies of repeating tasks that do not exist yet: shown as previews on the days in view.
+  const ahead = useMemo(() => {
+    const m = new Map<string, Task[]>(), last = toIsoDate(days[41]);
+    for (const t of tasks) for (const d of upcomingRepeats(t, today, last)) m.set(d, [...(m.get(d) ?? []), t]);
+    return m;
+  }, [tasks, days, today]);
+  const preview = (t: Task) => (
+    <button key={`next-${t.id}`} onClick={() => onOpen(t.id)} title={`Upcoming repeat: ${t.title}`} aria-label={`Upcoming repeat: ${t.title}`}
+      className="flex w-full items-center gap-1 rounded border border-dashed border-outline-variant px-1.5 py-0.5 text-left text-xs text-on-surface-variant hover:bg-surface-container-low pointer-coarse:py-2">
+      <Icon name="repeat" size={12} className="shrink-0" /><span className="truncate">{t.title}</span>
+    </button>
+  );
   const unscheduled = tasks.filter((t) => !t.dueDate && !t.completedAt);
 
   const drop = (date: string | null) => { if (dragId) onReschedule(dragId, date); setDragId(null); setOverDay(null); };
@@ -50,7 +63,7 @@ export default function CalendarView({ tasks, canEdit, activeId, onOpen, onResch
         className="hidden w-36 shrink-0 rounded-md border border-slate-300 bg-surface-container-lowest px-2 py-1.5 text-base pointer-coarse:block" />}
     </div>
   );
-  const agenda = byDay.get(selected) ?? [];
+  const agenda = byDay.get(selected) ?? [], agendaNext = ahead.get(selected) ?? [];
 
   return (
     <div className="flex flex-col gap-4 p-3 sm:p-6 lg:h-[calc(100%-110px)] lg:min-h-96 lg:flex-row">
@@ -64,7 +77,7 @@ export default function CalendarView({ tasks, canEdit, activeId, onOpen, onResch
         <div className="grid grid-cols-7 gap-px overflow-hidden rounded-lg bg-slate-200 text-sm ring-1 ring-slate-200" role="grid">
           {DOW.map((d) => <div key={d} className="bg-slate-100 py-1 text-center text-xs font-medium text-slate-500" role="columnheader"><span className="sm:hidden">{d[0]}</span><span className="hidden sm:inline">{d}</span></div>)}
           {days.map((d) => {
-            const key = toIsoDate(d), inMonth = d.getMonth() === cursor.getMonth(), list = byDay.get(key) ?? [];
+            const key = toIsoDate(d), inMonth = d.getMonth() === cursor.getMonth(), list = byDay.get(key) ?? [], next = ahead.get(key) ?? [], room = Math.max(0, 4 - list.length), hidden = list.length + next.length - 4;
             return (
               <div key={key} role="gridcell" aria-label={d.toDateString()} aria-selected={selected === key} tabIndex={0}
                 onClick={() => setSelected(key)} onKeyDown={(e) => e.key === "Enter" && setSelected(key)}
@@ -75,18 +88,21 @@ export default function CalendarView({ tasks, canEdit, activeId, onOpen, onResch
                 <div className={`mb-0.5 text-xs ${key === today ? "inline-grid h-5 w-5 place-items-center rounded-full bg-indigo-600 font-semibold text-white" : ""}`}>{d.getDate()}</div>
                 <div className="hidden sm:block">
                   {list.slice(0, 4).map(chip)}
-                  {list.length > 4 && <div className="px-1 text-xs text-slate-500">+{list.length - 4} more</div>}
+                  {next.slice(0, room).map(preview)}
+                  {hidden > 0 && <div className="px-1 text-xs text-slate-500">+{hidden} more</div>}
                 </div>
-                {list.length > 0 && <div className="flex flex-wrap gap-0.5 sm:hidden" aria-hidden="true">{list.slice(0, 3).map((t) => <span key={t.id} className={`h-1.5 w-1.5 rounded-full ${t.completedAt ? "bg-slate-300" : "bg-indigo-500"}`} />)}</div>}
+                {list.length + next.length > 0 && <div className="flex flex-wrap gap-0.5 sm:hidden" aria-hidden="true">{list.slice(0, 3).map((t) => <span key={t.id} className={`h-1.5 w-1.5 rounded-full ${t.completedAt ? "bg-slate-300" : "bg-indigo-500"}`} />)}{next.slice(0, Math.max(0, 3 - list.length)).map((t) => <span key={`next-${t.id}`} className="h-1.5 w-1.5 rounded-full border border-indigo-500" />)}</div>}
               </div>
             );
           })}
         </div>
+        {ahead.size > 0 && <p className="mt-2 flex items-center gap-1 text-xs text-on-surface-variant"><Icon name="repeat" size={12} /><span><span className="hidden sm:inline">Dashed tasks</span><span className="sm:hidden">Hollow dots</span> are upcoming repeats. Each is created when the one before is done or its day has passed.</span></p>}
         <section className="mt-4 sm:hidden" aria-label="Tasks on the selected day">
           <h3 className="mb-2 text-sm font-semibold">{new Date(selected + "T00:00:00").toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</h3>
           <div className="space-y-1 card p-2 ">
-            {agenda.length === 0 && <p className="px-1 py-2 text-sm text-slate-400">Nothing due this day.</p>}
+            {agenda.length + agendaNext.length === 0 && <p className="px-1 py-2 text-sm text-slate-400">Nothing due this day.</p>}
             {agenda.map(withDate)}
+            {agendaNext.map(preview)}
           </div>
         </section>
       </div>

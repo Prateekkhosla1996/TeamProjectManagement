@@ -167,7 +167,7 @@ export default function TaskPanel({ taskId, wid, statuses, canEdit, onClose, onC
           <input type="date" className="input tabular-nums" disabled={ro} value={task.dueDate ?? ""} onChange={(e) => patch.mutate({ dueDate: e.target.value || null })} /></label>
         </div>
         <div className="grid grid-cols-[6rem_1fr] items-center gap-x-3 gap-y-2 text-sm empty:hidden">
-          <ScheduleSection task={task} canEdit={canEdit} patch={(b) => patch.mutate(b)} />
+          <ScheduleSection task={task} canEdit={canEdit} patch={(b) => patch.mutate(b)} openTask={(id) => setParams({ task: id })} />
         </div>
         <div>
           <span className={label}><Icon name="group" size={13} />Assignees</span>
