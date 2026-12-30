@@ -40,6 +40,17 @@ export class WorkspaceHub extends DurableObject {
       return new Response(null, { status: 101, webSocket: client, headers: { "Sec-WebSocket-Protocol": "bearer" } });
     }
 
+    // Someone's access changed or their sessions ended: close their connections (they reconnect if still allowed).
+    if (url.pathname === "/drop" && request.method === "POST") {
+      const { userId } = (await request.json()) as { userId: string };
+      for (const ws of this.ctx.getWebSockets()) {
+        if ((ws.deserializeAttachment() as Meta | null)?.userId !== userId) continue;
+        ws.serializeAttachment(null); // nothing more is sent to it, even while it is closing
+        try { ws.close(1008, "Access changed"); } catch { /* already closed */ }
+      }
+      return new Response("ok");
+    }
+
     if (url.pathname === "/publish" && request.method === "POST") {
       const ev = (await request.json()) as LiveEvent;
       const text = JSON.stringify(ev);

@@ -1,6 +1,6 @@
 // Sign-up, sign-in, emailed codes, password reset, the sign-in check for everything after it, and the signed-in person's account.
 // Split out of index.ts; see index.ts for the order the parts are registered in.
-import { wsTimezone, now, uid, seedStatuses, rateLimit, clientIp, parse, one, param, need, logActivity } from "../core";
+import { dropLive, wsTimezone, now, uid, seedStatuses, rateLimit, clientIp, parse, one, param, need, logActivity } from "../core";
 import type { Env, AppCtx, App } from "../core";
 import { runLocalDaily } from "../jobs";
 import { parseAllowedDomains, emailDomainAllowed, domainPolicyMessage, OTP_TTL_MINUTES, registerSchema, verifyCodeSchema, resendCodeSchema, loginSchema, forgotSchema, resetSchema, onboardingSchema, emailPrefsSchema, EXPORT_HEADERS, toCsv, exportFileName, exportTime, BACKUP_SECTIONS, BACKUP_FORMAT, BACKUP_VERSION, changePasswordSchema } from "@team-pm/shared";
@@ -9,7 +9,7 @@ import { HTTPException } from "hono/http-exception";
 import { emailConfigured, sendEmail, buildResetEmail } from "../email";
 import { signJwt, hashPassword, verifyPassword, verifyJwt } from "../crypto";
 import { recordSignIn } from "../usage";
-import { newChallengeId, newCode, hashCode, maskEmail, buildCodeEmail, OTP_MAX_ATTEMPTS, safeEqual, OTP_MAX_RESENDS, OTP_RESEND_GAP_SEC } from "../otp";
+import { newChallengeId, newCode, hashCode, maskEmail, buildAlreadyMemberEmail, buildCodeEmail, OTP_MAX_ATTEMPTS, safeEqual, OTP_MAX_RESENDS, OTP_RESEND_GAP_SEC } from "../otp";
 import { newResetToken, sha256Hex, resetExpiry, RESET_TTL_MINUTES, plausibleToken } from "../reset";
 import { revokeAllConnections } from "./connector";
 import { contentDisposition } from "../attachments";
@@ -90,7 +90,7 @@ function countSignIn(c: AppCtx, userId: string) {
 /** Makes a challenge, emails the code, and returns what the browser needs to ask for it. The code is never stored, only its hash. */
 export async function startChallenge(
   c: AppCtx,
-  o: { purpose: "login" | "register"; email: string; name: string; userId?: string; payload?: unknown },
+  o: { purpose: "login" | "register"; email: string; name: string; userId?: string; payload?: unknown; /** Sign-up with an address that has an account: no code can finish it. */ taken?: boolean },
 ): Promise<OtpChallenge> {
   // Per address and per IP, so nobody can use this to flood someone's inbox.
   await rateLimit(c, `otp-mail:${o.email}`, 6, 3600);
@@ -103,17 +103,24 @@ export async function startChallenge(
     c.env.DB.prepare("DELETE FROM login_codes WHERE email = ? AND purpose = ?").bind(o.email, o.purpose),
     c.env.DB.prepare(
       "INSERT INTO login_codes (id, purpose, email, name, user_id, payload, code_hash, expires_at, sent_at) VALUES (?,?,?,?,?,?,?,?,?)",
-    ).bind(challenge, o.purpose, o.email, o.name, o.userId ?? null, o.payload ? JSON.stringify(o.payload) : null, await hashCode(challenge, code), expires, now()),
+    ).bind(challenge, o.purpose, o.email, o.name, o.userId ?? null, o.payload ? JSON.stringify(o.payload) : null, o.taken ? NO_CODE : await hashCode(challenge, code), expires, now()),
   ]);
-  await mailCode(c, challenge, o.email, o.name, o.purpose, code);
+  await mailCode(c, challenge, o.email, o.name, o.purpose, o.taken ? null : code);
   const out: OtpChallenge = { otpRequired: true, challenge, email: maskEmail(o.email), expiresInMinutes: OTP_TTL_MINUTES };
-  if (c.env.DEV_ALLOW_IP_HEADER === "1" && c.req.header("X-Test-Otp") === "1") out.devCode = code; // local tests only
+  if (c.env.DEV_ALLOW_IP_HEADER === "1" && c.req.header("X-Test-Otp") === "1" && !o.taken) out.devCode = code; // local tests only
   return out;
 }
 
-export async function mailCode(c: AppCtx, challenge: string, email: string, name: string, purpose: "login" | "register", code: string) {
+/** Stored in place of a code's hash when no code will do (a real hash is 64 hex digits, so nothing ever matches this). */
+const NO_CODE = "none";
+
+/** `code` is null when the address already has an account: they are told so, by email only. */
+export async function mailCode(c: AppCtx, challenge: string, email: string, name: string, purpose: "login" | "register", code: string | null) {
   try {
-    await sendEmail(c.env, { to: email, toName: name, ...buildCodeEmail({ recipientName: name, code, minutes: OTP_TTL_MINUTES, purpose }) });
+    const mail = code === null
+      ? buildAlreadyMemberEmail({ recipientName: name, appUrl: c.env.APP_URL ?? new URL(c.req.url).origin })
+      : buildCodeEmail({ recipientName: name, code, minutes: OTP_TTL_MINUTES, purpose });
+    await sendEmail(c.env, { to: email, toName: name, ...mail });
   } catch (e) {
     console.error("sign-in code email failed:", (e as Error).message);
     await c.env.DB.prepare("DELETE FROM login_codes WHERE id = ?").bind(challenge).run();
@@ -197,19 +204,21 @@ export function registerAuth(app: App) {
       const any = await c.env.DB.prepare("SELECT 1 AS x FROM users LIMIT 1").first();
       if (any) throw new HTTPException(403, { message: "Sign-up is by invitation only. Ask a workspace admin for an invite link." });
     }
-    const existing = await c.env.DB.prepare("SELECT id FROM users WHERE email = ?").bind(body.email).first();
-    if (existing) throw new HTTPException(409, { message: "An account with this email already exists" });
-
+    // Fail early (without using the link up) if the invite is already dead. This comes before looking for an account, so a
+    // made-up invite learns nothing.
+    if (body.inviteToken) {
+      const mismatch = await inviteEmailMismatch(c.env, body.inviteToken, body.email);
+      if (mismatch) throw new HTTPException(403, { message: mismatch });
+      const live = await c.env.DB.prepare("SELECT 1 AS x FROM invites WHERE token = ? AND expires_at > ? AND (max_uses IS NULL OR uses < max_uses)").bind(body.inviteToken, now()).first();
+      if (!live) throw new HTTPException(400, { message: INVITE_DEAD });
+    }
     const passwordHash = await hashPassword(body.password);
+    const existing = await c.env.DB.prepare("SELECT name FROM users WHERE email = ?").bind(body.email).first<{ name: string }>();
+    // With emailed codes the reply is the same whether or not the address has an account; only its inbox is told. Without
+    // email there is no private way to say it, so the page has to.
+    if (existing && !otpRequired(c)) throw new HTTPException(409, { message: "An account with this email already exists" });
     if (otpRequired(c)) {
-      // Fail early (without using the link up) if the invite is already dead, then wait for the emailed code.
-      if (body.inviteToken) {
-        const mismatch = await inviteEmailMismatch(c.env, body.inviteToken, body.email);
-        if (mismatch) throw new HTTPException(403, { message: mismatch });
-        const live = await c.env.DB.prepare("SELECT 1 AS x FROM invites WHERE token = ? AND expires_at > ? AND (max_uses IS NULL OR uses < max_uses)").bind(body.inviteToken, now()).first();
-        if (!live) throw new HTTPException(400, { message: INVITE_DEAD });
-      }
-      const out = await startChallenge(c, { purpose: "register", email: body.email, name: body.name, payload: { passwordHash, inviteToken: body.inviteToken ?? null } });
+      const out = await startChallenge(c, { taken: !!existing, purpose: "register", email: body.email, name: existing?.name ?? body.name, payload: { passwordHash, inviteToken: body.inviteToken ?? null } });
       return c.json(out, 202);
     }
     return createAccount(c, { email: body.email, name: body.name, passwordHash, inviteToken: body.inviteToken });
@@ -257,13 +266,14 @@ export function registerAuth(app: App) {
     const wait = OTP_RESEND_GAP_SEC - Math.floor((Date.now() - Date.parse(row.sent_at)) / 1000);
     if (wait > 0) throw new HTTPException(429, { message: `Please wait ${wait} seconds before asking for another code.` });
     await rateLimit(c, `otp-mail:${row.email}`, 6, 3600);
+    const taken = row.code_hash === NO_CODE;
     const code = newCode();
     const expires = new Date(Date.now() + OTP_TTL_MINUTES * 60_000).toISOString();
     await c.env.DB.prepare("UPDATE login_codes SET code_hash = ?, expires_at = ?, sent_at = ?, attempts = 0, resends = resends + 1 WHERE id = ?")
-      .bind(await hashCode(body.challenge, code), expires, now(), body.challenge).run();
-    await mailCode(c, body.challenge, row.email, row.name, row.purpose, code);
+      .bind(taken ? NO_CODE : await hashCode(body.challenge, code), expires, now(), body.challenge).run();
+    await mailCode(c, body.challenge, row.email, row.name, row.purpose, taken ? null : code);
     const out: { ok: true; expiresInMinutes: number; devCode?: string } = { ok: true, expiresInMinutes: OTP_TTL_MINUTES };
-    if (c.env.DEV_ALLOW_IP_HEADER === "1" && c.req.header("X-Test-Otp") === "1") out.devCode = code;
+    if (c.env.DEV_ALLOW_IP_HEADER === "1" && c.req.header("X-Test-Otp") === "1" && !taken) out.devCode = code;
     return c.json(out);
   });
 
@@ -320,6 +330,7 @@ export function registerAuth(app: App) {
       c.env.DB.prepare("DELETE FROM password_resets WHERE user_id = ?").bind(u.id),
     ]);
     await revokeAllConnections(c.env, u.id);
+    await dropLive(c, u.id);
     await c.env.DB.prepare("DELETE FROM push_subscriptions WHERE user_id = ?").bind(u.id).run();
     const fresh = await c.env.DB.prepare("SELECT session_epoch FROM users WHERE id = ?").bind(u.id).first<{ session_epoch: number }>();
     const token = await signJwt({ sub: u.id, dom: domainOf(u.email), se: fresh!.session_epoch }, c.env.JWT_SECRET);
@@ -506,6 +517,7 @@ export function registerAuth(app: App) {
     await c.env.DB.prepare("UPDATE users SET password_hash = ?, session_epoch = ? WHERE id = ?").bind(await hashPassword(b.newPassword), epoch, c.get("userId")).run();
     await revokeAllConnections(c.env, c.get("userId"));
     await c.env.DB.prepare("DELETE FROM push_subscriptions WHERE user_id = ?").bind(c.get("userId")).run();
+    await dropLive(c, c.get("userId"));
     return c.json({ ok: true, token: await signJwt({ sub: c.get("userId"), dom: domainOf(u.email), se: epoch }, c.env.JWT_SECRET) });
   });
 
@@ -516,6 +528,7 @@ export function registerAuth(app: App) {
     // Devices stop receiving pushes too, since a push shows task titles on the lock screen.
     await c.env.DB.prepare("DELETE FROM push_subscriptions WHERE user_id = ?").bind(c.get("userId")).run();
     await revokeAllConnections(c.env, c.get("userId"));
+    await dropLive(c, c.get("userId"));
     return c.json({ ok: true });
   });
 }

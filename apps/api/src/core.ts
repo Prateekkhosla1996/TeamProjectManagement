@@ -159,14 +159,23 @@ export function watchStmts(c: AppCtx, taskId: string, userIds: string[]) {
   return [...new Set(userIds)].map((u) => c.env.DB.prepare("INSERT OR IGNORE INTO task_watchers (task_id, user_id) VALUES (?,?)").bind(taskId, u));
 }
 
-/** In-app notifications for everyone except the person who caused the event. */
+/**
+ * SQL: may this person see this task? They must still be in its workspace and, if a guest, have its space shared with them.
+ * Used wherever a task's title could reach someone (Inbox, email, push). `user` is a column or parameter, `task` a tasks alias.
+ */
+export const maySeeSql = (user: string, task: string) =>
+  `EXISTS (SELECT 1 FROM memberships sm WHERE sm.workspace_id = ${task}.workspace_id AND sm.user_id = ${user} AND (sm.role != 'guest'
+    OR EXISTS (SELECT 1 FROM guest_spaces sg JOIN lists sl ON sl.space_id = sg.space_id WHERE sg.user_id = ${user} AND sl.id = ${task}.list_id)))`;
+
+/** In-app notifications for everyone except the person who caused the event. People who may not see the task get none. */
 export function notifyStmts(c: AppCtx, wid: string, userIds: string[], type: NotificationType, taskId: string, commentId?: string) {
   if (userIds.length) c.set("notified", true);
   // Name-only people have no account to read an inbox, so they are skipped.
   return [...new Set(userIds)].filter((u) => u !== c.get("userId")).map((u) =>
     c.env.DB.prepare(
       `INSERT INTO notifications (id, user_id, workspace_id, type, task_id, comment_id, actor_id)
-       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7 WHERE EXISTS (SELECT 1 FROM users WHERE id = ?2 AND placeholder = 0)`,
+       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7 WHERE EXISTS (SELECT 1 FROM users WHERE id = ?2 AND placeholder = 0)
+         AND EXISTS (SELECT 1 FROM tasks nt WHERE nt.id = ?5 AND ${maySeeSql("?2", "nt")})`,
     ).bind(uid(), u, wid, type, taskId, commentId ?? null, c.get("userId")),
   );
 }
@@ -287,6 +296,35 @@ export function seedStatuses(c: AppCtx, listId: string) {
   );
 }
 
+/** Work that may finish after the reply. */
+export function later(c: AppCtx, work: Promise<unknown>) {
+  try { c.executionCtx.waitUntil(work); } catch { /* no execution context (tests) */ }
+}
+
+/**
+ * Closes a person's open live connections, in one workspace or in all of theirs. Connections are only checked when they
+ * open, so this runs whenever access changes; a browser that is still allowed reconnects by itself within seconds.
+ */
+export async function dropLive(c: AppCtx, userId: string, wid?: string) {
+  const hub = c.env.HUB;
+  if (!hub) return;
+  const wids = wid ? [wid] : (await c.env.DB.prepare("SELECT workspace_id FROM memberships WHERE user_id = ?").bind(userId).all<{ workspace_id: string }>()).results.map((r) => r.workspace_id);
+  later(c, Promise.all(wids.map((w) => hub.get(hub.idFromName(w)).fetch("https://hub/drop", { method: "POST", body: JSON.stringify({ userId }) })))
+    .catch((e) => console.error("closing live connections failed:", (e as Error).message)));
+}
+
+/** A path that is safe to log: ids stay, anything else long (an invite token) does not. */
+export const logPath = (path: string) => path.split("/").map((s) => (s.length > 24 && !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(s) ? ":hidden" : s)).join("/").slice(0, 200);
+
+/**
+ * One line in Workers Logs for each thing worth looking back at: every sign-in, sign-up, code and password request, and
+ * anything refused (403), blocked for trying too often (429) or broken (5xx). Never any names, emails, codes, tokens or bodies.
+ */
+export function shouldLog(method: string, path: string, status: number) {
+  if (status === 403 || status === 429 || status >= 500) return true;
+  return method !== "GET" && (path.startsWith("/api/auth/") || /^\/api\/me\/(password|sign-out-everywhere)$/.test(path) || /\/reset-link$/.test(path));
+}
+
 export function registerHardening(app: App) {   // one chunk of a CSV import (a few dozen tasks)
 
   app.use("/api/*", async (c, next) => {
@@ -307,6 +345,9 @@ export function registerHardening(app: App) {   // one chunk of a CSV import (a 
       return c.json({ error: { message: isUpload ? `Files can be at most ${MAX_ATTACHMENT_BYTES / 1024 / 1024} MB` : "Request too large" } }, 413);
     }
     await next();
+    if (shouldLog(c.req.method, c.req.path, c.res.status)) {
+      console.log(JSON.stringify({ kind: "security", method: c.req.method, path: logPath(c.req.path), status: c.res.status, ip: clientIp(c), user: c.get("userId") ?? null }));
+    }
     // After any successful write, email instant-mode people about the notifications it created (off the request path).
     // Only writes that created notifications can have anything to email, so others skip the check.
     if (c.req.method !== "GET" && c.res.status < 400 && c.get("notified") && emailConfigured(c.env)) {

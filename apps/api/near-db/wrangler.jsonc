@@ -9,5 +9,7 @@
   // Not reachable from the internet, only from team-pm.
   "workers_dev": false,
   "preview_urls": false,
+  // Errors only; see ../wrangler.jsonc for why automatic request logs are off.
+  "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false }, "traces": { "enabled": false } },
   "services": [{ "binding": "API", "service": "team-pm", "entrypoint": "Api" }]
 }

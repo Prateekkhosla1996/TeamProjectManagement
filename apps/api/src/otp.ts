@@ -37,6 +37,24 @@ export function maskEmail(email: string): string {
   return `${local.slice(0, Math.min(2, local.length))}***${email.slice(at)}`;
 }
 
+/** Sent instead of a code when someone signs up with an address that already has an account. The sign-up page looks the
+ *  same either way, so only the owner of the inbox learns that the account exists. */
+export function buildAlreadyMemberEmail(o: { recipientName: string; appUrl: string }): { subject: string; text: string; html: string } {
+  const name = clean(o.recipientName, 60), link = `${o.appUrl.replace(/\/$/, "")}/login`;
+  const why = "Someone, probably you, tried to create a Team PM account with this email address. You already have an account, so there is no code to enter.";
+  const how = "Sign in with your usual password, or choose \"Forgot password\" if you do not remember it. If you were opening an invite, open it again once you are signed in.";
+  const not = "If this was not you, ignore this email: nothing has been changed.";
+  const text = [`Hi ${name},`, "", why, "", how, "", link, "", not].join("\n");
+  const html = `<!doctype html><html><body style="font-family:system-ui,-apple-system,Segoe UI,sans-serif;color:#1e293b;max-width:560px;margin:0 auto;padding:16px">
+<p>Hi ${escapeHtml(name)},</p>
+<p>${escapeHtml(why)}</p>
+<p>${escapeHtml(how)}</p>
+<p><a href="${escapeHtml(link)}">${escapeHtml(link)}</a></p>
+<p style="color:#64748b;font-size:13px">${escapeHtml(not)}</p>
+</body></html>`;
+  return { subject: "You already have a Team PM account", text, html };
+}
+
 /** The sign-in / sign-up code message. Transactional: always sent, whatever the notification settings. */
 export function buildCodeEmail(o: { recipientName: string; code: string; minutes: number; purpose: "login" | "register" }): { subject: string; text: string; html: string } {
   const name = clean(o.recipientName, 60);

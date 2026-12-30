@@ -1,6 +1,6 @@
 // Workspace settings, members, name-only people and invites.
 // Split out of index.ts; see index.ts for the order the parts are registered in.
-import { param, need, mapList, mapState, STATE_BY_NAME, parse, one, logActivity, rateLimit, uid, RANK, now, clientIp } from "../core";
+import { dropLive, param, need, mapList, mapState, STATE_BY_NAME, parse, one, logActivity, rateLimit, uid, RANK, now, clientIp } from "../core";
 import type { AppCtx, App } from "../core";
 import { HTTPException } from "hono/http-exception";
 import { updateWorkspaceSchema, personNameSchema, mergePersonSchema, updateMemberSchema, createInviteSchema, addMemberSchema } from "@team-pm/shared";
@@ -153,6 +153,7 @@ export function registerMembers(app: App) {
       c.env.DB.prepare("UPDATE memberships SET role = ? WHERE workspace_id = ? AND user_id = ?").bind(newRole, wid, target),
       logActivity(c, wid, "member", target, "role_changed", { role: newRole }),
     ]);
+    await dropLive(c, target, wid);
     return c.json({ ok: true });
   });
 
@@ -164,11 +165,16 @@ export function registerMembers(app: App) {
     if (role !== "owner" && RANK[current.role] >= RANK.admin) throw new HTTPException(403, { message: "Only the owner can remove an admin" });
     await c.env.DB.batch([
       c.env.DB.prepare("DELETE FROM task_assignees WHERE user_id = ? AND task_id IN (SELECT id FROM tasks WHERE workspace_id = ?)").bind(target, wid),
+      // Nothing about this workspace reaches them any more, and nothing old comes back if they are added again.
+      c.env.DB.prepare("DELETE FROM task_watchers WHERE user_id = ? AND task_id IN (SELECT id FROM tasks WHERE workspace_id = ?)").bind(target, wid),
+      c.env.DB.prepare("DELETE FROM notifications WHERE user_id = ? AND workspace_id = ?").bind(target, wid),
+      c.env.DB.prepare("DELETE FROM guest_spaces WHERE user_id = ? AND workspace_id = ?").bind(target, wid),
       c.env.DB.prepare("DELETE FROM memberships WHERE workspace_id = ? AND user_id = ?").bind(wid, target),
       // A name-only person belongs to this workspace alone, so removing them removes them entirely.
       c.env.DB.prepare("DELETE FROM users WHERE id = ? AND placeholder = 1").bind(target),
       logActivity(c, wid, "member", target, "removed"),
     ]);
+    await dropLive(c, target, wid);
     return c.json({ ok: true });
   });
 

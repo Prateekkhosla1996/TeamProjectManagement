@@ -1,6 +1,6 @@
 // Scheduled work: reminders into the Inbox, emailing notifications, and the once-a-day job's schedule.
 // Split out of index.ts; see index.ts for the order the parts are registered in.
-import { standingSql } from "./core";
+import { maySeeSql, standingSql } from "./core";
 import type { Env } from "./core";
 import { workspaceTimezones } from "./pushJobs";
 import { CHECK_AGAIN_PREFIX, localDate, localMinuteOfDay, MAX_INSTANT_EMAILS_PER_DAY } from "@team-pm/shared";
@@ -103,7 +103,7 @@ export async function sendPendingEmails(env: Env, scope: "instant" | "digest", o
     const { results } = await env.DB.prepare(
       `SELECT n.id, n.user_id, CASE WHEN n.dedupe_key LIKE '${CHECK_AGAIN_PREFIX}%' THEN 'check_again' ELSE n.type END AS type, n.task_id, n.workspace_id, t.title, t.list_id, a.name AS actor_name, u.email, u.name AS user_name
        FROM notifications n JOIN tasks t ON t.id = n.task_id JOIN users u ON u.id = n.user_id LEFT JOIN users a ON a.id = n.actor_id
-       WHERE n.id IN (${part.map(() => "?").join(",")}) ORDER BY n.created_at, n.rowid`,
+       WHERE n.id IN (${part.map(() => "?").join(",")}) AND ${maySeeSql("n.user_id", "t")} ORDER BY n.created_at, n.rowid`,
     ).bind(...part).all<any>();
     rows.push(...results);
   }

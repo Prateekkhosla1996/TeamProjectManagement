@@ -446,5 +446,78 @@ const stillA = (await call("GET", `/tasks/${taskA.id}`, A.token)).data?.task;
 check("A's task is untouched after the connector attack", stillA?.title === "Secret roadmap task");
 check("a normal app session token is not accepted at /mcp", (await oreq("POST", "/mcp", { token: B.token, body: { jsonrpc: "2.0", id: 1, method: "ping" } })).status === 401);
 
+// ---------- access that has ended, and names a guest may not see ----------
+const later = (ms) => new Promise((r) => setTimeout(r, ms));
+const own = await reg("own2", `sec-${RUN}-o2`), thief = await reg("thief", `sec-${RUN}-th`);
+const mails = async (who) => (await call("GET", "/dev/emails", who.token)).data.emails ?? [];
+
+// Adding someone to your own workspace must not hand you their account.
+const grabbed = await call("POST", `/workspaces/${thief.wid}/members/add`, thief.token, { email: own.email, name: "", role: "member" });
+const grabLink = await call("POST", `/workspaces/${thief.wid}/members/${own.id}/reset-link`, thief.token, {});
+check("someone who adds you to their workspace never sees a link into your account", grabbed.status === 201 && grabLink.status === 201 && !grabLink.data.url && !/token=/.test(grabLink.text), grabLink.text);
+check("...the link goes only to your own inbox", (await mails(own)).some((m) => /reset-password\?token=/.test(m.body_text)) && !(await mails(thief)).some((m) => /reset-password\?token=/.test(m.body_text)));
+
+// Sign-up answers the same for known and unknown addresses, and with a made-up invite.
+const O2 = (n) => ({ "X-Test-Otp": "1", "X-Test-Ip": `sec-${RUN}-e${n}` });
+const known = await call("POST", "/auth/register", null, { email: own.email, name: "x", password: "password123" }, O2(1));
+const fresh = await call("POST", "/auth/register", null, { email: `fresh${RUN}@sec.test`, name: "x", password: "password123" }, O2(2));
+const shape = (r) => `${r.status} ${Object.keys(r.data).filter((k) => k !== "devCode").sort()}`;
+check("sign-up does not reveal whether an address has an account", known.status === 202 && shape(known) === shape(fresh), `${shape(known)} / ${shape(fresh)}`);
+check("...a wrong code gets the same answer too", (await call("POST", "/auth/verify", null, { challenge: known.data.challenge, code: "000000" }, O2(3))).status === 400);
+check("...and asking for another code does too", (await call("POST", "/auth/resend", null, { challenge: known.data.challenge }, O2(3))).text.replace(/\d+/, "") === (await call("POST", "/auth/resend", null, { challenge: fresh.data.challenge }, O2(3))).text.replace(/\d+/, ""));
+check("...only the inbox is told", (await mails(own)).some((m) => /already have/.test(m.subject)));
+const junk = async (email) => (await call("POST", "/auth/register", null, { email, name: "x", password: "password123", inviteToken: "0".repeat(40) }, O2(4))).text;
+check("a made-up invite learns nothing either", (await junk(own.email)) === (await junk(`fresh2${RUN}@sec.test`)));
+
+// Guests: names from spaces they cannot see.
+const guest2 = await invite(own, own.wid, "guest", "guest2"), leaver = await invite(own, own.wid, "member", "leaver2"), stays = await invite(own, own.wid, "member", "stays2");
+const mk = async (path, body) => (await call("POST", path, own.token, body)).data;
+const spPub = (await mk(`/workspaces/${own.wid}/spaces`, { name: "Shared" })).id, spPriv = (await mk(`/workspaces/${own.wid}/spaces`, { name: "PRIVSPACE" })).id;
+const lPub = (await mk(`/spaces/${spPub}/lists`, { name: "Pub" })).id, lPriv = (await mk(`/spaces/${spPriv}/lists`, { name: "PRIVLIST" })).id;
+const tPub = (await mk(`/lists/${lPub}/tasks`, { title: "visible" })).task, tPub2 = (await mk(`/lists/${lPub}/tasks`, { title: "visible blocker" })).task;
+const tPriv = (await mk(`/lists/${lPriv}/tasks`, { title: "PRIVTASK" })).task, tMoved = (await mk(`/lists/${lPriv}/tasks`, { title: "moved" })).task;
+await mk(`/tasks/${tPub.id}/dependencies`, { blockedById: tPriv.id });
+await mk(`/tasks/${tPub.id}/dependencies`, { blockedById: tPub2.id });
+await mk(`/tasks/${tPriv.id}/dependencies`, { blockedById: tPub2.id });
+await call("PATCH", `/tasks/${tMoved.id}`, own.token, { listId: lPub });
+await call("PUT", `/workspaces/${own.wid}/members/${guest2.id}/spaces`, own.token, { spaceIds: [spPub] });
+const gTask = await call("GET", `/tasks/${tPub.id}`, guest2.token);
+check("a guest is not shown the titles of linked tasks in other spaces", gTask.status === 200 && !gTask.text.includes("PRIVTASK") && !(await call("GET", `/tasks/${tPub2.id}`, guest2.token)).text.includes("PRIVTASK"));
+check("...but still sees linked tasks in a shared space, and members see both", gTask.data.blockedBy.length === 1 && (await call("GET", `/tasks/${tPub.id}`, stays.token)).data.blockedBy.length === 2);
+const gHist = await call("GET", `/tasks/${tMoved.id}/activity`, guest2.token);
+check("a guest is not told which hidden list a task came from", gHist.status === 200 && gHist.data.events.length > 0 && !gHist.text.includes("PRIVLIST"));
+check("...while members still are", (await call("GET", `/tasks/${tMoved.id}/activity`, stays.token)).text.includes("PRIVLIST"));
+await call("PUT", "/me/email", guest2.token, { mode: "instant" });
+await call("PUT", "/me/email", leaver.token, { mode: "instant" });
+await call("PUT", "/me/email", stays.token, { mode: "instant" });
+await later(1100);
+await call("PATCH", `/tasks/${tPriv.id}`, own.token, { assigneeIds: [guest2.id, leaver.id, stays.id] });
+await later(1500);
+check("a guest is not emailed about a task they cannot open", !(await mails(guest2)).some((m) => m.body_text.includes("PRIVTASK")) && (await mails(stays)).some((m) => m.body_text.includes("PRIVTASK")));
+
+// Live connections end with the access they were opened with.
+const live = (who) => new Promise((resolve, reject) => {
+  const ws = new WebSocket(`ws://localhost:8787/api/workspaces/${own.wid}/live`, ["bearer", who.token]);
+  // "Closing" already counts: nothing more arrives, though Node, unlike a browser, waits a long time to call it closed.
+  const s = { get closed() { return ws.readyState >= 2; }, hints: 0 };
+  ws.onmessage = (e) => { if (String(e.data).includes("hello")) resolve(s); else s.hints++; };
+  ws.onerror = () => reject(new Error("live connection failed"));
+});
+const [sLeaver, sStays, sGuest] = await Promise.all([live(leaver), live(stays), live(guest2)]);
+await call("DELETE", `/workspaces/${own.wid}/members/${leaver.id}`, own.token);
+await call("PUT", `/workspaces/${own.wid}/members/${guest2.id}/spaces`, own.token, { spaceIds: [] });
+await later(800);
+const seen = [sLeaver.hints, sGuest.hints, sStays.hints], had = (await mails(leaver)).length;
+await call("POST", `/tasks/${tPriv.id}/comments`, own.token, { body: "after they left" });
+await mk(`/lists/${lPub}/tasks`, { title: "after the guest lost it" });
+await later(1500);
+check("a removed member's live connection is closed and hears nothing more", sLeaver.closed && sLeaver.hints === seen[0]);
+check("a guest who loses a space is cut off from it at once", sGuest.closed && sGuest.hints === seen[1]);
+check("...while everyone else stays connected", !sStays.closed && sStays.hints > seen[2]);
+check("a removed member gets no email about later comments", had > 0 && (await mails(leaver)).length === had && (await mails(stays)).length > 1, `${had} -> ${(await mails(leaver)).length}`);
+await call("POST", "/me/sign-out-everywhere", stays.token, {});
+await later(800);
+check("signing out everywhere closes live connections", sStays.closed);
+
 console.log(`\n${failures ? failures + " check(s) FAILED" : "All security checks passed"}${warnings ? `, ${warnings} warning(s)` : ""}`);
 process.exit(failures ? 1 : 0);

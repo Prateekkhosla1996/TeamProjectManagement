@@ -71,9 +71,9 @@ Sign-up **and** sign-in are limited to the domain(s) in `ALLOWED_EMAIL_DOMAINS` 
 There are two ways to recover an account, and both end every other session when the new password is set.
 
 - **By email (self-service).** On the sign-in screen, "Forgot your password?" sends a link to the person's address. It works once, expires in 1 hour, and a newer request replaces older links. It needs email to be set up (section 3a); until then the page tells people to ask an admin. The answer is identical whether or not the address has an account, so it cannot be used to discover who is registered, and it is limited to 3 requests per address and 10 per network address per hour.
-- **By an admin.** On **Members**, an admin clicks **Reset password** next to a person. This creates a one-time link (same 1-hour life) to send them privately; they open it and choose their own password. It works without email. Admins can do this for members and guests; only the owner can do it for admins. It is written to the activity log.
+- **By an admin.** On **Members**, an admin clicks **Reset password** next to a person. This emails that person a one-time link (same 1-hour life); they open it and choose their own password. The admin never sees the link, because whoever opens it is signed in as that person. If email is not set up, the link is shown to the admin to pass on, but only for someone who belongs to no other workspace. Admins can do this for members and guests; only the owner can do it for admins. It is written to the activity log.
 
-**Treat an admin-issued link like a password.** Whoever opens it can set that account's password, so send it only to the person it is for, never in a group chat. Creating a new link replaces the old one.
+**Treat a reset link like a password.** Whoever opens it can set that account's password. Creating a new link replaces the old one.
 
 **How sessions end.** Each account has a counter that every session is stamped with. Changing a password, using a reset link, or choosing **Account, Sign out of all devices** moves the counter on, which ends every older session at once, so a stolen session stops working. The device that changed the password is given a fresh session automatically. This adds one small database read to each request.
 
@@ -93,7 +93,7 @@ The Members page lists every open invite link (migration `0011` adds a use count
 
 ### 2f. Emailed sign-in code (OTP) and CSV export
 
-**Sign-in and sign-up ask for a 6-digit code sent by email** (migration `0012`, table `login_codes`). Sign-in: the password is checked first (a wrong password never sends an email), then the code is emailed and sign-in finishes only when it is entered. Sign-up: the account is **not created until the code is entered**, so nobody can register an address they cannot read; an invite link is not used up until then either. A code lasts 10 minutes, works once, and is stored only as a hash bound to its challenge. Five wrong tries kill the challenge (every try is counted before it is checked, in one atomic step, so parallel guessing cannot beat the limit); "Send a new code" is allowed 3 times, 30 seconds apart; one address gets at most 6 code emails an hour and one IP at most 30. The emailed code is the only second step: forgetting a password still uses the reset link.
+**Sign-in and sign-up ask for a 6-digit code sent by email** (migration `0012`, table `login_codes`). Sign-in: the password is checked first (a wrong password never sends an email), then the code is emailed and sign-in finishes only when it is entered. Sign-up with an address that already has an account looks exactly the same on screen, and only the inbox is told ("You already have a Team PM account"), so the page cannot be used to find out who is registered. Sign-up: the account is **not created until the code is entered**, so nobody can register an address they cannot read; an invite link is not used up until then either. A code lasts 10 minutes, works once, and is stored only as a hash bound to its challenge. Five wrong tries kill the challenge (every try is counted before it is checked, in one atomic step, so parallel guessing cannot beat the limit); "Send a new code" is allowed 3 times, 30 seconds apart; one address gets at most 6 code emails an hour and one IP at most 30. The emailed code is the only second step: forgetting a password still uses the reset link.
 
 It is **on whenever email is set up** (`EMAIL_FROM`, `SMTP_USER`, `SMTP_PASS`). If email is not set up there is nothing to send a code with, so sign-in stays password-only. **If Gmail stops working while codes are on, nobody can sign in** (they see "We could not email your code just now"). The escape hatch is a plain variable: set `"OTP_REQUIRED": "0"` under `vars` in `apps/api/wrangler.jsonc`, run `npx.cmd wrangler deploy`, fix email, then remove it. Before turning codes on for the first time, check that email works (for example with "Forgot your password?" on your own account).
 
@@ -243,6 +243,11 @@ Run it after any change to permissions. What the first run found and what was fi
 |---|---|
 | An admin could create an **admin invite** and so make new admins (only the owner is meant to) | Admin invites are owner-only, and they expire after one day instead of seven |
 | An admin could **demote or remove another admin** | Only the owner can change or remove an admin |
+| The admin of one workspace could add someone from another, make a reset link and **sign in as them** | Reset links are emailed to the person and never shown to the admin |
+| A removed member still got **emails** about tasks they had followed | Removing someone ends that, and every Inbox entry, email and push checks the person may still see the task |
+| **Live connections** stayed open after someone was removed, lost a space or signed out everywhere | They are closed at once |
+| Guests saw the **names** of linked tasks and lists in spaces not shared with them | Left out for guests |
+| Sign-up said whether an address **has an account** | Same reply either way; only the inbox is told |
 | A request body sent **without a declared length** (chunked) skipped the size limit | Bodies must declare their length; otherwise 411 |
 | A **long search** (about 50 characters or more) made D1 return a 500 error | The search term is cut to what D1 accepts, counted in bytes |
 | A custom **URL field** would render any stored link, including `javascript:` | The link is shown only for `http://` and `https://` addresses (the server already enforced this when saving) |
@@ -343,7 +348,8 @@ The first brief appears within about 10 minutes on a weekday after 9:10 (workspa
 ## 6. Monitoring
 
 - Cloudflare dashboard > Workers > team-pm: request volume, errors, CPU time.
-- `npx wrangler tail team-pm` streams live logs (server errors are logged with `console.error`).
+- Cloudflare dashboard > Workers > team-pm > Observability: errors, and one line (`"kind":"security"`) for every sign-in, sign-up, code, password change or reset, and for anything refused (403), blocked for trying too often (429) or broken (5xx), with the time, address, result, IP address and user id. Never names, emails, codes, tokens or contents. Kept 3 days on the free plan. Cloudflare's automatic request logs and traces are off on purpose: they would record headers and addresses that can hold sign-in tokens and invite links.
+- `npx wrangler tail team-pm` streams the same logs live.
 - Daily reminders and digests run from the 10-minute cron trigger in `wrangler.jsonc`, at 9:00 in each workspace's time zone. Check the dashboard's Triggers tab if reminders stop.
 
 ## 7. Beta checklist

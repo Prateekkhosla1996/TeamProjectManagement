@@ -226,18 +226,21 @@ export function registerTasks(app: App) {
   app.get("/api/tasks/:id", async (c: AppCtx) => {
     const t = await loadTask(c, param(c, "id"));
     const viewerRole = await need(c, t.workspace_id, "guest", t.space_id);
+    // A guest does not learn of linked tasks in spaces that are not shared with them.
+    const linked = viewerRole === "guest" ? "AND b.list_id IN (SELECT l.id FROM lists l JOIN guest_spaces g ON g.space_id = l.space_id AND g.user_id = ?2)" : "";
+    const linkedArgs = viewerRole === "guest" ? [t.id, c.get("userId")] : [t.id];
     const [checklist, subtasks, fieldValues, blockedBy, blocking, linkedDocs, files] = await c.env.DB.batch([
       c.env.DB.prepare("SELECT * FROM checklist_items WHERE task_id = ? ORDER BY position").bind(t.id),
       c.env.DB.prepare(`${TASK_SELECT} WHERE t.parent_id = ? ORDER BY t.position`).bind(t.id),
       c.env.DB.prepare("SELECT field_id, value FROM custom_field_values WHERE task_id = ?").bind(t.id),
       c.env.DB.prepare(
         `SELECT b.id, b.title, (s.category = 'done' OR b.state IS 'closed') AS done FROM task_dependencies d JOIN tasks b ON b.id = d.blocked_by_id
-       JOIN statuses s ON s.id = b.status_id WHERE d.task_id = ? ORDER BY b.title`,
-      ).bind(t.id),
+       JOIN statuses s ON s.id = b.status_id WHERE d.task_id = ?1 ${linked} ORDER BY b.title`,
+      ).bind(...linkedArgs),
       c.env.DB.prepare(
         `SELECT b.id, b.title, (s.category = 'done' OR b.state IS 'closed') AS done FROM task_dependencies d JOIN tasks b ON b.id = d.task_id
-       JOIN statuses s ON s.id = b.status_id WHERE d.blocked_by_id = ? ORDER BY b.title`,
-      ).bind(t.id),
+       JOIN statuses s ON s.id = b.status_id WHERE d.blocked_by_id = ?1 ${linked} ORDER BY b.title`,
+      ).bind(...linkedArgs),
       c.env.DB.prepare(
         `SELECT d.id, d.title FROM task_docs td JOIN docs d ON d.id = td.doc_id WHERE td.task_id = ?1
        ${viewerRole === "guest" ? "AND d.space_id IN (SELECT space_id FROM guest_spaces WHERE user_id = ?2)" : ""} ORDER BY d.title`,

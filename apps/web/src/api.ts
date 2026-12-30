@@ -85,7 +85,7 @@ export const api = {
   authConfig: () => req<{ allowedDomains: string[]; signup: "open" | "invite-only"; passwordResetByEmail: boolean; otp: boolean }>("GET", "/auth/config"),
   forgot: (email: string) => req<{ ok: boolean; message: string }>("POST", "/auth/forgot", { email }),
   reset: (token: string, password: string) => req<AuthResult>("POST", "/auth/reset", { token, password }),
-  createResetLink: (wid: string, userId: string) => req<{ url: string; expiresInMinutes: number }>("POST", `/workspaces/${wid}/members/${userId}/reset-link`, {}),
+  createResetLink: (wid: string, userId: string) => req<{ sentTo: string | null; url: string | null; expiresInMinutes: number }>("POST", `/workspaces/${wid}/members/${userId}/reset-link`, {}),
   signOutEverywhere: () => req("POST", "/me/sign-out-everywhere", {}),
   exportWorkspace,
   register: (b: { email: string; name: string; password: string; inviteToken?: string }) => req<AuthStep>("POST", "/auth/register", b),

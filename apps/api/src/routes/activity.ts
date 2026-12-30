@@ -1,6 +1,6 @@
 // Task history, live updates, attachments and guest access.
 // Split out of index.ts; see index.ts for the order the parts are registered in.
-import { param, need, rateLimit, uid, logActivity, one, ATTACHMENT_SELECT, mapAttachment, RANK, parse } from "../core";
+import { dropLive, param, need, rateLimit, uid, logActivity, one, ATTACHMENT_SELECT, mapAttachment, RANK, parse } from "../core";
 import type { AppCtx, App } from "../core";
 import { loadTask } from "./tasks";
 import { HTTPException } from "hono/http-exception";
@@ -13,13 +13,19 @@ export function registerActivity(app: App) {
   // ---------- activity ----------
   app.get("/api/tasks/:id/activity", async (c: AppCtx) => {
     const t = await loadTask(c, param(c, "id"));
-    await need(c, t.workspace_id, "guest", t.space_id);
+    const role = await need(c, t.workspace_id, "guest", t.space_id);
     const { results } = await c.env.DB.prepare(
       `SELECT a.id, a.action, a.detail, a.created_at, u.name AS actor_name FROM activity_events a JOIN users u ON u.id = a.actor_id
      WHERE a.entity_type = 'task' AND a.entity_id = ? ORDER BY a.created_at DESC, a.rowid DESC LIMIT 50`,
     ).bind(t.id).all<any>();
+    // A guest is not told the names of lists the task moved between: those may be in spaces they cannot see.
+    const detail = (text: string | null) => {
+      const d = text ? JSON.parse(text) : null;
+      if (d && role === "guest") { delete d.fromList; delete d.toList; }
+      return d;
+    };
     return c.json({
-      events: results.map((r) => ({ id: r.id, actorName: r.actor_name, action: r.action, detail: r.detail ? JSON.parse(r.detail) : null, createdAt: r.created_at })),
+      events: results.map((r) => ({ id: r.id, actorName: r.actor_name, action: r.action, detail: detail(r.detail), createdAt: r.created_at })),
     });
   });
 
@@ -141,6 +147,7 @@ export function registerActivity(app: App) {
       ...ids.map((s) => c.env.DB.prepare("INSERT INTO guest_spaces (user_id, workspace_id, space_id) VALUES (?,?,?)").bind(target, wid, s)),
       logActivity(c, wid, "member", target, "guest_access_changed", { spaceIds: ids }),
     ]);
+    await dropLive(c, target, wid);
     return c.json({ ok: true });
   });
 }

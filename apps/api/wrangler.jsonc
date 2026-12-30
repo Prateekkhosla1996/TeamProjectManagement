@@ -46,6 +46,11 @@
   // Daily reminders for due-soon / overdue tasks (free Cron Trigger).
   // Push notifications: every 10 minutes, anything not yet pushed and (from PUSH_REMINDER_LOCAL, workspace time) the day's deadline reminders.
   // The first entry must stay "0 6 * * *": the code runs the email digest only for that one (DAILY_CRON in src/jobs.ts).
+  // Workers Logs: kept 3 days on the free plan (dashboard, Workers, this Worker, Observability). The app writes its own line for
+  // sign-ins, refusals and errors (shouldLog in src/core.ts). Cloudflare's automatic request logs and traces stay off on purpose:
+  // they would record full addresses and headers, which can hold invite links and sign-in tokens.
+  "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false }, "traces": { "enabled": false } },
+  "preview_urls": false,
   "triggers": { "crons": ["0 6 * * *", "*/10 * * * *"] },
   // Serves the built React app from the same free Worker; /api/* goes to the Hono API.
   "assets": {

@@ -1,7 +1,7 @@
 // Sending push notifications: assignments and mentions as they happen, and deadline reminders once a day.
 // Email is separate and unchanged; these jobs never send email or add anything to the Inbox.
 import { buildPushRequest, loadVapid, type PushMessage, type PushSubscriptionRow, type Vapid } from "./push";
-import { standingSql } from "./core";
+import { maySeeSql, standingSql } from "./core";
 import type { Env } from "./index";
 import { CHECK_AGAIN_PREFIX, DEFAULT_TIMEZONE, localDate, localMinuteOfDay } from "@team-pm/shared";
 
@@ -99,7 +99,7 @@ export async function sendPendingPushes(env: Env) {
     `SELECT n.id, n.user_id, n.workspace_id, n.type, n.dedupe_key, t.id AS task_id, t.title, t.list_id, t.due_date, t.state_reason, a.name AS actor
      FROM notifications n JOIN tasks t ON t.id = n.task_id JOIN lists l ON l.id = t.list_id AND l.archived_at IS NULL
      LEFT JOIN users a ON a.id = n.actor_id
-     WHERE n.id IN (${ids.map(() => "?").join(",")}) AND EXISTS (SELECT 1 FROM push_subscriptions p WHERE p.user_id = n.user_id)`,
+     WHERE n.id IN (${ids.map(() => "?").join(",")}) AND EXISTS (SELECT 1 FROM push_subscriptions p WHERE p.user_id = n.user_id) AND ${maySeeSql("n.user_id", "t")}`,
   ).bind(...ids).all<any>();
   let requests = 0;
   for (const r of rows) {
@@ -149,7 +149,7 @@ async function remindersFor(env: Env, tz: string, now: Date, budget: number) {
      JOIN lists l ON l.id = t.list_id AND l.archived_at IS NULL
      JOIN spaces sp ON sp.id = l.space_id AND ${standingSql()} IS NULL
      JOIN users u ON u.id = ta.user_id AND u.placeholder = 0
-     WHERE t.due_date IN (?1, ?2, ?3) AND t.workspace_id IN (SELECT id FROM workspaces WHERE timezone = ?4)
+     WHERE t.due_date IN (?1, ?2, ?3) AND ${maySeeSql("ta.user_id", "t")} AND t.workspace_id IN (SELECT id FROM workspaces WHERE timezone = ?4)
        AND EXISTS (SELECT 1 FROM push_subscriptions p WHERE p.user_id = ta.user_id)
        AND NOT EXISTS (SELECT 1 FROM push_reminders_sent r WHERE r.key = (CASE WHEN t.due_date = ?2 THEN 'tomorrow' WHEN t.due_date = ?1 THEN 'today' ELSE 'overdue' END) || ':' || t.due_date || ':' || t.id || ':' || ta.user_id)
      ORDER BY t.due_date, t.id

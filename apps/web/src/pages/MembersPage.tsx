@@ -37,9 +37,9 @@ export default function MembersPage() {
     catch (e) { setExportError((e as Error).message); }
     finally { setExporting(null); }
   };
-  const [resetFor, setResetFor] = useState<{ userId: string; name: string; url: string } | null>(null);
+  const [resetFor, setResetFor] = useState<{ userId: string; name: string; url: string | null; sentTo: string | null } | null>(null);
   const makeLink = useMutation({
-    mutationFn: (m: { userId: string; name: string }) => api.createResetLink(wid, m.userId).then((r) => ({ ...m, url: r.url })),
+    mutationFn: (m: { userId: string; name: string }) => api.createResetLink(wid, m.userId).then((r) => ({ ...m, url: r.url, sentTo: r.sentTo })),
     onSuccess: (r) => { setError(""); setResetFor(r); },
     onError: (e: Error) => setError(e.message),
   });
@@ -124,13 +124,19 @@ export default function MembersPage() {
       <PageHeader title="Members" icon="group" badge={members.data ? `${accounts.length} active` : undefined} />
       <div className="flex max-w-3xl flex-col gap-4 p-3 sm:p-5">
       {error && <p role="alert" className="rounded-md bg-error-container px-3 py-2 text-sm text-on-error-container">{error}</p>}
-      {resetFor && (
+      {resetFor && !resetFor.url && (
+        <div role="status" className="flex flex-wrap items-center gap-2 rounded-panel bg-secondary-container p-4 text-sm text-on-secondary-container">
+          <span className="min-w-0 flex-1">We emailed {resetFor.name} a link to choose a new password, at {resetFor.sentTo}. It works once and expires in 1 hour.</span>
+          <button className="btn-ghost" onClick={() => setResetFor(null)}>Done</button>
+        </div>
+      )}
+      {resetFor?.url && (
         <div role="status" className="rounded-panel bg-warning-container p-4 text-sm text-on-warning-container">
           <div className="mb-1 font-medium">Reset link for {resetFor.name}</div>
           <p className="mb-2">Send this to {resetFor.name} privately (not in a group chat). It works once and expires in 1 hour. Creating a new link replaces this one.</p>
           <div className="flex gap-2">
             <input className="input" readOnly value={resetFor.url} onFocus={(e) => e.target.select()} aria-label={`Reset link for ${resetFor.name}`} />
-            <button className="btn-secondary" onClick={() => navigator.clipboard.writeText(resetFor.url)}><Icon name="content_copy" />Copy</button>
+            <button className="btn-secondary" onClick={() => navigator.clipboard.writeText(resetFor.url!)}><Icon name="content_copy" />Copy</button>
             <button className="btn-ghost" onClick={() => setResetFor(null)}>Done</button>
           </div>
         </div>
@@ -200,8 +206,8 @@ export default function MembersPage() {
                   {m.role === "admin" && myRole !== "owner" && <option value="admin">Admin</option>}
                 </select>
                 {(m.role === "member" || m.role === "guest" || myRole === "owner") && m.userId !== user?.id && (
-                  <button className="btn-ghost" disabled={makeLink.isPending} aria-label={`Create a password reset link for ${m.name}`}
-                    onClick={() => confirm(`Create a one-time password reset link for ${m.name}?\n\nWhoever opens the link can set a new password for this account, so send it only to ${m.name}, privately. It works once and expires in 1 hour. This is recorded in the activity log.`) && makeLink.mutate({ userId: m.userId, name: m.name })}><Icon name="key" />Reset password</button>
+                  <button className="btn-ghost" disabled={makeLink.isPending} aria-label={`Reset the password for ${m.name}`}
+                    onClick={() => confirm(`Email ${m.name} a password reset link?\n\nOnly ${m.name} gets the link. Their password stays the same until they choose a new one. This is recorded in the activity log.`) && makeLink.mutate({ userId: m.userId, name: m.name })}><Icon name="key" />Reset password</button>
                 )}
                 <button className="btn-danger" onClick={() => confirm(`Remove ${m.name}?`) && remove.mutate(m.userId)}><Icon name="delete" />Remove</button>
               </>

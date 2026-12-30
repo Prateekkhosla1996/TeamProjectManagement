@@ -998,8 +998,9 @@ check("an admin cannot reset the owner (403)", r.status === 403);
 r = await call("POST", `/workspaces/${wid}/members/${adm.id}/reset-link`, adm.token);
 check("nobody resets their own password this way (400)", r.status === 400);
 r = await call("POST", `/workspaces/${wid}/members/${emp.id}/reset-link`, adm.token);
-check("an admin can create a link for a member", r.status === 201 && !!linkToken(r.data.url) && r.data.expiresInMinutes === 60, JSON.stringify(r.data));
-const adminLinkToken = linkToken(r.data.url);
+check("an admin can start a reset for a member, and is not shown the link", r.status === 201 && !r.data.url && /\*\*\*@/.test(r.data.sentTo) && r.data.expiresInMinutes === 60 && !JSON.stringify(r.data).includes("token"), JSON.stringify(r.data));
+const adminLinkToken = linkToken((await call("GET", "/dev/emails", emp.token)).data.emails.find((m) => /reset your/i.test(m.subject))?.body_text ?? "");
+check("the link is emailed to the member", !!adminLinkToken);
 r = await call("POST", "/auth/reset", null, { token: adminLinkToken, password: "chosenbyemp123" });
 check("the member uses it to choose their own password", r.status === 200);
 r = await call("GET", "/me", emp.token);
@@ -1312,8 +1313,10 @@ r = await callO("POST", "/auth/verify", { challenge: invCh.challenge, code: invC
 check("entering the code joins the workspace and uses the link", r.status === 201 && (await call("GET", "/me", r.data.token)).data.workspaces.some((w) => w.id === wid) && !(await call("GET", `/workspaces/${wid}/invites`, owner)).data.invites.some((i) => i.token === otpInvTok));
 r = await callO("POST", "/auth/register", { email: `otpdead${run}@test.dev`, name: "Dead", password: "password123", inviteToken: otpInvTok }, `${otpIp}-i2`);
 check("a used-up link is refused before any email is sent", r.status === 400 && !r.data.challenge);
-r = await callO("POST", "/auth/register", { email: otpEmail, name: "Dup", password: "password123" }, `${otpIp}-i3`);
-check("an existing address is still a 409", r.status === 409);
+r = await callO("POST", "/auth/register", { email: rita.email, name: "Dup", password: "password123" }, `${otpIp}-i3`);
+check("an address with an account gets the same reply as a new one", r.status === 202 && r.data.otpRequired === true && !!r.data.challenge && !r.data.devCode, JSON.stringify(r.data));
+r = await callO("POST", "/auth/verify", { challenge: r.data.challenge, code: "000000" }, `${otpIp}-i4`);
+check("...and no code finishes it", r.status === 400 && /not right/.test(r.data.error.message), JSON.stringify(r.data));
 
 // mail flooding: one address cannot be mailed more than 6 times an hour
 const flood = `flood${run}@test.dev`;
