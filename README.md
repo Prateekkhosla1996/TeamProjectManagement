@@ -108,6 +108,7 @@ node apps/api/scripts/states.mjs      # 60 checks of Delayed, On hold and Closed
 node apps/api/scripts/repeat.mjs      # 35 checks of weekly/monthly repeats on chosen days; needs `npm run dev:api` running
 node apps/api/scripts/team-tasks.mjs  # 29 checks of the My Tasks person filter and who may use it; needs `npm run dev:api` running
 node apps/api/scripts/move.mjs        # 45 checks of moving tasks between lists and spaces and lists between spaces; needs `npm run dev:api` running
+node apps/api/scripts/usage.mjs       # 23 checks of the owner's Usage page: who may see it and what counts as use; needs `npm run dev:api` running
 node apps/api/scripts/push.mjs        # 52 checks of push notifications and deadline reminders, playing the browser; needs `npm run dev:api` running
 node apps/api/scripts/smtp-test.mjs          # 20 checks of the SMTP sender against a fake mail server (see the file header for how to start the API)
 node apps/api/scripts/restrict.mjs prepare   # then restart the API with the domain rule and run `verify` (14 checks; see the file header)

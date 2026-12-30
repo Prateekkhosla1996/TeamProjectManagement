@@ -32,3 +32,26 @@ export function useTags(wid: string, withCounts = false) {
   const byId = useMemo(() => new Map(tags.map((t) => [t.id, t])), [q.data]); // eslint-disable-line react-hooks/exhaustive-deps
   return { tags, byId, loading: q.isLoading };
 }
+
+const SEEN_EVERY_MS = 15 * 60_000;
+/**
+ * Tells the server that someone is using the app, for the owner's Usage page: when it opens, when its tab is shown again,
+ * and on a click or key press, at most every 15 minutes or once more when a new day has begun. A tab nobody looks at says nothing.
+ */
+export function useSeen(wid: string, enabled: boolean) {
+  useEffect(() => {
+    if (!wid || !enabled) return;
+    let last = 0, day = "";
+    const tell = () => {
+      const now = Date.now(), today = new Date().toDateString();
+      if (document.visibilityState !== "visible" || (now - last < SEEN_EVERY_MS && day === today)) return;
+      last = now; day = today;
+      api.seen(wid).catch(() => {}); // only a statistic: never worth an error on screen
+    };
+    tell();
+    const events = ["pointerdown", "keydown"] as const;
+    document.addEventListener("visibilitychange", tell);
+    events.forEach((e) => window.addEventListener(e, tell, { passive: true }));
+    return () => { document.removeEventListener("visibilitychange", tell); events.forEach((e) => window.removeEventListener(e, tell)); };
+  }, [wid, enabled]);
+}

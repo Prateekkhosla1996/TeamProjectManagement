@@ -26,6 +26,8 @@ export function groupsFor(method: string, path: string): LiveGroup[] {
   if (/\/live$/.test(p)) return [];
   // Asking for a summary changes nothing anyone else is looking at.
   if (/\/summary$/.test(p)) return [];
+  // "I have the app open" (for the Usage page).
+  if (/\/seen$/.test(p)) return [];
   if (/\/(members|invites|guest-access|departments)(\/|$)/.test(p) || /^\/invites\//.test(p)) return ["members"];
   if (/^\/docs(\/|$)/.test(p) || /^\/spaces\/[^/]+\/docs$/.test(p)) return ["docs"];
   if (/^\/tasks\/[^/]+\/docs(\/|$)/.test(p)) return ["content", "docs"];

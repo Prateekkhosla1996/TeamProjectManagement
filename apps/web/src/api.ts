@@ -1,4 +1,4 @@
-import type { OtpChallenge, InviteInfo, ImportResult, ImportRow, ArchivedData, PurgeResult, Attachment, EmailMode, MeResponse, MyTasksResponse, OnboardingProgress, OnboardingState, ActivityItem, BriefState, Department, PeriodSummary, DashboardData, DocFull, DocSummary, TemplateInfo, TimeEntry, ViewConfig, Comment, ListDetail, Member, NotificationItem, SearchResult, SpaceNode, Tag, Task, TaskDetail, User, Workspace, AddMemberResult, InvitePreview } from "@team-pm/shared";
+import type { UsageData, OtpChallenge, InviteInfo, ImportResult, ImportRow, ArchivedData, PurgeResult, Attachment, EmailMode, MeResponse, MyTasksResponse, OnboardingProgress, OnboardingState, ActivityItem, BriefState, Department, PeriodSummary, DashboardData, DocFull, DocSummary, TemplateInfo, TimeEntry, ViewConfig, Comment, ListDetail, Member, NotificationItem, SearchResult, SpaceNode, Tag, Task, TaskDetail, User, Workspace, AddMemberResult, InvitePreview } from "@team-pm/shared";
 
 const TOKEN_KEY = "teampm.token";
 export const getToken = () => localStorage.getItem(TOKEN_KEY);
@@ -170,6 +170,8 @@ export const api = {
   deleteTag: (id: string) => req("DELETE", `/tags/${id}`),
   activity: (taskId: string) => req<{ events: ActivityItem[] }>("GET", `/tasks/${taskId}/activity`),
   summary: (wid: string, b: { from: string; to: string; spaceId?: string; listId?: string }) => req<PeriodSummary>("POST", `/workspaces/${wid}/summary`, b),
+  seen: (wid: string) => req<{ ok: true }>("POST", `/workspaces/${wid}/seen`),
+  usage: (wid: string) => req<UsageData>("GET", `/workspaces/${wid}/usage`),
   brief: (wid: string) => req<BriefState>("GET", `/workspaces/${wid}/brief`),
   dashboard: (wid: string, scope?: { listId?: string; spaceId?: string }) =>
     req<DashboardData>("GET", `/workspaces/${wid}/dashboard${scope?.listId ? `?listId=${scope.listId}` : scope?.spaceId ? `?spaceId=${scope.spaceId}` : ""}`),

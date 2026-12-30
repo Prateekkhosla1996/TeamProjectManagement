@@ -7,6 +7,7 @@ import { sendPendingPushes, runPushReminders } from "./pushJobs";
 import { DAILY_CRON, runLocalDaily } from "./jobs";
 import { runRepeats } from "./repeats";
 import { runBriefs } from "./brief";
+import { forgetOldDays } from "./usage";
 import { registerAuth } from "./routes/auth";
 import { registerConnector } from "./routes/connector";
 import { registerPush } from "./routes/push";
@@ -55,6 +56,7 @@ export default {
     ctx.waitUntil(
       (async () => {
         await env.DB.prepare("DELETE FROM login_codes WHERE expires_at < ?").bind(new Date(Date.now() - 3600_000).toISOString()).run();
+        await forgetOldDays(env);
       })().catch((e) => console.error("scheduled job failed:", (e as Error).message)),
     );
   },

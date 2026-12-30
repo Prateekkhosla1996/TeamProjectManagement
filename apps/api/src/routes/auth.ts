@@ -8,6 +8,7 @@ import type { Role, OtpChallenge, BackupSection, EmailMode } from "@team-pm/shar
 import { HTTPException } from "hono/http-exception";
 import { emailConfigured, sendEmail, buildResetEmail } from "../email";
 import { signJwt, hashPassword, verifyPassword, verifyJwt } from "../crypto";
+import { recordSignIn } from "../usage";
 import { newChallengeId, newCode, hashCode, maskEmail, buildCodeEmail, OTP_MAX_ATTEMPTS, safeEqual, OTP_MAX_RESENDS, OTP_RESEND_GAP_SEC } from "../otp";
 import { newResetToken, sha256Hex, resetExpiry, RESET_TTL_MINUTES, plausibleToken } from "../reset";
 import { revokeAllConnections } from "./connector";
@@ -75,7 +76,14 @@ export async function createAccount(c: AppCtx, a: { email: string; name: string;
   await c.env.DB.batch(stmts);
   // "dom" records which domain this session was issued for, so tightening the policy later ends old sessions.
   const token = await signJwt({ sub: userId, dom: domainOf(body.email), se: 0 }, c.env.JWT_SECRET);
+  countSignIn(c, userId);
   return c.json({ token, user: { id: userId, email: body.email, name: body.name } }, 201);
+}
+
+/** Counts a finished sign-in for the Usage page, after the reply. Trouble here never stops anyone signing in. */
+function countSignIn(c: AppCtx, userId: string) {
+  const work = recordSignIn(c.env, userId).catch((e) => console.error("counting a sign-in failed:", (e as Error).message));
+  try { c.executionCtx.waitUntil(work); } catch { /* no execution context (tests) */ }
 }
 
 // ---------- emailed one-time codes ----------
@@ -235,6 +243,7 @@ export function registerAuth(app: App) {
     if (!u) throw dead;
     requireAllowedDomain(c.env, u.email);
     const token = await signJwt({ sub: u.id, dom: domainOf(u.email), se: u.session_epoch }, c.env.JWT_SECRET);
+    countSignIn(c, u.id);
     return c.json({ token, user: { id: u.id, email: u.email, name: u.name } });
   });
 
@@ -271,6 +280,7 @@ export function registerAuth(app: App) {
     // Right password: now prove the inbox too. (Wrong passwords never send an email, so this cannot be used to spam anyone.)
     if (otpRequired(c)) return c.json(await startChallenge(c, { purpose: "login", email: u.email, name: u.name, userId: u.id }));
     const token = await signJwt({ sub: u.id, dom: domainOf(u.email), se: u.session_epoch }, c.env.JWT_SECRET);
+    countSignIn(c, u.id);
     return c.json({ token, user: { id: u.id, email: u.email, name: u.name } });
   });
 
@@ -313,6 +323,7 @@ export function registerAuth(app: App) {
     await c.env.DB.prepare("DELETE FROM push_subscriptions WHERE user_id = ?").bind(u.id).run();
     const fresh = await c.env.DB.prepare("SELECT session_epoch FROM users WHERE id = ?").bind(u.id).first<{ session_epoch: number }>();
     const token = await signJwt({ sub: u.id, dom: domainOf(u.email), se: fresh!.session_epoch }, c.env.JWT_SECRET);
+    countSignIn(c, u.id);
     return c.json({ token, user: { id: u.id, email: u.email, name: u.name } });
   });
 

@@ -39,6 +39,10 @@ npm run deploy
 
 **To check it:** `curl -sI https://<address>/login` should have no `cf-placement` header, and pages should take about 0.5 s from India.
 
+### The Usage page
+
+Only the workspace owner sees it. The browser says "in use" when the app is opened or used (at most every 15 minutes), and each finished sign-in is counted. That is kept in `user_days`: one row per person per day with the first and last time, visits and sign-ins, and nothing about what was looked at. Rows older than 400 days are deleted. What people changed comes from the activity log that already existed. The table is not part of the backup file, which admins can download too.
+
 ## 2. Signing people up
 
 Production is **invite-only** (`SIGNUP=invite-only` in `wrangler.jsonc`). The first account created becomes the workspace owner; everyone after that needs an invite link from **Members > Create invite link** (7-day expiry). Send links privately. Local dev uses `SIGNUP=open` from `.dev.vars`.

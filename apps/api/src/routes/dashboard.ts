@@ -5,6 +5,7 @@ import { one, param, parse, need, rateLimit, wsTimezone, standingSql, mapState }
 import type { AppCtx, App, Env } from "../core";
 import { AiError, briefsOn, latestBrief } from "../brief";
 import { summarize } from "../summary";
+import { loadUsage, recordSeen } from "../usage";
 import { decisions, projectHealth, teamLoad } from "../dashboardRules";
 import type { OpenTask } from "../dashboardRules";
 import { isTaskState, stateStatuses, localDate, localDayStartUtc, localWeekStart, periodSummarySchema, utcOffsetMinutes } from "@team-pm/shared";
@@ -119,6 +120,21 @@ export function registerDashboard(app: App) {
     const wid = param(c, "wid");
     await need(c, wid, "member");
     return c.json(await loadDashboard(c.env, wid, { listId: c.req.query("listId"), spaceId: c.req.query("spaceId") }));
+  });
+
+  // The browser says "someone is using the app" when it is opened or used, at most every 15 minutes.
+  app.post("/api/workspaces/:wid/seen", async (c: AppCtx) => {
+    const wid = param(c, "wid");
+    await need(c, wid);
+    await recordSeen(c.env, wid, c.get("userId"), await wsTimezone(c.env, wid));
+    return c.json({ ok: true });
+  });
+
+  // Who uses the app, and what they do in it. Only the owner sees this.
+  app.get("/api/workspaces/:wid/usage", async (c: AppCtx) => {
+    const wid = param(c, "wid");
+    await need(c, wid, "owner");
+    return c.json(await loadUsage(c.env, wid, await wsTimezone(c.env, wid)));
   });
 
   // The AI-written brief (whole workspace only). Reading it never calls the AI.

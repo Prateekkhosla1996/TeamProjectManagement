@@ -12,6 +12,7 @@ const Layout = lazyPage(() => import("./pages/Layout"));
 const ListPage = lazyPage(() => import("./pages/ListPage"));
 const MyTasksPage = lazyPage(() => import("./pages/MyTasksPage"));
 const DashboardPage = lazyPage(() => import("./pages/DashboardPage"));
+const UsagePage = lazyPage(() => import("./pages/UsagePage"));
 const InboxPage = lazyPage(() => import("./pages/InboxPage"));
 const DocsPage = lazyPage(() => import("./pages/DocsPage"));
 const MembersPage = lazyPage(() => import("./pages/MembersPage"));
@@ -23,7 +24,7 @@ const ResetPasswordPage = lazyPage(() => import("./pages/ResetPasswordPage"));
 const InvitePage = lazyPage(() => import("./pages/InvitePage"));
 const ConnectPage = lazyPage(() => import("./pages/ConnectPage"));
 
-const WORKSPACE_PAGES = { l: ListPage, my: MyTasksPage, dashboard: DashboardPage, inbox: InboxPage, docs: DocsPage, members: MembersPage, account: AccountPage, archived: ArchivedPage };
+const WORKSPACE_PAGES = { l: ListPage, my: MyTasksPage, dashboard: DashboardPage, usage: UsagePage, inbox: InboxPage, docs: DocsPage, members: MembersPage, account: AccountPage, archived: ArchivedPage };
 // The page in the address bar starts downloading at once, while the account is still being loaded.
 if (getToken()) {
   const page = /^\/w\/[^/]+\/([a-z]+)/.exec(location.pathname)?.[1] ?? (location.pathname === "/" ? "l" : "my");
@@ -83,6 +84,7 @@ export default function App() {
             <Route path="account" element={<AccountPage />} />
             <Route path="archived" element={<ArchivedPage />} />
             <Route path="dashboard" element={<DashboardPage />} />
+            <Route path="usage" element={<UsagePage />} />
             <Route path="docs" element={<DocsPage />} />
             <Route path="docs/:docId" element={<DocsPage />} />
             <Route path="members" element={<MembersPage />} />

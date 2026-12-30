@@ -558,6 +558,25 @@ export interface DecisionItem {
 }
 export interface ProjectHealth { id: string; name: string; state: "on_track" | "at_risk" | "off_track" | "on_hold"; /** Why it is on hold or delayed. */ reason?: string; open: number; done: number; overdue: number; lateStart: number }
 /** All counts include subtasks and leave out archived spaces and lists, like My Tasks. */
+/** What people do in the app, in broad groups. */
+export type UsageKind = "created" | "finished" | "updated" | "commented" | "files" | "deleted" | "projects" | "settings";
+/** One line of recent activity: "<name> <text> <target>". The task can be opened when taskId and listId are there. */
+export interface UsageEvent { userId: string; name: string; kind: UsageKind; text: string; target: string | null; taskId: string | null; listId: string | null; at: string }
+/** The owner's Usage page. "Active" means opened the app or changed something that day; people added by name only are left out. */
+export interface UsageData {
+  today: string;
+  /** The first day opening the app was recorded. Before it, only people who changed something are known. */
+  trackedSince: string | null;
+  team: number;
+  activeToday: number; active7: number; activePrev7: number; active30: number;
+  signedInToday: number;
+  /** Average number of active people over the last 10 workdays, today not included. */
+  typicalWorkday: number;
+  days: { date: string; active: number; opened: number | null; signedIn: number | null }[];
+  people: { userId: string; name: string; role: Role; lastActive: string | null; daysActive: number; visits7: number; changes7: number; changes30: number }[];
+  doing: { kind: UsageKind; count: number; people: number }[];
+  recent: UsageEvent[];
+}
 export interface DashboardData {
   /** Today in the workspace's time zone. */
   today: string;

@@ -4,7 +4,7 @@ import { ChecklistDialog, useChecklist, WelcomeTour } from "../components/Onboar
 import TemplatePicker from "../components/TemplatePicker";
 import { Elapsed } from "../components/TaskExtras";
 import { useLiveUpdates } from "../live";
-import { useIsPhone } from "../hooks";
+import { useIsPhone, useSeen } from "../hooks";
 import ItemMenu from "../components/ItemMenu";
 import MoveDialog from "../components/MoveDialog";
 import { ReasonHost } from "../components/ReasonDialog";
@@ -37,6 +37,7 @@ export default function Layout() {
   const [drawer, setDrawer] = useState(false);
   const [templateFor, setTemplateFor] = useState<{ id: string; name: string } | null>(null);
   const live = useLiveUpdates(wid, !!ws);
+  useSeen(wid, !!ws);
   const notes = useQuery({ queryKey: ["notifications", wid], queryFn: () => api.notifications(wid), enabled: !!ws, refetchInterval: live === "live" ? false : 30_000 });
   const unread = notes.data?.unread ?? 0;
   const timer = useQuery({ queryKey: ["timer", wid], queryFn: () => api.runningTimer(wid), enabled: !!ws, refetchInterval: 60_000 });
@@ -198,6 +199,7 @@ export default function Layout() {
           </NavLink>
           <NavLink to={`/w/${wid}/my`} className={link}><Icon name="check_circle" size={17} />My Tasks</NavLink>
           {ws.role !== "guest" && <NavLink to={`/w/${wid}/dashboard`} className={link}><Icon name="bar_chart" size={17} />Dashboard</NavLink>}
+          {ws.role === "owner" && <NavLink to={`/w/${wid}/usage`} className={link}><Icon name="trending_up" size={17} />Usage</NavLink>}
           <NavLink to={`/w/${wid}/docs`} className={link}><Icon name="description" size={17} />Docs</NavLink>
           <NavLink to={`/w/${wid}/members`} className={link}><Icon name="group" size={17} />Members</NavLink>
           {isAdmin && <NavLink to={`/w/${wid}/archived`} className={link}><Icon name="inventory_2" size={17} />Archived</NavLink>}
