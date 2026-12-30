@@ -79,6 +79,14 @@ describe("writing the brief", () => {
     expect(await runBriefs(env, TUE, reply(good))).toBe(null);
     expect(sent).toHaveLength(0);
   });
+  it("gives the AI no totals for the whole workspace, which the page shows live", async () => {
+    const d = { ...(await loadDashboard(env, "w1", {}, TUE)), openTasks: 7001, overdue: 7002, lateStart: 7003, dueThisWeek: 7004, unassigned: 7005 };
+    d.decisions = { ...d.decisions, counts: { ...d.decisions.counts, blocked: 7006, quiet: 7007 } };
+    const { facts } = buildFacts(d, { finished: [], finishedCount: 3, created: 4 }, false);
+    expect(buildPrompt(facts, false)).not.toMatch(/700\d/);
+    expect(facts.projectsInTrouble[0]).toMatchObject({ name: "Launch", overdue: 1 });
+    expect(facts.inPeriod).toMatchObject({ finished: 3, created: 4 });
+  });
   it("covers the week on Mondays", async () => {
     await runBriefs(env, new Date("2026-12-28T05:00:00Z"), reply(good));
     expect(sent[0].messages[0].content).toContain('"period":"in the last 7 days"');
